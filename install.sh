@@ -45,17 +45,15 @@ mkdir -p "$(dirname "$settings")"
 [ -f "$settings" ] || echo '{}' > "$settings"
 cp "$settings" "$settings.bak.$ts"
 tmp=$(mktemp)
-# Merge per event: keep any existing hook groups, add ours only if not present.
+# Strip every hook group of ours (any command mentioning omarchy-agent-alert)
+# from every event, then append the current set. An upgrade therefore never
+# keeps a stale event wiring; hooks that are not ours are left untouched.
 jq --slurpfile ours "$here/hooks/claude-hooks.json" '
   .hooks = (
-    (.hooks // {}) as $cur
-    | reduce ($ours[0] | to_entries[]) as $e ($cur;
-        .[$e.key] = (
-          ((.[$e.key] // []) as $groups
-          | if any($groups[]; (.hooks // []) | any(.command | tostring | test("omarchy-agent-alert")))
-            then $groups
-            else $groups + $e.value end)))
-  )' "$settings" > "$tmp"
+    ((.hooks // {})
+      | with_entries(.value |= map(select((.hooks // []) | any(.command | tostring | test("omarchy-agent-alert")) | not)))) as $cur
+    | reduce ($ours[0] | to_entries[]) as $e ($cur; .[$e.key] = ((.[$e.key] // []) + $e.value))
+    | with_entries(select(.value | length > 0)))' "$settings" > "$tmp"
 jq -e . "$tmp" >/dev/null || fail "generated settings.json is not valid JSON; original untouched (backup at $settings.bak.$ts)"
 mv "$tmp" "$settings"
 
@@ -74,6 +72,7 @@ Installed.
 Claude Code sessions that were already running pick the hooks up via the
 settings watcher; if unsure, run /hooks inside them or restart them.
 
-Test: in a Claude session on workspace N, ask something trivial, switch to
-another workspace before it answers. Pill N should get a slow blue dot.
+Test: in a Claude session on workspace N, ask something trivial. Pill N gets a
+grey pulsing dot top-left at once, green when the turn ends; the green dot goes
+away once you have been on workspace N and leave it.
 DONE

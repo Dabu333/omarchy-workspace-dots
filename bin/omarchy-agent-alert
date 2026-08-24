@@ -1,11 +1,18 @@
 #!/bin/bash
-# omarchy-agent-alert — record per-session Claude Code alert state for the bar.
+# omarchy-agent-alert — record per-session Claude Code state for the bar.
 #
 # Driven by Claude Code hooks; the payload arrives on stdin as JSON.
-#   omarchy-agent-alert input      # Notification  -> blocked, needs you
-#   omarchy-agent-alert done       # Stop          -> finished its turn
-#   omarchy-agent-alert clear      # UserPromptSubmit / SessionEnd / PostCompact
-#   omarchy-agent-alert clear --ws N   # from the bar widget, on focus
+#   omarchy-agent-alert running    # UserPromptSubmit / PreToolUse / PostCompact -> working
+#   omarchy-agent-alert input      # PermissionRequest / Notification         -> waiting for you
+#   omarchy-agent-alert done       # Stop                                     -> finished its turn
+#   omarchy-agent-alert error      # StopFailure                              -> turn failed
+#   omarchy-agent-alert clear      # SessionEnd (and manual /compact)         -> forget the session
+#   omarchy-agent-alert clear --ws N   # from the bar widget when you leave workspace N;
+#                                      # removes done/error entries only
+#
+# Latest event wins. A `running` after `input` is the signal that Claude got
+# its answer (an approved tool fires PreToolUse; a denial or reply makes it
+# continue or stop), so nothing here special-cases transitions.
 #
 # A failing hook must never disturb a session, so every path exits 0.
 
@@ -22,7 +29,9 @@ NOW=$(date +%s)
 # notification_type values that mean "a human is being waited on". Everything
 # else Claude Code emits here (auth_success, push_notification, the ten
 # quota_auto_resume_* variants) must not light the bar.
-WANTED_NOTIFICATIONS="permission_prompt idle_prompt agent_needs_input"
+# idle_prompt is deliberately absent: it fires 60 s after a finished turn and
+# would turn a green dot yellow with no later event to clear it.
+WANTED_NOTIFICATIONS="permission_prompt agent_needs_input elicitation_dialog elicitation_url_dialog"
 
 command -v jq >/dev/null 2>&1 || exit 0
 
@@ -133,8 +142,6 @@ resolve() {
   return 0
 }
 
-active_ws() { hyprctl -j activeworkspace 2>/dev/null | jq -r '.id // ""' 2>/dev/null; }
-
 # Read-modify-write under flock, pruning dead and expired entries first, then
 # applying $1 as a jq filter. Written with mktemp + mv: FileView follows the
 # inode swap via its parent-directory watch, and truncate-in-place would leave
@@ -179,46 +186,53 @@ mutate() {
   fi
 }
 
+# Record $1 for every workspace showing this session. Always written, even
+# when that workspace is focused: the dot is a status light, not only an alert.
 set_state() {
-  local state=$1 sid active ws wsjson
+  local state=$1 sid wsjson
   sid=$(field session_id)
   [ -n "$sid" ] || return 0
 
   resolve || return 0
   [ -n "$RESOLVED_WS" ] || return 0
 
-  # You are already looking at it — there is nothing to alert about.
-  active=$(active_ws)
-  for ws in $RESOLVED_WS; do
-    [ "$ws" = "$active" ] && return 0
-  done
-
   wsjson=$(printf '%s\n' $RESOLVED_WS | jq -s . 2>/dev/null) || return 0
 
   # One entry per workspace showing the session (a herdr pane can be attached
   # from several windows), keyed "<sid>@<ws>" and carrying sid for clearing.
-  # input outranks done: a turn that ends while still blocked on a prompt must
-  # not quietly downgrade to the calmer colour.
-  mutate '. as $root
-    | reduce $wss[] as $ws (.;
-        ($sid + "@" + ($ws | tostring)) as $k
-        | .sessions[$k] =
-          (if (.sessions[$k].state == "input" and $st == "done")
-           then (.sessions[$k] + {ws: $ws, at: $at, pid: $pid, sid: $sid})
-           else {ws: $ws, state: $st, at: $at, pid: $pid, sid: $sid}
-           end))' \
+  mutate 'reduce $wss[] as $ws (.;
+      .sessions[$sid + "@" + ($ws | tostring)] = {ws: $ws, state: $st, at: $at, pid: $pid, sid: $sid})' \
     --arg sid "$sid" --arg st "$state" \
     --argjson wss "$wsjson" --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}"
+}
+
+# Forget every entry of the calling session.
+clear_session() {
+  local sid
+  sid=$(field session_id)
+  [ -n "$sid" ] || return 0
+  mutate '.sessions |= with_entries(select(.value.sid != $sid and .key != $sid))' --arg sid "$sid"
 }
 
 cmd=${1:-}
 shift 2>/dev/null
 
 case "$cmd" in
+running)
+  # PostCompact lands here too. After an auto-compact the agent carries on
+  # with the turn; after a manual /compact it sits at the prompt with nothing
+  # pending, so that is a clear.
+  if [ "$(field hook_event_name)" = "PostCompact" ] && [ "$(field trigger)" != "auto" ]; then
+    clear_session
+    exit 0
+  fi
+  set_state running
+  ;;
 input)
   ntype=$(field notification_type)
   # Belt and braces: settings.json already carries a matcher, but filtering
   # here too means a matcher that changes shape cannot start false-alerting.
+  # PermissionRequest carries no notification_type; an empty value counts.
   [ -n "$ntype" ] && ! grep -qw -- "$ntype" <<<"$WANTED_NOTIFICATIONS" && exit 0
   set_state input
   ;;
@@ -228,16 +242,21 @@ done)
   [ "$(field stop_hook_active)" = "true" ] && exit 0
   set_state done
   ;;
+error)
+  set_state error
+  ;;
 clear)
   if [ "${1:-}" = "--ws" ] && [ -n "${2:-}" ]; then
     case $2 in
     '' | *[!0-9-]*) exit 0 ;;
     esac
-    mutate '.sessions |= with_entries(select(.value.ws != $ws))' --argjson ws "$2"
+    # Only the states that clear on focus-leave. running/input entries of
+    # other sessions on that workspace must survive.
+    mutate '.sessions |= with_entries(select(
+        (.value.ws == $ws and (.value.state == "done" or .value.state == "error")) | not))' \
+      --argjson ws "$2"
   else
-    sid=$(field session_id)
-    [ -n "$sid" ] || exit 0
-    mutate '.sessions |= with_entries(select(.value.sid != $sid and .key != $sid))' --arg sid "$sid"
+    clear_session
   fi
   ;;
 *)

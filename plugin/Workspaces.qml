@@ -6,12 +6,19 @@ import Quickshell.Hyprland
 import qs.Commons
 import qs.Ui
 
-// Workspace pills with an alert badge for Claude Code sessions.
+// Workspace pills with a status light for Claude Code sessions.
 //
 // ~/.local/bin/omarchy-agent-alert (driven by Claude Code hooks) records
 // per-session state into agent-alerts.json. A pill whose workspace hosts a
-// session that is blocked ("input") or finished ("done") takes colour and
-// grows a breathing dot until you focus that workspace.
+// session grows a dot in its top-left corner:
+//
+//   running  grey   (Color.muted)      slow pulse  gone at the next state change
+//   input    yellow (theme colors.toml) fast pulse  gone once Claude gets its answer
+//   done     green  (theme colors.toml) static      gone when you leave the workspace
+//   error    red    (bar.urgent)        static      gone when you leave the workspace
+//
+// Dots show on the focused workspace too. When several sessions share a
+// workspace the pill shows the most pressing one: input > error > done > running.
 BarWidget {
   id: root
   moduleName: "omarchy.workspaces"
@@ -22,15 +29,55 @@ BarWidget {
     return state + "/omarchy/agent-alerts.json"
   }
 
-  // Last successfully parsed { sessionId: {ws, state, at, pid} }.
+  // Last successfully parsed { "sid@ws": {ws, state, at, pid, sid} }.
   property var alertMap: ({})
-  // { wsId: epochMillis } — a record only counts if it is newer than the
-  // moment the workspace was last focused. Lets the widget clear instantly
-  // without waiting for the (fire-and-forget) helper to rewrite the file.
+  // { wsId: epochMillis } — a done/error record only counts if it is newer
+  // than the moment the workspace was last left. Lets the widget clear
+  // instantly without waiting for the (fire-and-forget) helper to rewrite
+  // the file. running/input are never dismissed this way.
   property var dismissedAt: ({})
 
+  readonly property var severity: ({ input: 4, error: 3, done: 2, running: 1 })
+
   readonly property bool hasInputAlert: root.anyAlert("input")
-  readonly property bool hasDoneAlert: root.anyAlert("done")
+  readonly property bool hasRunningAlert: root.anyAlert("running")
+
+  // Theme colours. Color exposes only foreground/background/accent/urgent/
+  // muted, so yellow and green are read from the theme's colors.toml with the
+  // same line regex Color.loadColors uses. Fallbacks are Tokyo Night.
+  property color yellow: "#e0af68"
+  property color green: "#9ece6a"
+
+  function parseThemeColors(content) {
+    var lines = String(content || "").split("\n")
+    var y = "", g = ""
+    for (var i = 0; i < lines.length; i++) {
+      var m = lines[i].match(/^\s*([A-Za-z0-9_-]+)\s*=\s*["']?(#[0-9A-Fa-f]{6})/)
+      if (!m) continue
+      if (m[1] === "yellow") y = m[2]
+      else if (m[1] === "green") g = m[2]
+    }
+    root.yellow = y.length > 0 ? y : "#e0af68"
+    root.green = g.length > 0 ? g : "#9ece6a"
+  }
+
+  FileView {
+    id: themeFile
+    path: Color.currentThemePath + "/colors.toml"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.parseThemeColors(text())
+    onLoadFailed: root.parseThemeColors("")
+  }
+
+  // A theme switch replaces colors.toml (the file watch usually catches it)
+  // and tells the shell over IPC, which reassigns Color.shellValues. Reload
+  // on that too so the dots never lag behind the rest of the bar.
+  Connections {
+    target: Color
+    function onShellValuesChanged() { themeFile.reload() }
+  }
 
   function parse(content) {
     try {
@@ -44,29 +91,31 @@ BarWidget {
 
   function recordCounts(rec, id) {
     if (!rec || rec.ws !== id) return false
-    if (rec.state !== "input" && rec.state !== "done") return false
-    var dismissed = root.dismissedAt[id]
-    if (dismissed !== undefined && (rec.at || 0) * 1000 <= dismissed) return false
+    if (root.severity[rec.state] === undefined) return false
+    if (rec.state === "done" || rec.state === "error") {
+      var dismissed = root.dismissedAt[id]
+      if (dismissed !== undefined && (rec.at || 0) * 1000 <= dismissed) return false
+    }
     return true
   }
 
-  // "" / "done" / "input", aggregated by max severity across sessions.
+  // "" or the highest-severity state among the sessions on workspace id.
   function alertFor(id) {
-    var result = ""
+    var result = "", best = 0
     var map = root.alertMap
-    for (var sid in map) {
-      var rec = map[sid]
+    for (var key in map) {
+      var rec = map[key]
       if (!root.recordCounts(rec, id)) continue
-      if (rec.state === "input") return "input"
-      result = "done"
+      var s = root.severity[rec.state]
+      if (s > best) { best = s; result = rec.state }
     }
     return result
   }
 
   function anyAlert(state) {
     var map = root.alertMap
-    for (var sid in map) {
-      var rec = map[sid]
+    for (var key in map) {
+      var rec = map[key]
       if (rec && rec.state === state && root.recordCounts(rec, rec.ws)) return true
     }
     return false
@@ -99,6 +148,31 @@ BarWidget {
     }
   }
 
+  // Focus-leave dismissal, tracked here rather than per pill: the Repeater
+  // rebuilds its delegates whenever Hyprland.workspaces.values changes, which
+  // often coincides with a focus change, and a per-pill onFocusedChanged can
+  // be lost in that rebuild. done/error on the workspace you just left are
+  // acknowledged; running/input are left alone.
+  property int lastFocusedId: -1
+
+  function focusedId() {
+    return Hyprland.focusedWorkspace !== null ? Hyprland.focusedWorkspace.id : -1
+  }
+
+  Component.onCompleted: root.lastFocusedId = root.focusedId()
+
+  Connections {
+    target: Hyprland
+    function onFocusedWorkspaceChanged() {
+      var prev = root.lastFocusedId
+      var cur = root.focusedId()
+      root.lastFocusedId = cur
+      if (prev < 0 || prev === cur) return
+      var a = root.alertFor(prev)
+      if (a === "done" || a === "error") root.dismiss(prev)
+    }
+  }
+
   FileView {
     id: alertsFile
     path: root.alertsPath
@@ -117,9 +191,9 @@ BarWidget {
     onTriggered: alertsFile.reload()
   }
 
-  // Two shared pulse drivers so every alerting pill breathes in unison and
+  // Two shared pulse drivers so every pulsing pill breathes in unison and
   // delegate rebuilds (workspaceIds() returns a fresh array) never restart
-  // a per-pill animation out of phase.
+  // a per-pill animation out of phase. done/error dots do not pulse.
   property real fastPulse: 1.0
   property real slowPulse: 1.0
 
@@ -132,7 +206,7 @@ BarWidget {
   }
 
   SequentialAnimation on slowPulse {
-    running: root.hasDoneAlert
+    running: root.hasRunningAlert
     loops: Animation.Infinite
     alwaysRunToEnd: true
     NumberAnimation { from: 1.0; to: 0.4; duration: 700; easing.type: Easing.InOutSine }
@@ -192,37 +266,43 @@ BarWidget {
 
         readonly property string alert: root.alertFor(modelData)
         readonly property bool alerting: alert !== ""
+        readonly property color alertColor: alert === "input" ? root.yellow
+                                          : alert === "error" ? (bar ? bar.urgent : Color.urgent)
+                                          : alert === "done" ? root.green
+                                          : Color.muted
 
         bar: root.bar
         text: focused ? "\uDB85\uDCFB" : (modelData === 10 ? "0" : String(modelData))
-        active: alerting
+        // The label takes the state colour for input/done/error; merely
+        // running leaves the workspace number alone.
+        active: alerting && alert !== "running"
         // Static: the label's own 160 ms colour Behavior fades it in.
-        activeColor: alert === "input" ? (bar ? bar.urgent : Color.urgent) : Color.accent
+        activeColor: alertColor
         opacity: occupied || focused || alerting ? 1 : 0.5
         tooltipText: alert === "input" ? "Claude needs input"
-                   : (alert === "done" ? "Claude finished" : "")
+                   : alert === "error" ? "Claude failed"
+                   : alert === "done" ? "Claude finished"
+                   : alert === "running" ? "Claude working" : ""
         horizontalMargin: 6
         verticalPadding: 6
         fixedWidth: root.vertical ? root.barSize : Style.space(20)
         fixedHeight: root.barSize
         onPressed: function() { root.focusWorkspace(modelData) }
 
-        // Edge-triggered: focusing an alerting workspace dismisses it.
-        onFocusedChanged: {
-          if (focused && alerting) root.dismiss(modelData)
-        }
-
         Rectangle {
-          readonly property real pulse: pill.alert === "input" ? root.fastPulse : root.slowPulse
+          readonly property real pulse: pill.alert === "input" ? root.fastPulse
+                                      : pill.alert === "running" ? root.slowPulse
+                                      : 1.0
           visible: pill.alerting
           width: Style.space(4)
           height: width
           radius: width / 2
           antialiasing: true
-          color: pill.activeColor
-          anchors.horizontalCenter: parent.horizontalCenter
-          anchors.bottom: parent.bottom
-          anchors.bottomMargin: Style.space(2)
+          color: pill.alertColor
+          anchors.left: parent.left
+          anchors.top: parent.top
+          anchors.leftMargin: Style.space(2)
+          anchors.topMargin: Style.space(2)
           transformOrigin: Item.Center
           opacity: pulse
           scale: 0.5 + pulse * 0.5   // 1.0 <-> 0.7
