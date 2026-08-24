@@ -1,0 +1,248 @@
+#!/bin/bash
+# omarchy-agent-alert — record per-session Claude Code alert state for the bar.
+#
+# Driven by Claude Code hooks; the payload arrives on stdin as JSON.
+#   omarchy-agent-alert input      # Notification  -> blocked, needs you
+#   omarchy-agent-alert done       # Stop          -> finished its turn
+#   omarchy-agent-alert clear      # UserPromptSubmit / SessionEnd / PostCompact
+#   omarchy-agent-alert clear --ws N   # from the bar widget, on focus
+#
+# A failing hook must never disturb a session, so every path exits 0.
+
+trap 'exit 0' EXIT
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+FILE="$STATE_DIR/agent-alerts.json"
+# The lock lives outside STATE_DIR on purpose: Quickshell's FileView watches
+# that directory, and lock churn there would wake it for nothing.
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/omarchy-agent-alert.lock"
+TTL=43200 # 12h; nothing legitimately waits that long
+NOW=$(date +%s)
+
+# notification_type values that mean "a human is being waited on". Everything
+# else Claude Code emits here (auth_success, push_notification, the ten
+# quota_auto_resume_* variants) must not light the bar.
+WANTED_NOTIFICATIONS="permission_prompt idle_prompt agent_needs_input"
+
+command -v jq >/dev/null 2>&1 || exit 0
+
+payload=""
+[ -t 0 ] || payload=$(cat)
+[ -n "$payload" ] || payload='{}'
+
+field() { jq -r --arg k "$1" '.[$k] // "" | tostring' <<<"$payload" 2>/dev/null; }
+
+# Walk up the process tree from $1, matching each ancestor against the
+# Hyprland client list. Depth varies (bash -> claude -> bash -> foot), so walk
+# until something matches. Sets WALK_WS to the workspace id; sets RESOLVED_PID to the
+# first "claude" ancestor seen (what liveness pruning checks) and
+# HERDR_SERVER_PID if a "herdr server" process is passed on the way up.
+HERDR_SERVER_PID=""
+WALK_WS=""
+walk_up() {
+  local pid=$1 ws ppid comm guard=0
+  WALK_WS=""
+  while [ "${pid:-0}" -gt 1 ] && [ "$guard" -lt 40 ]; do
+    guard=$((guard + 1))
+    comm=$(cat "/proc/$pid/comm" 2>/dev/null)
+    [ "$comm" = "claude" ] && [ -z "$RESOLVED_PID" ] && RESOLVED_PID=$pid
+    if [ "$comm" = "herdr" ] && [ -z "$HERDR_SERVER_PID" ] &&
+      tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qw server; then
+      HERDR_SERVER_PID=$pid
+    fi
+
+    ws=$(awk -v p="$pid" '$1 == p { print $2 }' <<<"$CLIENT_MAP")
+    case $ws in
+    "") ;;
+    # One pid can own windows on several workspaces (Nautilus does today).
+    # Bail rather than guess which one this session is sitting in.
+    *$'\n'*) return 1 ;;
+    *)
+      WALK_WS=$ws
+      return 0
+      ;;
+    esac
+
+    # PPid from /proc/<pid>/status, never field 4 of /proc/<pid>/stat, whose
+    # comm field can contain spaces and parentheses.
+    ppid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status" 2>/dev/null)
+    [ -n "$ppid" ] || return 1
+    pid=$ppid
+  done
+  return 1
+}
+
+# herdr is a client/server multiplexer: every pane is a child of "herdr
+# server", which itself is a child of whichever terminal first launched it.
+# The tree walk therefore always lands on that first terminal's workspace.
+# The windows that actually show the pane are the attached herdr *clients*;
+# find them through their unix-socket connections to the server and walk
+# each one up to its terminal window. Prints one workspace id per line.
+herdr_client_workspaces() {
+  local server=$1 ss_out inodes peers pid ws
+  command -v ss >/dev/null 2>&1 || return 1
+  ss_out=$(ss -xpH 2>/dev/null) || return 1
+  # ss -x columns: Netid State Recv-Q Send-Q LocalPath LocalInode PeerPath PeerInode users:(...)
+  inodes=$(awk -v s="pid=$server," '$9 ~ s { print $6 }' <<<"$ss_out")
+  [ -n "$inodes" ] || return 1
+  peers=$(awk -v s="pid=$server," -v inodes="$inodes" '
+    BEGIN { n = split(inodes, a, "\n"); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+    ($8 in want) && $9 !~ s {
+      while (match($9, /pid=[0-9]+/)) {
+        print substr($9, RSTART + 4, RLENGTH - 4)
+        $9 = substr($9, RSTART + RLENGTH)
+      }
+    }' <<<"$ss_out" | sort -u)
+  [ -n "$peers" ] || return 1
+  for pid in $peers; do
+    [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "herdr" ] || continue
+    walk_up "$pid" && [ -n "$WALK_WS" ] && echo "$WALK_WS"
+  done | sort -un
+}
+
+# Sets RESOLVED_WS (one or more workspace ids, newline separated) and
+# RESOLVED_PID.
+RESOLVED_WS=""
+RESOLVED_PID=""
+CLIENT_MAP=""
+resolve() {
+  local ws server
+  CLIENT_MAP=$(hyprctl -j clients 2>/dev/null | jq -r '.[] | "\(.pid) \(.workspace.id)"' 2>/dev/null) || return 1
+  [ -n "$CLIENT_MAP" ] || return 1
+
+  walk_up $$
+  ws=$WALK_WS
+
+  server=$HERDR_SERVER_PID
+  # A daemonised server is not in our ancestry; find it by its socket instead.
+  if [ -z "$server" ] && [ -n "${HERDR_SOCKET_PATH:-}" ] && command -v ss >/dev/null 2>&1; then
+    server=$(ss -xlpH 2>/dev/null | awk -v p="$HERDR_SOCKET_PATH" '$5 == p' |
+      grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
+  fi
+  if [ -n "$server" ]; then
+    local hws
+    hws=$(herdr_client_workspaces "$server")
+    if [ -n "$hws" ]; then
+      RESOLVED_WS=$hws
+      return 0
+    fi
+  fi
+
+  [ -n "$ws" ] || return 1
+  RESOLVED_WS=$ws
+  return 0
+}
+
+active_ws() { hyprctl -j activeworkspace 2>/dev/null | jq -r '.id // ""' 2>/dev/null; }
+
+# Read-modify-write under flock, pruning dead and expired entries first, then
+# applying $1 as a jq filter. Written with mktemp + mv: FileView follows the
+# inode swap via its parent-directory watch, and truncate-in-place would leave
+# a window where the widget reads torn JSON.
+mutate() {
+  local filter=$1
+  shift
+
+  mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+  exec 9>"$LOCK" 2>/dev/null || return 0
+  flock -w 5 9 2>/dev/null || return 0
+
+  local cur
+  cur=$(cat "$FILE" 2>/dev/null)
+  jq -e 'type == "object" and (.sessions | type == "object")' <<<"$cur" >/dev/null 2>&1 ||
+    cur='{"sessions":{}}'
+
+  local dead=() sid pid at
+  while IFS=$'\t' read -r sid pid at; do
+    [ -n "$sid" ] || continue
+    if [ -n "$pid" ] && [ "$pid" != "null" ] && ! kill -0 "$pid" 2>/dev/null; then
+      dead+=("$sid")
+    elif [ -n "$at" ] && [ "$at" != "null" ] && [ $((NOW - at)) -gt "$TTL" ]; then
+      dead+=("$sid")
+    fi
+  done < <(jq -r '.sessions | to_entries[]
+    | [.key, (.value.pid // "" | tostring), (.value.at // 0 | tostring)] | @tsv' <<<"$cur" 2>/dev/null)
+
+  local deadjson='[]'
+  if [ ${#dead[@]} -gt 0 ]; then
+    deadjson=$(printf '%s\n' "${dead[@]}" | jq -R . | jq -s . 2>/dev/null) || deadjson='[]'
+  fi
+
+  local tmp
+  tmp=$(mktemp "$STATE_DIR/.agent-alerts.XXXXXX" 2>/dev/null) || return 0
+  if jq --argjson dead "$deadjson" "$@" \
+    ".sessions |= with_entries(select(.key as \$k | (\$dead | index(\$k)) | not)) | $filter" \
+    <<<"$cur" >"$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$FILE" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}
+
+set_state() {
+  local state=$1 sid active ws wsjson
+  sid=$(field session_id)
+  [ -n "$sid" ] || return 0
+
+  resolve || return 0
+  [ -n "$RESOLVED_WS" ] || return 0
+
+  # You are already looking at it — there is nothing to alert about.
+  active=$(active_ws)
+  for ws in $RESOLVED_WS; do
+    [ "$ws" = "$active" ] && return 0
+  done
+
+  wsjson=$(printf '%s\n' $RESOLVED_WS | jq -s . 2>/dev/null) || return 0
+
+  # One entry per workspace showing the session (a herdr pane can be attached
+  # from several windows), keyed "<sid>@<ws>" and carrying sid for clearing.
+  # input outranks done: a turn that ends while still blocked on a prompt must
+  # not quietly downgrade to the calmer colour.
+  mutate '. as $root
+    | reduce $wss[] as $ws (.;
+        ($sid + "@" + ($ws | tostring)) as $k
+        | .sessions[$k] =
+          (if (.sessions[$k].state == "input" and $st == "done")
+           then (.sessions[$k] + {ws: $ws, at: $at, pid: $pid, sid: $sid})
+           else {ws: $ws, state: $st, at: $at, pid: $pid, sid: $sid}
+           end))' \
+    --arg sid "$sid" --arg st "$state" \
+    --argjson wss "$wsjson" --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}"
+}
+
+cmd=${1:-}
+shift 2>/dev/null
+
+case "$cmd" in
+input)
+  ntype=$(field notification_type)
+  # Belt and braces: settings.json already carries a matcher, but filtering
+  # here too means a matcher that changes shape cannot start false-alerting.
+  [ -n "$ntype" ] && ! grep -qw -- "$ntype" <<<"$WANTED_NOTIFICATIONS" && exit 0
+  set_state input
+  ;;
+done)
+  # Stop fires on the auto-compact boundary too. That continuation is not a
+  # finished turn, and nothing would clear the badge it left behind.
+  [ "$(field stop_hook_active)" = "true" ] && exit 0
+  set_state done
+  ;;
+clear)
+  if [ "${1:-}" = "--ws" ] && [ -n "${2:-}" ]; then
+    case $2 in
+    '' | *[!0-9-]*) exit 0 ;;
+    esac
+    mutate '.sessions |= with_entries(select(.value.ws != $ws))' --argjson ws "$2"
+  else
+    sid=$(field session_id)
+    [ -n "$sid" ] || exit 0
+    mutate '.sessions |= with_entries(select(.value.sid != $sid and .key != $sid))' --arg sid "$sid"
+  fi
+  ;;
+*)
+  exit 0
+  ;;
+esac
+
+exit 0

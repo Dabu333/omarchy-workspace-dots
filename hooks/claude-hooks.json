@@ -1,0 +1,58 @@
+{
+  "Stop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "~/.local/bin/omarchy-agent-alert done",
+          "timeout": 10
+        }
+      ]
+    }
+  ],
+  "Notification": [
+    {
+      "matcher": "permission_prompt|idle_prompt|agent_needs_input",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "~/.local/bin/omarchy-agent-alert input",
+          "timeout": 10
+        }
+      ]
+    }
+  ],
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "~/.local/bin/omarchy-agent-alert clear",
+          "timeout": 10
+        }
+      ]
+    }
+  ],
+  "SessionEnd": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "~/.local/bin/omarchy-agent-alert clear",
+          "timeout": 10
+        }
+      ]
+    }
+  ],
+  "PostCompact": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "~/.local/bin/omarchy-agent-alert clear",
+          "timeout": 10
+        }
+      ]
+    }
+  ]
+}
