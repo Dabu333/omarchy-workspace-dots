@@ -74,6 +74,6 @@ Claude Code sessions that were already running pick the hooks up via the
 settings watcher; if unsure, run /hooks inside them or restart them.
 
 Test: in a Claude session on workspace N, ask something trivial. Pill N gets a
-grey pulsing dot top-left at once, green when the turn ends; the green dot goes
+white pulsing dot top-left at once, green when the turn ends; the green dot goes
 away once you have been on workspace N and leave it.
 DONE

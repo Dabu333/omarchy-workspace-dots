@@ -6,14 +6,14 @@ workspace too.
 
 | Dot | Meaning | Colour | Pulse | Goes away when |
 |---|---|---|---|---|
-| **grey** | Claude is **working** | `Color.muted` | slow (700 ms) | the next state change (done / input / error / session end) |
-| **yellow** | Claude **needs you** — permission prompt, question, elicitation | theme `colors.toml` `yellow` (fallback `#e0af68`) | fast (350 ms) | Claude actually gets your answer — approve (→ grey), deny/reply (→ grey or green), Esc + new prompt (→ grey). **Never** by just visiting the workspace |
+| **white** | Claude is **working** | bar `foreground` (theme text colour) | slow (700 ms) | the next state change (done / input / error / session end) |
+| **yellow** | Claude **needs you** — permission prompt, question, elicitation | theme `colors.toml` `yellow` (fallback `#e0af68`) | fast (350 ms) | Claude actually gets your answer — approve (→ white), deny/reply (→ white or green), Esc + new prompt (→ white). **Never** by just visiting the workspace |
 | **green** | Claude **finished** its turn | theme `colors.toml` `green` (fallback `#9ece6a`) | none | you have been on that workspace and then **leave** it |
 | **red** | the turn **failed** (API error, rate limit, network, crash) | `bar.urgent` | none | same as green |
 
 Tool failures are not errors here — Claude handles those itself and stays
-grey. When several sessions share a workspace the pill shows the most pressing
-one: yellow > red > green > grey.
+white. When several sessions share a workspace the pill shows the most pressing
+one: yellow > red > green > white.
 
 Built and verified on **Omarchy 4.0.0.alpha / Hyprland 0.56 / Quickshell 0.3 /
 Claude Code 2.1.241**, terminals `foot`, with and without the `herdr`
@@ -101,10 +101,10 @@ a stale wiring behind; hooks that are not ours are untouched. By hand:
 
 From a Claude session on workspace N:
 
-1. Send a prompt → grey slow dot top-left of pill N at once, even while you
+1. Send a prompt → white slow dot top-left of pill N at once, even while you
    are on N.
 2. Ask it to run something that needs approval → yellow fast dot. Switch away
-   and back → still yellow. Approve → grey. Deny → Claude ends the turn → green.
+   and back → still yellow. Approve → white. Deny → Claude ends the turn → green.
 3. Turn ends → green. Stay on N → stays green. Switch to another workspace →
    gone.
 4. Watch the state with `cat ~/.local/state/omarchy/agent-alerts.json`.
@@ -148,7 +148,7 @@ The helper walks **up the process tree** from the hook shell
   what finished. The widget hides them instantly (`dismissedAt`) and a
   debounced `clear --ws N` catches up the file — removing only `done`/`error`
   entries, never a `running`/`input` of another session on that workspace.
-- **Error = `StopFailure` only.** Tool failures stay grey; Claude deals with
+- **Error = `StopFailure` only.** Tool failures stay white; Claude deals with
   those.
 - **No false alerts.** `Stop` also fires on the auto-compact boundary
   (`stop_hook_active: true`) — ignored. Only four `notification_type`s count
@@ -159,7 +159,7 @@ The helper walks **up the process tree** from the hook shell
 - **Atomic writes** (`mktemp` + `mv`) under `flock`; the lock lives in
   `$XDG_RUNTIME_DIR` so Quickshell's directory watch is not woken by it.
 - **Theme-aware.** Yellow/green are re-read from `colors.toml` on file change
-  and on the shell's own theme-switch signal; grey and red come from `Color`.
+  and on the shell's own theme-switch signal; white comes from the bar foreground, red from `Color`.
 
 ## Troubleshooting
 
@@ -168,7 +168,7 @@ The helper walks **up the process tree** from the hook shell
 | No dot ever | `cat ~/.local/state/omarchy/agent-alerts.json` right after sending a prompt. Empty → hooks not active (`/hooks` in that session, or restart it). Has an entry → widget: `omarchy restart shell`. |
 | Dot on the wrong workspace | You are in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
 | Yellow/green look wrong | The theme's `colors.toml` lacks `yellow`/`green` → the Tokyo Night fallbacks are used. Add the keys to a custom theme overlay. |
-| Grey dot hard to see | `Color.muted` is whatever the theme says; on dark-muted themes (e.g. Tokyo Night `#414868`) the slow pulse is subtle by design. |
+| Running dot hard to see | It uses the bar `foreground` (theme text colour), so it is as visible as the workspace numbers themselves. |
 | Widget warnings | Only in `/run/user/1000/quickshell/by-pid/<pid>/log.log` (`qs list --all` prints the pid), never journalctl. |
 | Hot-reload stalls | `omarchy restart shell`. |
 

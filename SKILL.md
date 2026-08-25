@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "Omarchy Workspace Dots" — a per-workspace status light in the Omarchy bar for Claude Code sessions (grey = working, yellow = needs input, green = finished, red = turn failed). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "Omarchy Workspace Dots" — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # Omarchy Workspace Dots — agent instructions
@@ -63,17 +63,17 @@ own it. Back up before touching `~/.claude/settings.json` (no git here).
    echo '{"session_id":"test"}' | FAKE_PID=<claude pid> bash "$S" done
    echo '{"session_id":"test"}' | bash "$S" clear; rm "$S"
    ```
-   While the entries exist the pill must show a grey (then green) dot
+   While the entries exist the pill must show a white (then green) dot
    top-left — even if that workspace is focused. Look with
    `grim -g "0,0 600x44" -s 3 /tmp/bar.png`, or ask the user.
-4. Ask the user for the real signal: send a prompt on workspace N → grey at
-   once; trigger a permission prompt → yellow, approve → grey; turn ends →
+4. Ask the user for the real signal: send a prompt on workspace N → white at
+   once; trigger a permission prompt → yellow, approve → white; turn ends →
    green; leave N → gone.
 
 ## 4. Known traps (each cost a session — do not rediscover them)
 
 - **`PreToolUse` is the approval signal.** It fires only after permission
-  is granted, so `PreToolUse → running` is what turns yellow back to grey.
+  is granted, so `PreToolUse → running` is what turns yellow back to white.
   Do not add a "approved" hook of your own; there is none.
 - **`idle_prompt` must stay out of the `Notification` matcher** and out of
   `WANTED_NOTIFICATIONS`. It fires 60 s after a finished turn and would flip

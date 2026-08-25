@@ -12,7 +12,7 @@ import qs.Ui
 // per-session state into agent-alerts.json. A pill whose workspace hosts a
 // session grows a dot in its top-left corner:
 //
-//   running  grey   (Color.muted)      slow pulse  gone at the next state change
+//   running  white  (bar foreground)   slow pulse  gone at the next state change
 //   input    yellow (theme colors.toml) fast pulse  gone once Claude gets its answer
 //   done     green  (theme colors.toml) static      gone when you leave the workspace
 //   error    red    (bar.urgent)        static      gone when you leave the workspace
@@ -269,7 +269,7 @@ BarWidget {
         readonly property color alertColor: alert === "input" ? root.yellow
                                           : alert === "error" ? (bar ? bar.urgent : Color.urgent)
                                           : alert === "done" ? root.green
-                                          : Color.muted
+                                          : (bar ? bar.foreground : Color.foreground)
 
         bar: root.bar
         text: focused ? "\uDB85\uDCFB" : (modelData === 10 ? "0" : String(modelData))
