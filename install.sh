@@ -19,11 +19,12 @@ done
 omarchy plugin list >/dev/null 2>&1 || fail "'omarchy plugin' not available — needs Omarchy with the Quickshell bar (4.x)"
 
 # --- 1. helper --------------------------------------------------------------
-say "Installing ~/.local/bin/omarchy-agent-alert"
-mkdir -p "$HOME/.local/bin"
-[ -f "$HOME/.local/bin/omarchy-agent-alert" ] && cp "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak.$ts"
-install -m 755 "$here/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert"
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "note: ~/.local/bin is not on PATH for this shell; hooks use the absolute path so that is fine" ;; esac
+# Root-owned so no process running as the user can rewrite a script that every
+# Claude Code hook executes (hardening ticket 06). Needs sudo once per install.
+say "Installing /usr/local/bin/omarchy-agent-alert (root-owned; sudo)"
+sudo install -o root -g root -m 755 "$here/bin/omarchy-agent-alert" /usr/local/bin/omarchy-agent-alert
+# Older installs put a user-writable copy in ~/.local/bin; remove it and its backups.
+rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
 
 # --- 2. bar plugin ----------------------------------------------------------
 if [ ! -d "$plugin_dir" ]; then
@@ -65,7 +66,7 @@ omarchy restart shell >/dev/null 2>&1 || true
 cat <<DONE
 
 Installed.
-  helper : ~/.local/bin/omarchy-agent-alert
+  helper : /usr/local/bin/omarchy-agent-alert (root-owned)
   plugin : $plugin_dir  (id $plugin_id)
   hooks  : $settings   (backup $settings.bak.$ts)
 

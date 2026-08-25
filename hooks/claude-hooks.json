@@ -4,7 +4,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "~/.local/bin/omarchy-agent-alert running",
+          "command": "/usr/local/bin/omarchy-agent-alert running",
           "timeout": 10
         }
       ]
@@ -15,7 +15,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "~/.local/bin/omarchy-agent-alert running",
+          "command": "/usr/local/bin/omarchy-agent-alert running",
           "timeout": 10
         }
       ]
@@ -26,7 +26,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "~/.local/bin/omarchy-agent-alert input",
+          "command": "/usr/local/bin/omarchy-agent-alert input",
           "timeout": 10
         }
       ]
@@ -38,7 +38,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "~/.local/bin/omarchy-agent-alert input",
+          "command": "/usr/local/bin/omarchy-agent-alert input",
           "timeout": 10
         }
       ]
@@ -49,7 +49,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "~/.local/bin/omarchy-agent-alert done",
+          "command": "/usr/local/bin/omarchy-agent-alert done",
           "timeout": 10
         }
       ]
@@ -60,7 +60,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "~/.local/bin/omarchy-agent-alert error",
+          "command": "/usr/local/bin/omarchy-agent-alert error",
           "timeout": 10
         }
       ]
@@ -71,7 +71,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "~/.local/bin/omarchy-agent-alert running",
+          "command": "/usr/local/bin/omarchy-agent-alert running",
           "timeout": 10
         }
       ]
@@ -82,7 +82,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "~/.local/bin/omarchy-agent-alert clear",
+          "command": "/usr/local/bin/omarchy-agent-alert clear",
           "timeout": 10
         }
       ]

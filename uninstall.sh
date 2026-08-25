@@ -8,7 +8,8 @@ ts=$(date +%s)
 omarchy plugin disable "$plugin_id" 2>/dev/null || true
 omarchy plugin enable omarchy.workspaces left 2>/dev/null || true
 rm -rf "$HOME/.config/omarchy/plugins/$plugin_id"
-rm -f "$HOME/.local/bin/omarchy-agent-alert"
+sudo rm -f /usr/local/bin/omarchy-agent-alert
+rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
 rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agent-alerts.json"
 
 if [ -f "$settings" ]; then

@@ -33,9 +33,12 @@ That is the whole thing. `install.sh` is idempotent and backs up every file it
 touches as `<file>.bak.<epoch>`. What it does, step by step — and what you
 would do by hand:
 
-### 1. The helper — `~/.local/bin/omarchy-agent-alert`
+### 1. The helper — `/usr/local/bin/omarchy-agent-alert`
 
-A bash script Claude Code's hooks call. It receives the hook payload on stdin,
+A bash script Claude Code's hooks call. It is installed **root-owned** so that
+nothing running as your user (an agent included) can rewrite a script that
+executes inside every Claude Code tool call; that is the one `sudo` in the
+installer. It receives the hook payload on stdin,
 works out **which Hyprland workspace the calling session lives on**, and
 writes the state into `~/.local/state/omarchy/agent-alerts.json`:
 
@@ -49,7 +52,7 @@ session. It runs on every tool call, so it is kept cheap (~25 ms plus one
 `hyprctl -j clients` and one `ss -xp`).
 
 ```bash
-install -m 755 bin/omarchy-agent-alert ~/.local/bin/omarchy-agent-alert
+sudo install -o root -g root -m 755 bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert
 ```
 
 ### 2. The bar widget — a clone of the built-in workspaces plugin

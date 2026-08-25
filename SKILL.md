@@ -56,7 +56,7 @@ own it. Back up before touching `~/.claude/settings.json` (no git here).
 3. Simulated hook from an existing session's shell, pointing the walk at a
    real claude pid:
    ```bash
-   S=$(mktemp); cp ~/.local/bin/omarchy-agent-alert "$S"
+   S=$(mktemp); cp /usr/local/bin/omarchy-agent-alert "$S"
    sed -i 's/^  walk_up \$\$$/  walk_up "${FAKE_PID:-$$}"/' "$S"
    echo '{"session_id":"test"}' | FAKE_PID=<claude pid> bash "$S" running
    cat ~/.local/state/omarchy/agent-alerts.json     # expect ws = that session's workspace, state running
