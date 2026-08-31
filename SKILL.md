@@ -36,6 +36,12 @@ events `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `Notification`,
 ./install.sh
 ```
 
+No checkout on this machine yet? The repo is private: use the one-line
+install from README "On a new machine" (it signs `gh` in over HTTPS, clones
+to `~/.local/share/omarchy-workspace-dots`, runs `install.sh`; the same line
+updates). Do not try `curl … | bash` or an SSH clone — the raw URL 404s and
+there is usually no SSH key.
+
 If the user wants it done by hand, follow README "Install (A → Z)" exactly;
 the three pieces are `bin/omarchy-agent-alert`, `plugin/Workspaces.qml`
 (into the `omarchy plugin clone omarchy.workspaces` directory), and

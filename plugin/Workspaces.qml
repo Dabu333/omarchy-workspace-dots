@@ -8,7 +8,7 @@ import qs.Ui
 
 // Workspace pills with a status light for Claude Code sessions.
 //
-// ~/.local/bin/omarchy-agent-alert (driven by Claude Code hooks) records
+// /usr/local/bin/omarchy-agent-alert (driven by Claude Code hooks) records
 // per-session state into agent-alerts.json. A pill whose workspace hosts a
 // session grows a dot in its top-left corner:
 //

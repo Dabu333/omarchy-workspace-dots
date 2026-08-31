@@ -15,23 +15,61 @@ Tool failures are not errors here — Claude handles those itself and stays
 white. When several sessions share a workspace the pill shows the most pressing
 one: yellow > red > green > white.
 
-Built and verified on **Omarchy 4.0.0.alpha / Hyprland 0.56 / Quickshell 0.3 /
-Claude Code 2.1.241**, terminals `foot`, with and without the `herdr`
-multiplexer.
+Built on Omarchy 4.0.0.alpha / Claude Code 2.1.241; last verified on
+**Omarchy 4.0.1 / Hyprland 0.56.2 / Quickshell 0.3 / Claude Code 2.1.251**,
+terminals `foot`, with and without the `herdr` multiplexer.
 
 ---
 
 ## Install (A → Z)
 
+### On a new machine — one line
+
+The repo is private, so the line first makes sure `gh` is installed and signed
+in (a one-time GitHub device-code login in the browser), then clones over
+HTTPS into `~/.local/share/omarchy-workspace-dots` and runs `install.sh`.
+Paste it into a terminal **inside your Omarchy session** — the bar has to be
+running because `omarchy plugin clone` talks to it:
+
 ```bash
-git clone git@github.com:Dabu333/omarchy-workspace-dots.git
+D=~/.local/share/omarchy-workspace-dots; command -v gh >/dev/null || omarchy pkg add github-cli; gh auth status -h github.com >/dev/null 2>&1 || gh auth login -h github.com -p https -w; if [ -d "$D/.git" ]; then git -C "$D" pull --ff-only; else git clone -c credential.helper='!gh auth git-credential' https://github.com/Dabu333/omarchy-workspace-dots.git "$D"; fi && "$D/install.sh"
+```
+
+Expect **one `sudo` password prompt** (the helper is installed root-owned).
+**The same line is the update command**: when the clone already exists it
+fast-forwards it and re-runs the idempotent installer.
+
+What the line relies on, and what it deliberately leaves alone:
+
+- **No SSH key needed.** `-p https` keeps `gh` on HTTPS even if the account's
+  git protocol is set to `ssh`.
+- **No global git config change.** The `gh` credential helper is set only in
+  the clone's own `.git/config` (`git clone -c …`); `~/.gitconfig` and
+  `~/.config/git/config` are not touched. Nothing is written to `.git/config`
+  but the helper name — no token ever lands on disk outside `gh`'s keyring.
+- **Missing tools are installed, not fatal.** `gh` here, and `jq` / `flock` /
+  `ss` inside `install.sh`, via `omarchy pkg add`.
+- **Fail-closed.** `install.sh` runs only if the clone or fast-forward
+  succeeded (`fi && …`), so a diverged or dirty clone stops before touching
+  anything.
+- **`gh auth login -w` without a browser** prints the device code and URL and
+  waits; enter them on any device.
+
+### From a checkout (contributor path)
+
+```bash
+git clone git@github.com:Dabu333/omarchy-workspace-dots.git   # SSH: needs a key on the account
+# or, with gh signed in:  gh repo clone Dabu333/omarchy-workspace-dots
 cd omarchy-workspace-dots
 ./install.sh
 ```
 
 That is the whole thing. `install.sh` is idempotent and backs up every file it
-touches as `<file>.bak.<epoch>`. What it does, step by step — and what you
-would do by hand:
+touches as `<file>.bak.<epoch>`. Its preflight installs `jq` / `util-linux` /
+`iproute2` if missing, warns (does not fail) when Claude Code is older than
+2.1.241 or when an Omarchy update changed the stock `Workspaces.qml` this
+plugin is based on. What it does, step by step — and what you would do by
+hand:
 
 ### 1. The helper — `/usr/local/bin/omarchy-agent-alert`
 
@@ -171,11 +209,18 @@ The helper walks **up the process tree** from the hook shell
 | Running dot hard to see | It uses the bar `foreground` (theme text colour), so it is as visible as the workspace numbers themselves. |
 | Widget warnings | Only in `/run/user/1000/quickshell/by-pid/<pid>/log.log` (`qs list --all` prints the pid), never journalctl. |
 | Hot-reload stalls | `omarchy restart shell`. |
+| One-liner: `gh auth status` fails, or the clone asks for a username/password | `gh auth login -h github.com -p https -w`, then paste the line again. The clone's helper is `!gh auth git-credential` — check with `git -C ~/.local/share/omarchy-workspace-dots config credential.helper`. |
+| One-liner: `git pull --ff-only` refuses (local edits, diverged) | `git -C ~/.local/share/omarchy-workspace-dots status`; stash or `git -C ~/.local/share/omarchy-workspace-dots reset --hard origin/main`, then paste the line again. |
+| Installer warns the stock `Workspaces.qml` changed | An Omarchy update touched the built-in widget. `diff /usr/share/omarchy/shell/plugins/bar/widgets/Workspaces.qml plugin/Workspaces.qml`, port the upstream change into `plugin/Workspaces.qml`, update `stock_sha` in `install.sh`. |
+| Installer warns about the Claude Code version | `PermissionRequest` / `StopFailure` / `PostCompact` need Claude Code ≥ 2.1.241; older versions never light yellow or red. Update Claude Code, the hooks are already in place. |
 
 ## Uninstall
 
-`./uninstall.sh` — disables the clone, re-enables `omarchy.workspaces`,
-removes helper/state, strips the hooks (settings backed up first).
+`./uninstall.sh` (after the one-line install:
+`~/.local/share/omarchy-workspace-dots/uninstall.sh`) — disables the clone,
+re-enables `omarchy.workspaces`, removes helper/state, strips the hooks
+(settings backed up first). The clone directory itself and the `gh` login are
+left alone.
 
 ## For AI assistants
 

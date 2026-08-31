@@ -10,13 +10,45 @@ settings="$HOME/.claude/settings.json"
 ts=$(date +%s)
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # --- 0. preflight -----------------------------------------------------------
-for c in omarchy hyprctl jq flock ss; do
-  command -v "$c" >/dev/null 2>&1 || fail "missing '$c' (jq/flock/iproute2 are needed; is this Omarchy?)"
+for c in omarchy hyprctl; do
+  command -v "$c" >/dev/null 2>&1 || fail "missing '$c' — is this Omarchy?"
 done
-omarchy plugin list >/dev/null 2>&1 || fail "'omarchy plugin' not available — needs Omarchy with the Quickshell bar (4.x)"
+# 'omarchy plugin list' asks the running shell, so this also proves the bar is
+# up: run the installer from a terminal inside your Omarchy session.
+omarchy plugin list >/dev/null 2>&1 || fail "'omarchy plugin' not available — needs Omarchy 4.x with the Quickshell bar, and the shell must be running"
+
+# Tools a package can supply are installed rather than being fatal.
+missing=()
+command -v jq    >/dev/null 2>&1 || missing+=(jq)
+command -v flock >/dev/null 2>&1 || missing+=(util-linux)
+command -v ss    >/dev/null 2>&1 || missing+=(iproute2)
+if [ ${#missing[@]} -gt 0 ]; then
+  say "Installing missing packages: ${missing[*]} (sudo)"
+  omarchy pkg add "${missing[@]}" || fail "could not install: ${missing[*]}"
+fi
+
+# The hook set relies on PermissionRequest / StopFailure / PostCompact, which
+# exist from Claude Code 2.1.241. An older Claude Code installs fine but would
+# never light yellow or red, so say so instead of failing.
+claude_min=2.1.241
+claude_ver=$(claude --version 2>/dev/null | grep -oE '^[0-9]+(\.[0-9]+)+' || true)
+if [ -z "$claude_ver" ]; then
+  warn "'claude' not found on PATH; hooks are installed anyway but need Claude Code >= $claude_min"
+elif [ "$(printf '%s\n' "$claude_min" "$claude_ver" | sort -V | head -n1)" != "$claude_min" ]; then
+  warn "Claude Code $claude_ver is older than $claude_min: PermissionRequest/StopFailure/PostCompact hooks will not fire (no yellow/red dots) until you update it"
+fi
+
+# plugin/Workspaces.qml is the stock widget plus the dots. If an Omarchy update
+# changed the stock widget, the clone still loads but may be missing that change.
+stock_qml="${OMARCHY_PATH:-/usr/share/omarchy}/shell/plugins/bar/widgets/Workspaces.qml"
+stock_sha=d0509e734d76d3c8cb68502a657ebae52e66bcc06988f2930567d67004f28325   # Omarchy 4.0.1
+if [ -f "$stock_qml" ] && [ "$(sha256sum "$stock_qml" | cut -d' ' -f1)" != "$stock_sha" ]; then
+  warn "the stock Workspaces.qml differs from the one this plugin was built on (Omarchy 4.0.1); port any upstream change: diff $stock_qml $here/plugin/Workspaces.qml"
+fi
 
 # --- 1. helper --------------------------------------------------------------
 # Root-owned so no process running as the user can rewrite a script that every
