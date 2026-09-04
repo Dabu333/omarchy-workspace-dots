@@ -42,7 +42,15 @@
 #
 # Every guard is evaluated inside the locked read-modify-write against the
 # file as it is at that moment, so racing hook processes cannot apply a
-# stale decision.
+# stale decision. Before that, set_state takes one unlocked look at the
+# stored record (current()): when it already holds the state and prompt
+# fingerprint the event would write, the event changes nothing and the
+# helper exits without asking the compositor or touching the file (the
+# common case: PreToolUse/PostToolUse pairs of a running turn). Only the
+# timestamp would differ, and that is refreshed at least hourly so the TTL
+# below cannot expire a live, silent session. A stale look can only ever
+# skip an event whose record a racing writer is replacing anyway; the write
+# path itself never trusts it.
 #
 # One record per session, keyed by session id:
 #   {"state","at","pid","ws":[..],"win":["5621ad8e6510",..],"tool":"<fp>|"}
@@ -226,7 +234,9 @@ mutate() {
 
   mkdir -p "$STATE_DIR" 2>/dev/null || return 0
   exec 9>"$LOCK" 2>/dev/null || return 0
-  flock -w 5 9 2>/dev/null || return 0
+  # A hook has 10 s in total; one read-modify-write takes well under 100 ms,
+  # so a second of waiting covers several sessions writing at once.
+  flock -w 1 9 2>/dev/null || return 0
 
   local cur
   cur=$(cat "$FILE" 2>/dev/null)
@@ -269,6 +279,23 @@ mutate() {
   fi
 }
 
+# The stored record of session $1, read once without the lock, as one line
+# of four fields separated by the unit separator (0x1f, which `read` never
+# collapses the way it does whitespace): state, tool, at, and the value
+# tool-expr $3 would give for the "tool" field (evaluated against that record
+# as $r and $2 as $fp). Prints nothing when there is no record or the file is
+# unreadable.
+US=$'\x1f'
+current() {
+  jq -r --arg sid "$1" --arg fp "$2" \
+    "(.sessions[\$sid] // null) as \$r | select(\$r != null)
+     | [\$r.state, (\$r.tool // \"\"), (\$r.at // 0), ($3)] | map(tostring) | join(\"\\u001f\")" \
+    "$FILE" 2>/dev/null
+}
+# How long a record may sit unchanged before an identical event refreshes
+# its timestamp anyway (keeps the TTL prune away from a live session).
+REFRESH=3600
+
 # Record $1 for this session: set_state <state> <tool-expr> [guard]
 #   tool-expr  jq expression for the new "tool" field: $fp, "", or ($r.tool // "")
 #   guard      jq boolean over $r (the stored record or null), $at (now), $fp,
@@ -277,9 +304,18 @@ mutate() {
 # the dot is a status light, not only an alert.
 set_state() {
   local state=$1 toolexpr=${2:-'""'} guard=${3:-true} sid wsjson winjson fp
+  local cur_state cur_tool cur_at new_tool
   sid=$(field session_id)
   [ -n "$sid" ] || return 0
   fp=$(fingerprint)
+
+  # Fast path (see header): nothing to do when the record already says this.
+  # Whether the guard would hold or not, the outcome is the same record.
+  IFS=$US read -r cur_state cur_tool cur_at new_tool < <(current "$sid" "$fp" "$toolexpr")
+  if [ "$cur_state" = "$state" ] && [ "$cur_tool" = "$new_tool" ] &&
+    [ "${cur_at:-0}" -eq "${cur_at:-0}" ] 2>/dev/null && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
+    return 0
+  fi
 
   resolve || return 0
   [ -n "$RESOLVED_WS" ] || return 0

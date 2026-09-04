@@ -1,15 +1,24 @@
 #!/bin/bash
 # Several sessions in one workspace.
 #
-# Runs against the real bar. Part (c), the dismissal test: two sessions in
-# one scratch window on an unfocused workspace N, one finished and one
-# running. The test then focuses N and comes straight back (the only test
-# that moves your focus, for about a second per round), after which the
-# finished session must be gone and the running one still white; a session
-# finishing on N later shows green again; a finished session moved off screen
-# in the same moment another finishes is acknowledged on its own; opening and
-# closing the scratchpad while on N neither dismisses nor swallows anything.
-# Parts (a) and (b) belong to ticket #5.
+# Runs against the real bar, with one scratch window on an unfocused
+# workspace N (nothing on your screen changes until part c).
+#   (a) Mixed states seeded on that window: three records on the same window
+#       address, the pill shows the most pressing one (input > error > done >
+#       running) and reveals the next as records are answered or cleared.
+#   (b) Three real headless `claude -p` sessions launched from the window:
+#       three records on that window while they run, none once they exit
+#       (Stop -> done, SessionEnd -> clear), pill back to no dot. Their hooks
+#       are the ones installed in ~/.claude/settings.json (the installed
+#       helper); WSDOTS_MODEL picks the model (default sonnet).
+#   (c) The dismissal test: two sessions, one finished and one running. The
+#       test then focuses N and comes straight back (the only test that moves
+#       your focus, for about a second per round), after which the finished
+#       session must be gone and the running one still white; a session
+#       finishing on N later shows green again; a finished session moved off
+#       screen in the same moment another finishes is acknowledged on its
+#       own; opening and closing the scratchpad while on N neither dismisses
+#       nor swallows anything.
 # Exit 0 when everything holds, 1 with the failing assertion printed.
 #
 #   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/multi.sh   # test the repo copy
@@ -18,10 +27,12 @@
 # when that differs from WSDOTS_HELPER the file-level assertions are skipped.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-need hyprctl jq grim magick foot
+need hyprctl jq grim magick foot claude uuidgen
 BAR="$WSDOTS_TESTS_DIR/bar-dots.sh"
+MODEL=${WSDOTS_MODEL:-sonnet}
 A=wsdots-multi-a; B=wsdots-multi-b; C=wsdots-multi-c; D=wsdots-multi-d
-SIDS="$A $B $C $D"
+S1=$(uuidgen); S2=$(uuidgen); S3=$(uuidgen)
+SIDS="$A $B $C $D $S1 $S2 $S3"
 
 [ -x "$WSDOTS_HELPER" ] || fail "helper not found: $WSDOTS_HELPER"
 pgrep -x quickshell >/dev/null || fail "the Omarchy shell (quickshell) is not running"
@@ -65,6 +76,16 @@ expect_record_gone() { # expect_record_gone <sid> <what>
   wait_for 3 "$2" no_record "$1" && ok "$2 (record $1 deleted after ${WAITED_MS} ms)" || fail "$2: record $1 still there: $(record "$1")"
 }
 expect_record() { has_record "$1" && ok "$2" || fail "$2: no record for $1"; }
+# Every listed session has a record whose win is exactly the scratch window.
+all_on_scratch() {
+  local sid rec
+  for sid in "$@"; do
+    rec=$(record "$sid")
+    [ -n "$rec" ] || return 1
+    [ "$(jq -c .win <<<"$rec")" = "[\"$(qs_addr "$SCRATCH_ADDR")\"]" ] || return 1
+  done
+}
+none_left() { local sid; for sid in "$@"; do no_record "$sid" || return 1; done; }
 # Focus N for a moment, then come back: N leaves the screen.
 away_and_back() {
   focus "$N"
@@ -74,10 +95,54 @@ away_and_back() {
   wait_for 3 "focus $F" sh -c '[ "$(hyprctl -j activeworkspace | jq -r .id)" = "$1" ]' _ "$F" || fail "could not return to workspace $F"
 }
 
-# 1. A done + B running on N
 scratch_open
 move_window "$SCRATCH_ADDR" "$N"
 wait_for 3 "window on $N" sh -c '[ "$(hyprctl -j clients | jq -r --arg a "$1" ".[] | select(.address == \$a) | .workspace.id")" = "$2" ]' _ "$SCRATCH_ADDR" "$N" || fail "could not move the scratch window to $N"
+
+# --- (a) mixed states on one window ----------------------------------------
+scratch_seed "$A" running; scratch_seed "$A" done
+scratch_seed "$B" running; scratch_seed "$B" input
+scratch_seed "$C" running
+all_on_scratch "$A" "$B" "$C" || fail "(a) three records on one window: $(jq -c .sessions "$WSDOTS_STATE")"
+ok "(a) three records share the window $(qs_addr "$SCRATCH_ADDR")"
+expect_pill 3 input "(a) B's open prompt outranks A done and C running"
+scratch_seed "$B" running
+expect_pill 3 done "(a) B answered: A done shows"
+scratch_seed "$C" error
+expect_pill 3 error "(a) C failing outranks A done"
+helper_here "$C" clear --sid "$C" --at "$(jq -r .at <<<"$(record "$C")")"
+expect_pill 3 done "(a) C cleared: A done shows again"
+helper_here "$A" clear --sid "$A" --at "$(jq -r .at <<<"$(record "$A")")"
+expect_pill 3 running "(a) A cleared: B running is all that is left"
+helper_here "$B" clear
+expect_pill 3 none "(a) nothing left: no dot"
+
+# --- (b) three real headless sessions -------------------------------------
+# One command line, three sessions in the background of the window's shell
+# (so they stay its children and the hooks resolve that window).
+launch=""
+for sid in "$S1" "$S2" "$S3"; do
+  launch="$launch claude -p 'run: sleep 2 && echo ok' --model '$MODEL' --session-id '$sid' --allowedTools 'Bash(sleep:*),Bash(echo:*)' </dev/null >/dev/null 2>&1 &"
+done
+scratch_run "$launch"
+if wait_for 90 "three sessions" all_on_scratch "$S1" "$S2" "$S3"; then
+  ok "(b) three live sessions on the window after ${WAITED_MS} ms: $(jq -c --arg a "$S1" --arg b "$S2" --arg c "$S3" '[.sessions[$a,$b,$c].state]' "$WSDOTS_STATE")"
+else
+  fail "(b) not all three sessions showed a record on the window within ${WAITED_MS} ms: $(jq -c --arg a "$S1" --arg b "$S2" --arg c "$S3" '[.sessions[$a,$b,$c]]' "$WSDOTS_STATE")"
+fi
+states=$(jq -r --arg a "$S1" --arg b "$S2" --arg c "$S3" '.sessions[$a,$b,$c].state' "$WSDOTS_STATE" | sort -u | tr '\n' ' ')
+case " $states" in *" input"* | *" error"*) fail "(b) a headless session went $states" ;; esac
+[ "$("$BAR" "$N")" != none ] || fail "(b) pill $N shows no dot while three sessions run"
+ok "(b) pill $N shows $("$BAR" "$N") while they run"
+if wait_for 180 "sessions gone" none_left "$S1" "$S2" "$S3"; then
+  ok "(b) all three records gone after the sessions exited (${WAITED_MS} ms)"
+else
+  fail "(b) records left after the sessions exited: $(jq -c --arg a "$S1" --arg b "$S2" --arg c "$S3" '[.sessions[$a,$b,$c]]' "$WSDOTS_STATE")"
+fi
+expect_pill 3 none "(b) no dot once the sessions are gone"
+
+# --- (c) dismissal across sessions -----------------------------------------
+# 1. A done + B running on N
 scratch_seed "$A" running; scratch_seed "$A" done
 scratch_seed "$B" running
 expect_pill 3 done "A done outranks B running"

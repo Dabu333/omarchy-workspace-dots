@@ -51,10 +51,16 @@ expect() { # expect <state> [tool] <what>
 expect_gone() { no_record "$S" || fail "$1: record should be gone: $(record "$S")"; ok "$1 -> gone"; }
 reset() { rm -f "$WSDOTS_STATE"; }
 
-# 1. prompt submit
+# 1. prompt submit; the fast path: the same state again leaves the file alone
 hook running "$(ev UserPromptSubmit)"
 expect running "" "UserPromptSubmit"
 [ "$(jq -c '.sessions[.sessions|keys[0]] | [.ws, .win]' "$WSDOTS_STATE")" = '[[2],["abc"]]' ] || fail "seam resolve: $(record "$S")"
+m1=$(file_mtime "$WSDOTS_STATE")
+hook running "$(ev UserPromptSubmit)"
+hook running "$(ev PreToolUse "$Z")"
+hook running "$(ev PostToolUse "$Z")"
+[ "$(file_mtime "$WSDOTS_STATE")" = "$m1" ] || fail "repeating the stored state rewrote the file"
+expect running "" "the same state three more times (mtime unchanged)"
 
 # 2. the batch race: PermissionRequest(X), sibling Y runs, subagent ends X, main ends X
 hook input "$(ev PermissionRequest "$X")"

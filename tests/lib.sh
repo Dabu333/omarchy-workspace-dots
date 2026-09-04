@@ -9,7 +9,8 @@
 # shell runs a tiny queue: the test drops "<sid> <state>" into a file and the
 # window's own shell feeds it to the helper, so the helper resolves *that*
 # window through its process tree, exactly as it does for a Claude session.
-# Nothing here touches the user's focus.
+# A line starting with "!" is run by that shell as a command instead (real
+# sessions launched from the window). Nothing here touches the user's focus.
 
 WSDOTS_HELPER=${WSDOTS_HELPER:-/usr/local/bin/omarchy-agent-alert}
 WSDOTS_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agent-alerts.json"
@@ -113,14 +114,19 @@ scratch_open() {
   mkdir -p "$WSDOTS_RUN"
   rm -f "$WSDOTS_RUN/queue" "$WSDOTS_RUN/done"
   : >"$WSDOTS_RUN/done"
-  # The queue loop: each line "<sid> <state>" is fed to the helper, then the
-  # line is echoed to the done file so the caller can wait for it.
+  # The queue loop: each line "<sid> <state>" is fed to the helper ("!<cmd>"
+  # is eval'd instead), then the line is echoed to the done file so the
+  # caller can wait for it. Commands that end in & stay children of this
+  # shell, so a helper run from them still resolves this window.
   local loop
   loop="while :; do
     if [ -s '$WSDOTS_RUN/queue' ]; then
       line=\$(head -1 '$WSDOTS_RUN/queue'); sed -i 1d '$WSDOTS_RUN/queue'
-      set -- \$line
-      printf '{\"session_id\":\"%s\"}' \"\$1\" | XDG_STATE_HOME='${XDG_STATE_HOME:-}' '$WSDOTS_HELPER' \"\$2\"
+      case \$line in
+      '!'*) eval \"\${line#!}\" ;;
+      *) set -- \$line
+         printf '{\"session_id\":\"%s\"}' \"\$1\" | XDG_STATE_HOME='${XDG_STATE_HOME:-}' '$WSDOTS_HELPER' \"\$2\" ;;
+      esac
       echo \"\$line\" >> '$WSDOTS_RUN/done'
     fi
     sleep 0.05
@@ -139,6 +145,16 @@ scratch_seed() {
   printf '%s %s\n' "$1" "$2" >>"$WSDOTS_RUN/queue"
   wait_for 5 "seed $1 $2" sh -c '[ "$(wc -l < "$1" 2>/dev/null || echo 0)" -gt "$2" ]' _ "$WSDOTS_RUN/done" "$n" ||
     fail "the scratch window did not run the helper for '$1 $2' within 5 s"
+}
+
+# Run a command from the scratch window's shell: scratch_run <command...>
+# (one line; end it with & to leave it running in the background there).
+scratch_run() {
+  local n
+  n=$(wc -l <"$WSDOTS_RUN/done" 2>/dev/null || echo 0)
+  printf '!%s\n' "$*" >>"$WSDOTS_RUN/queue"
+  wait_for 5 "run $*" sh -c '[ "$(wc -l < "$1" 2>/dev/null || echo 0)" -gt "$2" ]' _ "$WSDOTS_RUN/done" "$n" ||
+    fail "the scratch window did not run '$*' within 5 s"
 }
 
 scratch_close() {
@@ -168,7 +184,8 @@ scratch_state() {
 }
 scratch_state_cleanup() { [ -n "${XDG_STATE_HOME:-}" ] && rm -rf "$XDG_STATE_HOME"; }
 
-file_mtime() { stat -c %Y "$1" 2>/dev/null || echo 0; }
+# Modification time with nanoseconds, so two writes in one second differ.
+file_mtime() { stat -c %.9Y "$1" 2>/dev/null || echo 0; }
 # Rewrite the "at" of record $1 to $2 seconds ago (simulates an old record).
 age() {
   local tmp
