@@ -1,23 +1,50 @@
 # Omarchy Workspace Dots
 
 Workspace pills in the Omarchy bar carry a status light for the Claude Code
-session on that workspace — top-left of the pill, visible on the focused
+sessions on that workspace — top-left of the pill, visible on the focused
 workspace too.
 
 | Dot | Meaning | Colour | Pulse | Goes away when |
 |---|---|---|---|---|
 | **white** | Claude is **working** | bar `foreground` (theme text colour) | slow (700 ms) | the next state change (done / input / error / session end) |
-| **yellow** | Claude **needs you** — permission prompt, question, elicitation | theme `colors.toml` `yellow` (fallback `#e0af68`) | fast (350 ms) | Claude actually gets your answer — approve (→ white), deny/reply (→ white or green), Esc + new prompt (→ white). **Never** by just visiting the workspace |
-| **green** | Claude **finished** its turn | theme `colors.toml` `green` (fallback `#9ece6a`) | none | you have been on that workspace and then **leave** it |
+| **yellow** | Claude **needs you** — permission prompt, question, plan approval, elicitation | theme `colors.toml` `yellow` (fallback `#e0af68`) | fast (350 ms) | Claude actually gets your answer. **Approve** → white as soon as the approved tool finishes (at once for quick tools; a long command stays yellow until it ends). **Deny and tell Claude what to do** → white on its next tool call, green if it only replies. **Plain deny or Esc** → yellow until you type the next prompt (→ white) or Claude has sat idle for 60 s (→ green). **Never** by just visiting the workspace |
+| **green** | Claude **finished** its turn | theme `colors.toml` `green` (fallback `#9ece6a`) | none | its workspace has been on screen and then **leaves** it |
 | **red** | the turn **failed** (API error, rate limit, network, crash) | `bar.urgent` | none | same as green |
 
 Tool failures are not errors here — Claude handles those itself and stays
-white. When several sessions share a workspace the pill shows the most pressing
-one: yellow > red > green > white.
+white. For yellow, green and red the workspace number takes the same colour;
+a merely running session leaves the number alone.
 
-Built on Omarchy 4.0.0.alpha / Claude Code 2.1.241; last verified on
-**Omarchy 4.0.1 / Hyprland 0.56.2 / Quickshell 0.3 / Claude Code 2.1.251**,
-terminals `foot`, with and without the `herdr` multiplexer.
+v1.1 built and verified on **Omarchy 4.0.2 / Hyprland 0.56.2 / Quickshell
+0.3.1 / Claude Code 2.1.258**, terminal `foot`, with and without the `herdr`
+multiplexer. v1.0 was built on Omarchy 4.0.0.alpha / Claude Code 2.1.241.
+
+---
+
+## Several sessions
+
+Each Claude Code session has its own record, keyed by session id, and each
+record holds the **window address(es)** of the terminal the session runs in.
+The bar maps those addresses to workspaces live:
+
+- **Most pressing state wins.** When several sessions share a workspace the
+  pill shows the highest of yellow > red > green > white, and reveals the next
+  one as prompts are answered or finished sessions are acknowledged.
+- **Finished sessions are acknowledged one by one.** When a workspace leaves
+  the screen, exactly the green/red records shown there at that moment are
+  hidden and deleted. A session still running or waiting on that workspace
+  keeps its dot, and a session that finishes there later shows green again.
+  "On screen" is the set of active workspaces over all monitors, so focusing
+  another monitor acknowledges nothing; a special workspace (scratchpad)
+  covers a monitor without replacing its workspace, so toggling it neither
+  acknowledges nor swallows anything.
+- **The dot follows a moved window.** Move the terminal to another workspace
+  (keyboard, mouse, dispatcher) and the dot moves with it, with no hook event
+  in between.
+- **A closed window shows no dot.** Closing the terminal ends the session
+  (Claude Code runs `SessionEnd` on SIGHUP); a session killed outright leaves
+  a record that matches no window, so it shows nowhere and is pruned on the
+  next write by any session.
 
 ---
 
@@ -68,7 +95,8 @@ That is the whole thing. `install.sh` is idempotent and backs up every file it
 touches as `<file>.bak.<epoch>`. Its preflight installs `jq` / `util-linux` /
 `iproute2` if missing, warns (does not fail) when Claude Code is older than
 2.1.241 or when an Omarchy update changed the stock `Workspaces.qml` this
-plugin is based on. What it does, step by step — and what you would do by
+plugin is based on. It ends with `Installed Omarchy Workspace Dots v1.1.` and
+the paths it wrote. What it does, step by step — and what you would do by
 hand:
 
 ### 1. The helper — `/usr/local/bin/omarchy-agent-alert`
@@ -76,18 +104,29 @@ hand:
 A bash script Claude Code's hooks call. It is installed **root-owned** so that
 nothing running as your user (an agent included) can rewrite a script that
 executes inside every Claude Code tool call; that is the one `sudo` in the
-installer. It receives the hook payload on stdin,
-works out **which Hyprland workspace the calling session lives on**, and
-writes the state into `~/.local/state/omarchy/agent-alerts.json`:
+installer. It receives the hook payload on stdin, works out **which terminal
+window and Hyprland workspace the calling session lives in**, and keeps one
+record per session in `~/.local/state/omarchy/agent-alerts.json`:
 
 ```json
-{ "sessions": { "<session_id>@<ws>": { "ws": 5, "state": "done", "at": 1787593564, "pid": 181345, "sid": "<session_id>" } } }
+{ "sessions": { "<session_id>": { "state": "input", "at": 1787593564, "pid": 181345, "ws": [5], "win": ["5621ad8e6510"], "tool": "3f2a9c1d8e7b6a50" } } }
 ```
 
-Subcommands: `running`, `input`, `done`, `error`, `clear`, `clear --ws N`.
-Latest event wins. Every path exits 0 — a failing hook must never disturb a
-session. It runs on every tool call, so it is kept cheap (~25 ms plus one
-`hyprctl -j clients` and one `ss -xp`).
+`win` is the terminal window address as Quickshell reports it (lower-case
+hex, no `0x`); `ws` is the workspace at the time of writing and is used only
+when `win` is empty. `tool` is a fingerprint of the tool call whose prompt is
+open (`sha1(tool_name, tool_input)`, 16 hex chars), empty otherwise.
+
+Subcommands: `running`, `input`, `done`, `error`, `clear`, and
+`clear --sid S --at T` (the bar's acknowledgement: deletes session S only if
+it is still the done/error record written at second T). Every path exits 0 —
+a failing hook must never disturb a session. It runs on every tool call, so
+it is kept cheap: an event that would not change the record (the usual
+`PreToolUse`/`PostToolUse` pair of a running turn) is answered from one
+unlocked read of the file, without asking the compositor or writing (the
+timestamp is refreshed at most hourly). Only a real change costs a
+`hyprctl -j clients`, a locked read-modify-write and, under `herdr`, one
+`ss -xp`.
 
 ```bash
 sudo install -o root -g root -m 755 bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert
@@ -105,33 +144,42 @@ omarchy restart shell
 ```
 
 `Workspaces.qml` is the stock widget plus: a `FileView` watching the state
-file, a second `FileView` on the theme's `colors.toml` for yellow/green,
-per-pill `alert` state with a severity ranking, two shared pulse animations,
-and a focus-*leave* handler that hides green/red instantly and tells the
-helper to clear them.
+file, a second `FileView` on the theme's `colors.toml` for yellow/green, a
+live map from each record's window addresses to the workspaces showing them,
+a severity ranking per pill, two shared pulse animations, and a
+visible-workspace tracker that hides green/red records the moment their
+workspace leaves the screen and asks the helper to delete exactly those.
 
 ### 3. Claude Code hooks — `~/.claude/settings.json`
 
-Eight events, all calling the helper (see `hooks/claude-hooks.json`):
+Ten events, all calling the helper (see `hooks/claude-hooks.json`; every
+command is wrapped as `[ -x …helper ] && …helper <state> || true` with a 10 s
+timeout). For one tool call Claude Code runs them in this order:
+`PreToolUse` → permission rules → `PermissionRequest` → dialog (plus a
+`Notification` 6 s later if you have not answered) → on approval: the tool
+runs → `PostToolUse` or `PostToolUseFailure`. On a deny nothing else fires.
 
 | Event | Call | Why |
 |---|---|---|
-| `UserPromptSubmit` | `running` | you sent a prompt |
-| `PreToolUse` (all tools) | `running` | a tool is about to run — this is also the "you approved it" signal, because `PreToolUse` fires only after permission is granted |
-| `PermissionRequest` | `input` | permission prompt is about to open (no stdout → normal prompting continues) |
-| `Notification` (matcher `permission_prompt\|agent_needs_input\|elicitation_dialog\|elicitation_url_dialog`) | `input` | Claude is waiting for you |
-| `Stop` | `done` | turn finished |
+| `UserPromptSubmit` | `running` | you sent a prompt. After a plain deny or Esc this is what turns yellow back to white |
+| `PreToolUse` (all tools) | `running` | a tool is about to run. It fires **before** the permission dialog, so it is **not** an approval signal. `AskUserQuestion` / `ExitPlanMode` → `input` instead (Claude is asking you). While a prompt is open, a `PreToolUse` within 2 s of it is a sibling of the same batch and leaves yellow alone; one later than that means the dialog was resolved (deny with a message) → white |
+| `PostToolUse` | `running` | the tool finished. When the stored prompt has this tool's fingerprint, or none, this is the **approval signal**: yellow → white |
+| `PostToolUseFailure` | `running` | same, for an approved tool that then failed |
+| `PermissionRequest` | `input` | the permission dialog is about to open: the immediate yellow. Stores the tool fingerprint (no stdout → normal prompting continues) |
+| `Notification` (matcher `permission_prompt\|agent_needs_input\|elicitation_dialog\|elicitation_url_dialog\|idle_prompt`) | `input` | the 6 s-late backup for prompts and the only signal for elicitation dialogs; `idle_prompt` (60 s of silence) turns a white/yellow record **green**, because Esc and a plain deny end a turn without `Stop`. Every notification is ignored when the record changed less than 2 s ago (late news about a prompt that was just answered) |
+| `Stop` | `done` | turn finished (ignored with `stop_hook_active`, the auto-compact boundary) |
 | `StopFailure` | `error` | turn failed |
 | `PostCompact` | `running` | after an **auto**-compact the agent carries on; the helper reads `trigger` and turns a **manual** `/compact` into `clear` |
-| `SessionEnd` | `clear` | session gone |
+| `SessionEnd` | `clear` | session gone — `/exit`, and closing the terminal (SIGHUP) |
 
-`idle_prompt` is intentionally **not** in the `Notification` matcher: it fires
-60 s after a finished turn and would flip green to yellow with no later event
-to clear it.
+Events from a subagent carry `agent_id`; they never turn yellow into white
+(the main thread is still waiting on you).
 
 The installer strips every hook group that mentions `omarchy-agent-alert`
 and appends the current set, so re-running it after an upgrade never leaves
-a stale wiring behind; hooks that are not ours are untouched. By hand:
+a stale wiring behind; hooks that are not ours are untouched. It writes
+through a symlinked `settings.json` onto the real file (mode 600) and resets
+the state file to the v1.1 shape. By hand:
 `jq --slurpfile h hooks/claude-hooks.json '.hooks = $h[0]' ~/.claude/settings.json`
 (only if you have no other hooks).
 
@@ -142,14 +190,19 @@ From a Claude session on workspace N:
 1. Send a prompt → white slow dot top-left of pill N at once, even while you
    are on N.
 2. Ask it to run something that needs approval → yellow fast dot. Switch away
-   and back → still yellow. Approve → white. Deny → Claude ends the turn → green.
+   and back → still yellow. Approve → white once the tool finishes. Deny with
+   a message → white on Claude's next tool call. Plain deny → still yellow;
+   type the next prompt → white.
 3. Turn ends → green. Stay on N → stays green. Switch to another workspace →
    gone.
-4. Watch the state with `cat ~/.local/state/omarchy/agent-alerts.json`.
+4. Move the terminal to another workspace → the dot moves with it.
+5. Watch the state with `cat ~/.local/state/omarchy/agent-alerts.json`.
 
 Sessions that were already running when you installed pick up the hooks via
 Claude Code's settings watcher; if a session shows nothing, run `/hooks` in it
 or restart it.
+
+The scripts under `tests/` do most of this unattended (see Tests below).
 
 ---
 
@@ -157,19 +210,23 @@ or restart it.
 
 The helper walks **up the process tree** from the hook shell
 (`bash → claude → bash → foot`) and matches each ancestor pid against
-`hyprctl -j clients` until one owns a window. Two traps:
+`hyprctl -j clients` until one owns a window; it records that window's
+address, and the bar looks the workspace up live from then on. Two traps:
 
-1. **One pid can own windows on several workspaces** (Nautilus does). The
-   helper bails instead of guessing.
+1. **One pid can own windows on several workspaces** (Nautilus does; so can
+   a single-process terminal such as `foot --server` or kitty
+   `--single-instance`). The helper bails instead of guessing. Windows of
+   one pid on the **same** workspace are fine: all their addresses are
+   recorded and the pill lights while any of them shows that workspace.
 2. **Terminal multiplexers.** With [`herdr`](https://herdr.dev) (`foot -e herdr`)
    every pane is a child of `herdr server`, whose parent is *whichever window
    first launched it*. The tree walk therefore always landed on that first
    workspace — every finished session showed up under workspace 2. The helper
-   now detects the server (an ancestor named `herdr` with `server` in its
+   detects the server (an ancestor named `herdr` with `server` in its
    cmdline, or the listener on `$HERDR_SOCKET_PATH`), finds the **attached
    clients** via `ss -xp` (peer inodes of the server's unix sockets), and walks
    each client up to *its* terminal window. A pane shown in several windows
-   alerts every one of them; that is why state entries are keyed `sid@ws`.
+   records every one of them and alerts wherever they are.
 
    tmux/zellij daemonise their server (parent = init), so the tree walk finds
    nothing and no dot appears; the same socket-peer trick would work for them
@@ -177,50 +234,125 @@ The helper walks **up the process tree** from the hook shell
 
 ## Design rules that keep it from being annoying
 
-- **Latest event wins.** No transition special-cases: a `running` after
-  `input` *is* the feedback signal (approved tool → `PreToolUse`; deny/reply
-  → Claude continues or stops).
+- **A prompt is matched by fingerprint, not by luck.** `PermissionRequest`
+  carries no tool id, so the open prompt is stored as
+  `sha1(tool_name, tool_input)`. Only a main-thread `PostToolUse` /
+  `PostToolUseFailure` with that fingerprint (or with none stored) turns
+  yellow white; a sibling tool of the same batch, or a subagent, finishing
+  meanwhile does not.
+- **Two seconds tell batch noise from an answer.** Tools of one message start
+  together, before the dialog opens, so a `PreToolUse` within 2 s of the
+  yellow write is a sibling; anything later means the dialog was resolved.
+  Late notifications (`permission_prompt` after 6 s, `idle_prompt` after
+  60 s) are dropped when the record is younger than 2 s, so a prompt you just
+  answered cannot turn yellow again.
 - **Yellow clears only on feedback.** Visiting the workspace does nothing to
   it; that is the whole point of a "needs you" light.
-- **Green/red clear on focus-leave**, not on focus-enter, so you get to see
-  what finished. The widget hides them instantly (`dismissedAt`) and a
-  debounced `clear --ws N` catches up the file — removing only `done`/`error`
-  entries, never a `running`/`input` of another session on that workspace.
+- **Green/red clear per session when the workspace leaves the screen**, not
+  on focus-enter, so you get to see what finished. The widget hides exactly
+  those records instantly (`acked[sid] = at`) and, 250 ms later, asks the
+  helper to delete exactly them (`clear --sid S --at T`); a `running` /
+  `input` record on the same workspace, or the same session finishing again,
+  is never touched.
 - **Error = `StopFailure` only.** Tool failures stay white; Claude deals with
   those.
 - **No false alerts.** `Stop` also fires on the auto-compact boundary
-  (`stop_hook_active: true`) — ignored. Only four `notification_type`s count
-  as "needs input"; `auth_success`, `quota_auto_resume_*`, `idle_prompt` etc.
-  are filtered both by the hook matcher and inside the helper.
+  (`stop_hook_active: true`) — ignored. Only four `notification_type`s mean
+  "needs input" and only `idle_prompt` means "turn over"; `auth_success`,
+  `quota_auto_resume_*` etc. are filtered both by the hook matcher and inside
+  the helper.
 - **Dead sessions are pruned** on every write (`kill -0 pid`) plus a 12 h TTL,
-  so a `kill -9`'d session cannot leave a permanent dot.
-- **Atomic writes** (`mktemp` + `mv`) under `flock`; the lock lives in
+  so a `kill -9`'d session cannot leave a permanent dot; and a record whose
+  window is gone shows nowhere even before that.
+- **Nothing is written that is already there.** The fast path skips the
+  compositor and the file when the record would not change; a write that
+  produces identical JSON leaves the file's inode and mtime alone.
+- **Atomic writes** (`mktemp` + `mv`) under `flock -w 1`; the lock lives in
   `$XDG_RUNTIME_DIR` so Quickshell's directory watch is not woken by it.
 - **Theme-aware.** Yellow/green are re-read from `colors.toml` on file change
-  and on the shell's own theme-switch signal; white comes from the bar foreground, red from `Color`.
+  and on the shell's own theme-switch signal; white comes from the bar
+  foreground, red from `bar.urgent`.
+
+## Known limits
+
+- **Approval shows when the tool finishes**, not when you press Yes: no hook
+  fires between the dialog closing and the tool ending. A long approved
+  command stays yellow until it is done.
+- **Plain deny and Esc** leave Claude idle without any hook. The dot stays
+  yellow until you type (white) or 60 s pass (green).
+- **No pill, no dot**: a session on a special workspace or on a workspace id
+  above 10 has no pill to light.
+- **tmux/zellij** are not resolved (see above); a terminal process with
+  windows on **different** workspaces is ambiguous and gets no dot.
+- **Headless `claude -p`** never opens a permission dialog, so it never
+  shows yellow; white and green work.
+- **Same-second finish twice.** The acknowledgement deletes "the done/error
+  record of session S written at second T". A session that finishes and
+  then fails within the same second, exactly while its workspace leaves the
+  screen, loses the red dot with the green one.
+- **`idle_prompt` is a 60 s guess.** After an Esc the dot turns green only
+  when Claude Code reports idleness; the threshold is Claude Code's, not
+  ours.
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
 | No dot ever | `cat ~/.local/state/omarchy/agent-alerts.json` right after sending a prompt. Empty → hooks not active (`/hooks` in that session, or restart it). Has an entry → widget: `omarchy restart shell`. |
-| Dot on the wrong workspace | You are in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
+| Entry has `"win": []` or the dot is on the wrong workspace | The window was not resolved; you are probably in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
+| Yellow never turns white after approval | Check the approved tool has finished; then `jq '.sessions[].tool' ~/.local/state/omarchy/agent-alerts.json` — a fingerprint that never clears means `PostToolUse` / `PostToolUseFailure` are not hooked (`/hooks`, or re-run `./install.sh`). |
 | Yellow/green look wrong | The theme's `colors.toml` lacks `yellow`/`green` → the Tokyo Night fallbacks are used. Add the keys to a custom theme overlay. |
 | Running dot hard to see | It uses the bar `foreground` (theme text colour), so it is as visible as the workspace numbers themselves. |
 | Widget warnings | Only in `/run/user/1000/quickshell/by-pid/<pid>/log.log` (`qs list --all` prints the pid), never journalctl. |
-| Hot-reload stalls | `omarchy restart shell`. |
+| Widget edited but unchanged | Saving under `~/.config/omarchy/plugins/` logs a reload but the bar keeps the old code: `omarchy restart shell`. |
 | One-liner: `gh auth status` fails, or the clone asks for a username/password | `gh auth login -h github.com -p https -w`, then paste the line again. The clone's helper is `!gh auth git-credential` — check with `git -C ~/.local/share/omarchy-workspace-dots config credential.helper`. |
-| One-liner: `git pull --ff-only` refuses (local edits, diverged) | `git -C ~/.local/share/omarchy-workspace-dots status`; stash or `git -C ~/.local/share/omarchy-workspace-dots reset --hard origin/main`, then paste the line again. |
+| One-liner: `git pull --ff-only` refuses (local edits, diverged, or a tag checked out) | `git -C ~/.local/share/omarchy-workspace-dots status`; `git -C ~/.local/share/omarchy-workspace-dots checkout main`, stash or `reset --hard origin/main`, then paste the line again. |
 | Installer warns the stock `Workspaces.qml` changed | An Omarchy update touched the built-in widget. `diff /usr/share/omarchy/shell/plugins/bar/widgets/Workspaces.qml plugin/Workspaces.qml`, port the upstream change into `plugin/Workspaces.qml`, update `stock_sha` in `install.sh`. |
-| Installer warns about the Claude Code version | `PermissionRequest` / `StopFailure` / `PostCompact` need Claude Code ≥ 2.1.241; older versions never light yellow or red. Update Claude Code, the hooks are already in place. |
+| Installer warns about the Claude Code version | `PermissionRequest` / `StopFailure` / `PostCompact` / `PostToolUseFailure` need Claude Code ≥ 2.1.241; older versions never light yellow or red. Update Claude Code, the hooks are already in place. |
+
+## Tests
+
+Everything under `tests/` is bash + jq, exits 0 when every assertion holds
+and prints the first failing one otherwise. `WSDOTS_HELPER=./bin/omarchy-agent-alert`
+tests the checkout's helper instead of the installed one. None of them needs
+`sudo`, and none touches your real state file unless it says "real bar".
+
+| Script | What it checks | Needs | Time |
+|---|---|---|---|
+| `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
+| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
+| `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 5 s |
+| `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots | running bar, `grim`, `magick`, `foot`; two free workspaces | 15 s |
+| `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s) | as above plus `claude` and the installed helper | 40 s |
+| `tests/hooks.sh` | a real interactive Claude session in a pseudo-terminal: batch with a slow approval, deny with a message, Esc, `/exit` | `claude`, `python3`, a terminal in the shell's ancestry | 2 min |
+
+`tests/hooks.sh` has one timing assertion (300 ms) that fails on a heavily
+loaded machine; check `uptime` first. `tests/bar-dots.sh` is the screenshot
+reader the bar tests share (`tests/bar-dots.sh 3` prints the dot state of
+pill 3).
+
+## Versions
+
+- **v1.1** (this): per-session records with window addresses, the prompt
+  state machine above, ten hooks, per-session acknowledgement, symlink-safe
+  installer, `tests/`.
+- **v1.0** — GitHub release "Version 1", kept as a fallback. To go back:
+
+```bash
+git -C ~/.local/share/omarchy-workspace-dots checkout v1.0 && ~/.local/share/omarchy-workspace-dots/install.sh
+```
+
+  and to return, `git -C ~/.local/share/omarchy-workspace-dots checkout main`
+  followed by the one-line install.
 
 ## Uninstall
 
 `./uninstall.sh` (after the one-line install:
-`~/.local/share/omarchy-workspace-dots/uninstall.sh`) — disables the clone,
-re-enables `omarchy.workspaces`, removes helper/state, strips the hooks
-(settings backed up first). The clone directory itself and the `gh` login are
-left alone.
+`~/.local/share/omarchy-workspace-dots/uninstall.sh`) — strips the hooks
+first (settings backed up, written through a symlink onto the real file),
+removes the helper (one `sudo`), disables the clone and re-enables
+`omarchy.workspaces`, removes the state file, its temp files and the lock.
+The clone directory itself and the `gh` login are left alone.
 
 ## For AI assistants
 

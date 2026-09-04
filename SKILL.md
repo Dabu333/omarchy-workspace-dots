@@ -1,34 +1,38 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "Omarchy Workspace Dots" — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "Omarchy Workspace Dots" v1.1 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # Omarchy Workspace Dots — agent instructions
 
 You are installing a known-good, already-verified feature. **Do not redesign
-it.** Copy the files, run the installer, verify. Deviate only where this
-machine differs, and say so.
+it.** Copy the files, run the installer, run the tests, verify with the user.
+Deviate only where this machine differs, and say so.
 
 ## 1. Preflight (read-only, do all of it before changing anything)
 
 ```bash
-omarchy --version 2>/dev/null; hyprctl version | head -1; claude --version
+omarchy --version 2>/dev/null; pacman -Q omarchy 2>/dev/null; hyprctl version | head -1; claude --version
 omarchy plugin list | grep -E 'workspaces|bar '
 command -v jq flock ss hyprctl
 jq .hooks ~/.claude/settings.json          # existing hooks? installer strips only ours, keeps the rest
+readlink -f ~/.claude/settings.json        # a symlink is fine: the installer writes through it
 cat ~/.config/omarchy/shell.json | jq '.bar.layout.left'
 ls ~/.config/omarchy/plugins/
 grep -E '^(yellow|green|muted|red) ' ~/.local/state/omarchy/current/theme/colors.toml   # dot colours
 # How are Claude sessions launched? This decides the workspace-resolution path.
 for p in $(pgrep -x claude); do c=$p; for i in 1 2 3 4 5 6; do pp=$(awk '/^PPid:/{print $2}' /proc/$c/status); printf '%s(%s) <- ' "$(cat /proc/$c/comm)" "$c"; c=$pp; [ "$c" -le 1 ] && break; done; echo; done
-hyprctl -j clients | jq -r '.[] | "\(.pid) ws=\(.workspace.id) \(.class)"'
+hyprctl -j clients | jq -r '.[] | "\(.pid) ws=\(.workspace.id) \(.address) \(.class)"'
 ```
 
 Requirements: Omarchy 4.x with the Quickshell bar (`omarchy plugin` exists),
-`jq`, `flock` (util-linux), `ss` (iproute2), Claude Code ≥ 2.1.241 with hook
-events `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `Notification`,
-`Stop`, `StopFailure`, `PostCompact`, `SessionEnd` (check with
-`grep -c StopFailure "$(readlink -f "$(command -v claude)")"` if in doubt).
+`jq`, `flock` (util-linux), `ss` (iproute2), Claude Code ≥ 2.1.241 with the
+ten hook events in `hooks/claude-hooks.json` (`UserPromptSubmit`,
+`PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`,
+`Notification`, `Stop`, `StopFailure`, `PostCompact`, `SessionEnd`; check
+with `grep -c PostToolUseFailure "$(readlink -f "$(command -v claude)")"` if
+in doubt). Verified on Omarchy 4.0.2 / Hyprland 0.56.2 / Quickshell 0.3.1 /
+Claude Code 2.1.258.
 
 ## 2. Install
 
@@ -49,61 +53,93 @@ the three pieces are `bin/omarchy-agent-alert`, `plugin/Workspaces.qml`
 
 Never hand-edit `~/.config/omarchy/shell.json`; `omarchy plugin clone/enable`
 own it. Back up before touching `~/.claude/settings.json` (no git here).
+The installer resets the state file to `{"sessions":{}}` on purpose (v1.0
+records were keyed `sid@ws`; v1.1 keys by session id).
 
 ## 3. Verify — do not report success without this
 
-1. `cat ~/.local/state/omarchy/agent-alerts.json` → `{"sessions":{}}` exists.
-2. Helper logic in isolation (no live file touched): point `XDG_STATE_HOME`
-   at a scratch dir, seed entries with a **live** claude pid, and check that
-   `clear --ws N` removes only `done`/`error`, `clear` by sid removes that
-   session, `input` with `notification_type: idle_prompt` is a no-op, and
-   `running` with `hook_event_name: PostCompact, trigger: manual` clears.
-   Do **not** override `XDG_RUNTIME_DIR` — `hyprctl` finds its socket there.
-3. Simulated hook from an existing session's shell, pointing the walk at a
-   real claude pid:
+1. `cat ~/.local/state/omarchy/agent-alerts.json` → `{"sessions":{}}` exists,
+   mode 600.
+2. Run the scripts that need no bar and no focus, from the checkout:
    ```bash
-   S=$(mktemp); cp /usr/local/bin/omarchy-agent-alert "$S"
-   sed -i 's/^  walk_up \$\$$/  walk_up "${FAKE_PID:-$$}"/' "$S"
-   echo '{"session_id":"test"}' | FAKE_PID=<claude pid> bash "$S" running
-   cat ~/.local/state/omarchy/agent-alerts.json     # expect ws = that session's workspace, state running
-   echo '{"session_id":"test"}' | FAKE_PID=<claude pid> bash "$S" done
-   echo '{"session_id":"test"}' | bash "$S" clear; rm "$S"
+   tests/install.sh && tests/helper.sh && tests/stress.sh
    ```
-   While the entries exist the pill must show a white (then green) dot
-   top-left — even if that workspace is focused. Look with
-   `grim -g "0,0 600x44" -s 3 /tmp/bar.png`, or ask the user.
+   They use scratch directories and fakes; the real state file, settings and
+   system are never touched. Each ends with an `ok:` list and exit 0.
+3. Run the bar tests. `tests/move.sh` opens a silent scratch terminal on an
+   unfocused workspace, moves it with the dispatcher and reads the pills
+   from screenshots (`grim`, `magick`); nothing on the user's screen changes.
+   `tests/multi.sh` additionally launches three headless `claude -p` sessions
+   and, in its last part, switches the user's focus away and back for about a
+   second — say so before running it.
+   ```bash
+   tests/move.sh && tests/multi.sh
+   ```
+   Without `grim`/`magick`, seed a record from the user's terminal instead
+   and look at the bar (`grim -g "0,0 600x44" -s 3 /tmp/bar.png`, or ask):
+   ```bash
+   echo '{"session_id":"test"}' | /usr/local/bin/omarchy-agent-alert running   # white dot on this workspace's pill
+   jq . ~/.local/state/omarchy/agent-alerts.json                                 # state running, win = this window's address, pid null
+   echo '{"session_id":"test"}' | /usr/local/bin/omarchy-agent-alert done       # green
+   echo '{"session_id":"test"}' | /usr/local/bin/omarchy-agent-alert clear
+   ```
+   The helper resolves the window of whatever shell pipes into it, so this
+   works from any terminal; a `pid: null` record is never pruned, hence the
+   final `clear`.
 4. Ask the user for the real signal: send a prompt on workspace N → white at
-   once; trigger a permission prompt → yellow, approve → white; turn ends →
-   green; leave N → gone.
+   once; trigger a permission prompt → yellow; approve → white once the tool
+   finishes; turn ends → green; leave N → gone; move the terminal to another
+   workspace → the dot follows. `tests/hooks.sh` drives the same lifecycle
+   (batch with a slow approval, deny with a message, Esc, `/exit`) in a
+   pseudo-terminal without touching focus; it takes ~2 min and its 300 ms
+   assertion is unreliable under load.
 
 ## 4. Known traps (each cost a session — do not rediscover them)
 
-- **`PreToolUse` is the approval signal.** It fires only after permission
-  is granted, so `PreToolUse → running` is what turns yellow back to white.
-  Do not add a "approved" hook of your own; there is none.
-- **`idle_prompt` must stay out of the `Notification` matcher** and out of
-  `WANTED_NOTIFICATIONS`. It fires 60 s after a finished turn and would flip
-  green to yellow with no later event to clear it.
-- **`clear --ws N` removes only `done`/`error`.** The widget calls it on
-  focus-leave; a `running`/`input` of another session on that workspace must
-  survive.
+- **`PreToolUse` fires before the permission dialog.** It is not an approval
+  signal. The approval signal is the main thread's `PostToolUse` /
+  `PostToolUseFailure` whose fingerprint (`sha1(tool_name, tool_input)`)
+  matches the stored prompt; `PermissionRequest` carries no `tool_use_id`,
+  hence the fingerprint. A `PreToolUse` within 2 s of the yellow write is a
+  sibling of the same batch (siblings start before the dialog) and must keep
+  yellow; one later than 2 s means the dialog was resolved. Keep both rules.
+- **Events with `agent_id` (subagents) never turn yellow into white.**
+- **`Stop` does not fire on Esc or a plain deny.** `idle_prompt` (60 s of
+  silence, in the `Notification` matcher and in the helper) is the only
+  correction: it turns a running/input record into done. It is guarded: a
+  record younger than 2 s is left alone, and done/error are never touched.
+  Every other `Notification` type is guarded the same way (they are sent
+  ≥ 6 s after the dialog opened and are fire-and-forget, so a late one can
+  land after the answer).
+- **`clear --sid S --at T` removes exactly one done/error record.** The
+  widget calls it once the workspace showing S left the screen; a
+  `running`/`input` of another session on that workspace, and S finishing
+  again with a newer `at`, must survive. Plain `clear` (by `session_id` on
+  stdin) is `SessionEnd`.
+- **The pill maps records to workspaces by window address**
+  (`rec.win` against `Hyprland.toplevels`), falling back to `rec.ws` only
+  when `win` is empty. Keep that order: a `ws` fallback for a closed window
+  resurrects dead dots.
 - **Yellow/green come from `$HOME/.local/state/omarchy/current/theme/colors.toml`**
   (`yellow`, `green` keys), not from `Color` — it exposes only
   foreground/background/accent/urgent/muted. The widget reloads them on file
   change and on `Color.shellValuesChanged` (the shell's theme-switch IPC).
-- **Focus-leave dismissal lives at the widget root** (`Connections` on
-  `Hyprland.focusedWorkspaceChanged` with a `lastFocusedId`), not per pill:
-  the Repeater rebuilds pills when `Hyprland.workspaces.values` changes,
-  often at the same moment as a focus change, and a per-pill handler is lost.
+- **Acknowledgement lives at the widget root** (`Connections` on
+  `Hyprland.onRawEvent`, comparing the set of visible workspaces over all
+  monitors before and after), not per pill: the Repeater rebuilds pills when
+  `Hyprland.workspaces.values` changes, often at the same moment as a focus
+  change, and a per-pill handler is lost. Special workspaces have `id ≤ 0`
+  and keep the monitor's last ordinary workspace in the set.
 - **Multiplexers.** If the ancestry shows `herdr server` (or the claude env has
   `HERDR_ENV=1`), the plain tree walk resolves to the workspace of the window
   that *first* started the server — wrong for every other window. The shipped
   helper handles herdr via `ss -xp` socket peers. tmux/zellij are **not**
   handled (server is reparented to init); if the user runs those, extend
-  `herdr_client_workspaces` with the same peer-inode approach against the
+  `herdr_client_windows` with the same peer-inode approach against the
   tmux/zellij server pid and tell the user it is new, untested code.
 - **pid ↔ workspace is not 1:1** (Nautilus owns windows on several
-  workspaces). Keep the "bail on ambiguity" branch.
+  workspaces). Keep the "bail on ambiguity" branch; several windows of one
+  pid on the **same** workspace are all recorded.
 - **`Notification` matcher matches `notification_type` exactly** (pipe list,
   not a regex). `auth_success`, `push_notification`, `quota_auto_resume_*` must
   never light the bar. `PermissionRequest` carries **no** `notification_type`;
@@ -111,23 +147,35 @@ own it. Back up before touching `~/.claude/settings.json` (no git here).
 - **`Stop` fires on auto-compact** with `stop_hook_active: true` → ignore.
   `PostCompact` carries `trigger: auto|manual`; only `auto` means "still
   running".
+- **Headless `claude -p` never opens a permission dialog** and never runs
+  `PermissionRequest` for the main thread; a prompt can only be exercised in
+  an interactive session (`tests/pty-driver.py`).
 - **`Util.shellQuote`** is the quoting helper in the bar's QML (`qs.Commons`);
   there is no `bar.shellQuote`. `bar.run` is fire-and-forget.
 - **Do not drive `activeColor` per frame** — `WidgetButton`'s label has a
   160 ms colour Behavior. Pulse the dot's opacity/scale instead (already done).
-- **Widget hot-reload can stall silently** → `omarchy restart shell`. QML
-  warnings only in `/run/user/$UID/quickshell/by-pid/<pid>/log.log`.
-- **Test entries need a live `pid`** or the prune reaps them immediately.
+- **The bar loads widget code only on `omarchy restart shell`.** Saving under
+  `~/.config/omarchy/plugins/` logs a reload but keeps the old code. QML
+  warnings only in `/run/user/$UID/quickshell/by-pid/<pid>/log.log`;
+  `console.log` from the widget reaches nothing — verify from the outside
+  (state file, screenshots, `tests/bar-dots.sh`).
+- **Test entries need a live `pid` or `pid: null`**; a dead pid is reaped on
+  the next write.
 - **The Quickshell FileView watches the state directory** — keep the flock
-  file out of it (it is in `$XDG_RUNTIME_DIR`).
-- **The helper runs on every `PreToolUse`** (~25 ms + `hyprctl` + `ss`).
-  Keep it synchronous — an `async` hook would race `Stop`.
+  file out of it (it is in `$XDG_RUNTIME_DIR`). Write with `mktemp` + `mv`
+  and skip the `mv` when the JSON is unchanged, so the widget is not woken.
+- **The helper runs on every `PreToolUse`/`PostToolUse`.** Its fast path
+  answers an unchanged record from one unlocked `jq` read; every guard is
+  re-evaluated inside the `flock -w 1` write. Keep hooks synchronous — an
+  `async` hook would race `Stop`.
 - `omarchy plugin clone` derives the id from `$USER` → `<user>.workspaces`;
   `moduleName: "omarchy.workspaces"` inside the QML stays as-is (`clonedFrom`
   routes IPC).
 
 ## 5. Rollback
 
-`./uninstall.sh`, or: `omarchy plugin disable <user>.workspaces`,
+`./uninstall.sh` (hooks first, then helper, plugin, state file, temp files,
+lock), or: `omarchy plugin disable <user>.workspaces`,
 `omarchy plugin enable omarchy.workspaces left`, delete the `hooks` entries
-containing `omarchy-agent-alert` from `~/.claude/settings.json`.
+containing `omarchy-agent-alert` from `~/.claude/settings.json`. To fall back
+to v1.0: `git checkout v1.0 && ./install.sh` (README "Versions").
