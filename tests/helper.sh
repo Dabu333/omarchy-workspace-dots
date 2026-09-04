@@ -1,0 +1,208 @@
+#!/bin/bash
+# Helper state machine, exercised with crafted hook payloads.
+#
+# Runs against a scratch XDG_STATE_HOME, so the real bar never sees a thing.
+# Window resolution goes through the helper's AGENT_ALERT_CLIENT_MAP seam
+# (lines "pid ws addr"): the map lists this shell, which the helper reaches
+# by walking up its own process tree, so the test runs from any terminal.
+# "Not fresh" records are produced by ageing the stored timestamp, never by
+# sleeping. Exit 0 when every assertion holds, 1 with the first failure.
+#
+#   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/helper.sh   # test the repo copy
+set -u
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+need jq sha1sum
+[ -x "$WSDOTS_HELPER" ] || fail "helper not found: $WSDOTS_HELPER"
+
+scratch_state
+trap scratch_state_cleanup EXIT
+export AGENT_ALERT_CLIENT_MAP="$$ 2 abc"
+S=unit-test
+
+# hook <subcommand> <json-payload>  (session_id is added)
+hook() {
+  local sub=$1 json=$2 rc
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$json" | "$WSDOTS_HELPER" $sub
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "helper exited $rc for '$sub' $json"
+}
+fp() { printf '%s\n' "$(jq -c '[.tool_name, .tool_input]' <<<"$1")" | sha1sum | cut -c1-16; }
+
+# Tool payloads. X is the prompted tool, Y a sibling, Q a question.
+X='{"tool_name":"Read","tool_input":{"file_path":"/tmp/wsdots-ask/a.txt"},"tool_use_id":"toolu_x"}'
+Y='{"tool_name":"Grep","tool_input":{"pattern":"x","path":"/tmp/wsdots-free"},"tool_use_id":"toolu_y"}'
+Z='{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"toolu_z"}'
+Q='{"tool_name":"AskUserQuestion","tool_input":{"questions":[]},"tool_use_id":"toolu_q"}'
+ev() { jq -c --arg e "$1" '. + {hook_event_name: $e}' <<<"${2:-{\}}"; }          # ev <event> [json]
+sub() { jq -c '. + {agent_id: "agent-1"}' <<<"$1"; }                            # mark as subagent
+
+expect() { # expect <state> [tool] <what>
+  local state=$1 tool="" what
+  if [ $# -eq 3 ]; then tool=$2; what=$3; else what=$2; fi
+  local rec
+  rec=$(record "$S")
+  [ -n "$rec" ] || fail "$what: no record"
+  [ "$(jq -r .state <<<"$rec")" = "$state" ] || fail "$what: expected state $state, got $rec"
+  if [ $# -eq 3 ]; then
+    [ "$(jq -r .tool <<<"$rec")" = "$tool" ] || fail "$what: expected tool '$tool', got $rec"
+  fi
+  ok "$what -> $state${tool:+/$tool}"
+}
+expect_gone() { no_record "$S" || fail "$1: record should be gone: $(record "$S")"; ok "$1 -> gone"; }
+reset() { rm -f "$WSDOTS_STATE"; }
+
+# 1. prompt submit
+hook running "$(ev UserPromptSubmit)"
+expect running "" "UserPromptSubmit"
+[ "$(jq -c '.sessions[.sessions|keys[0]] | [.ws, .win]' "$WSDOTS_STATE")" = '[[2],["abc"]]' ] || fail "seam resolve: $(record "$S")"
+
+# 2. the batch race: PermissionRequest(X), sibling Y runs, subagent ends X, main ends X
+hook input "$(ev PermissionRequest "$X")"
+expect input "$(fp "$X")" "PermissionRequest(X)"
+hook running "$(ev PreToolUse "$Y")"
+expect input "$(fp "$X")" "main PreToolUse(Y) while fresh input"
+hook running "$(ev PostToolUse "$Y")"
+expect input "$(fp "$X")" "main PostToolUse(Y) with other fingerprint"
+hook running "$(sub "$(ev PostToolUse "$X")")"
+expect input "$(fp "$X")" "subagent PostToolUse(X)"
+hook running "$(sub "$(ev PreToolUse "$Z")")"
+expect input "$(fp "$X")" "subagent PreToolUse(Z)"
+m1=$(file_mtime "$WSDOTS_STATE")
+hook running "$(ev PostToolUse "$Y")"
+[ "$(file_mtime "$WSDOTS_STATE")" = "$m1" ] || fail "a kept decision rewrote the file"
+ok "kept decisions leave the file untouched"
+hook running "$(ev PostToolUse "$X")"
+expect running "" "main PostToolUse(X) matching fingerprint"
+
+# 3. PostToolUseFailure clears like PostToolUse
+hook input "$(ev PermissionRequest "$X")"
+expect input "$(fp "$X")" "PermissionRequest(X) again"
+hook running "$(ev PostToolUseFailure "$Y")"
+expect input "$(fp "$X")" "PostToolUseFailure(Y) keeps input"
+hook running "$(ev PostToolUseFailure "$X")"
+expect running "" "PostToolUseFailure(X) clears input"
+
+# 4. Notification without fingerprint (elicitation), on a record that is not fresh
+age "$S" 5
+hook input "$(ev Notification '{"notification_type":"elicitation_dialog"}')"
+expect input "" "elicitation_dialog on an old running record"
+hook running "$(sub "$(ev PostToolUse "$Y")")"
+expect input "" "subagent PostToolUse never downgrades input"
+hook running "$(ev PostToolUse "$Y")"
+expect running "" "main PostToolUse clears an unfingerprinted input"
+
+# 5. AskUserQuestion round trip; a subagent's AskUserQuestion is an ordinary tool
+hook running "$(ev PreToolUse "$Q")"
+expect input "$(fp "$Q")" "PreToolUse AskUserQuestion"
+hook running "$(ev PostToolUse "$Q")"
+expect running "" "PostToolUse AskUserQuestion answered"
+hook running "$(sub "$(ev PreToolUse "$Q")")"
+expect running "" "subagent AskUserQuestion is not a prompt"
+hook running "$(ev PreToolUse '{"tool_name":"ExitPlanMode","tool_input":{},"tool_use_id":"toolu_p"}')"
+expect input "$(fp '{"tool_name":"ExitPlanMode","tool_input":{}}')" "PreToolUse ExitPlanMode"
+hook running "$(ev PostToolUse '{"tool_name":"ExitPlanMode","tool_input":{},"tool_use_id":"toolu_p"}')"
+expect running "" "plan approved"
+
+# 6. deny with a message: Claude's next tool comes >= 2 s after the prompt opened
+hook input "$(ev PermissionRequest "$X")"
+age "$S" 5
+hook running "$(ev PreToolUse "$Z")"
+expect running "" "main PreToolUse on an old input (dialog resolved)"
+
+# 7. the 6-second-late notification cannot re-open a prompt that was just answered
+m1=$(file_mtime "$WSDOTS_STATE")
+hook input "$(ev Notification '{"notification_type":"permission_prompt"}')"
+expect running "" "permission_prompt on a fresh record is ignored"
+[ "$(file_mtime "$WSDOTS_STATE")" = "$m1" ] || fail "ignored notification rewrote the file"
+age "$S" 5
+hook input "$(ev Notification '{"notification_type":"permission_prompt"}')"
+expect input "" "permission_prompt on an old record"
+hook input "$(ev Notification '{"notification_type":"auth_success"}')"
+expect input "" "unwanted notification type is a no-op"
+
+# 8. idle_prompt corrects running/input to done and leaves done alone
+age "$S" 5
+hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
+expect done "" "idle_prompt on an old input"
+at1=$(jq -r .at <<<"$(record "$S")"); m1=$(file_mtime "$WSDOTS_STATE")
+age "$S" 5
+hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
+expect done "" "idle_prompt on done"
+[ "$(jq -r .at <<<"$(record "$S")")" = "$((at1 - 5))" ] || fail "idle_prompt on done changed at"
+ok "idle_prompt on done leaves at untouched"
+hook running "$(ev UserPromptSubmit)"
+hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
+expect running "" "idle_prompt on a fresh running record is ignored"
+age "$S" 5
+hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
+expect done "" "idle_prompt on an old running record"
+reset
+hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
+expect_gone "idle_prompt with no record"
+
+# 9. Stop / StopFailure
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop '{"stop_hook_active":true}')"
+expect running "" "Stop with stop_hook_active is ignored"
+hook done "$(ev Stop)"
+expect done "" "Stop"
+hook error "$(ev StopFailure '{"error":"rate_limit"}')"
+expect error "" "StopFailure"
+
+# 10. PostCompact
+hook running "$(ev PostCompact '{"trigger":"auto"}')"
+expect running "" "PostCompact auto"
+hook running "$(ev PostCompact '{"trigger":"manual"}')"
+expect_gone "PostCompact manual"
+
+# 11. a newer PermissionRequest replaces the fingerprint
+hook input "$(ev PermissionRequest "$X")"
+hook input "$(ev PermissionRequest "$Y")"
+expect input "$(fp "$Y")" "second PermissionRequest(Y) wins"
+hook running "$(ev PostToolUse "$X")"
+expect input "$(fp "$Y")" "PostToolUse(X) keeps input for Y"
+hook running "$(ev PostToolUse "$Y")"
+expect running "" "PostToolUse(Y) clears"
+hook clear "$(ev SessionEnd)"
+expect_gone "SessionEnd"
+
+# 12. multi-window resolve (bug 12)
+AGENT_ALERT_CLIENT_MAP=$'9999999 1 zzz\n'"$$ 2 a"$'\n'"$$ 2 b" hook running "$(ev UserPromptSubmit)"
+[ "$(jq -c '[.ws, .win]' <<<"$(record "$S")")" = '[[2],["a","b"]]' ] || fail "two windows on one workspace: $(record "$S")"
+ok "two windows on one workspace -> ws [2], win [a,b]"
+reset
+AGENT_ALERT_CLIENT_MAP="$$ 2 a"$'\n'"$$ 3 b" hook running "$(ev UserPromptSubmit)"
+expect_gone "two windows on different workspaces -> no record"
+
+# 13. a dead pid is pruned on the next write
+mkdir -p "$(dirname "$WSDOTS_STATE")"
+echo '{"sessions":{"dead":{"state":"running","at":'"$(date +%s)"',"pid":4194304,"ws":[1],"win":[],"tool":""}}}' >"$WSDOTS_STATE"
+hook running "$(ev UserPromptSubmit)"
+[ -z "$(record dead)" ] || fail "dead pid not pruned"
+ok "dead pid pruned on the next write"
+
+# 14. real window resolution (no seam), when this shell sits in a Hyprland window
+reset
+if command -v hyprctl >/dev/null 2>&1 && hyprctl -j clients >/dev/null 2>&1; then
+  AGENT_ALERT_CLIENT_MAP= hook running "$(ev UserPromptSubmit)"
+  rec=$(record "$S")
+  if [ -n "$rec" ]; then
+    w=$(jq -r '.win[0]' <<<"$rec")
+    [ -n "$(client_ws "0x$w")" ] || fail "win $w is not a hyprctl client address: $rec"
+    ok "real resolve: win $w is a live window"
+  else
+    note "(no window in this shell's ancestry; real resolve skipped)"
+  fi
+else
+  note "(no hyprctl; real resolve skipped)"
+fi
+
+# 15. every path exits 0
+reset
+printf 'garbage' | "$WSDOTS_HELPER" running || fail "garbage stdin exited non-zero"
+printf '{}' | "$WSDOTS_HELPER" bogus || fail "unknown subcommand exited non-zero"
+"$WSDOTS_HELPER" done </dev/null || fail "empty stdin exited non-zero"
+[ -z "$(ls "$(dirname "$WSDOTS_STATE")"/.agent-alerts.* 2>/dev/null)" ] || fail "temp files left behind"
+ok "garbage, unknown subcommand, empty stdin all exit 0; no temp files"
+
+echo "PASS: tests/helper.sh"

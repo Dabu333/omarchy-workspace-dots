@@ -156,3 +156,21 @@ scratch_cleanup() {
   for sid in "$@"; do helper_here "$sid" clear; done
   rm -f "$WSDOTS_RUN/queue" "$WSDOTS_RUN/done"
 }
+
+# --- scratch state dir (unit tests) -----------------------------------------
+
+# Point the helper at a throw-away XDG_STATE_HOME. Never touches
+# XDG_RUNTIME_DIR (the lock lives there and is shared with the real helper).
+scratch_state() {
+  export XDG_STATE_HOME
+  XDG_STATE_HOME=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-state.XXXXXX")
+  WSDOTS_STATE="$XDG_STATE_HOME/omarchy/agent-alerts.json"
+}
+scratch_state_cleanup() { [ -n "${XDG_STATE_HOME:-}" ] && rm -rf "$XDG_STATE_HOME"; }
+
+file_mtime() { stat -c %Y "$1" 2>/dev/null || echo 0; }
+# Rewrite the "at" of record $1 to $2 seconds ago (simulates an old record).
+age() {
+  local tmp
+  tmp=$(mktemp) && jq --arg s "$1" --argjson d "$2" '.sessions[$s].at -= $d' "$WSDOTS_STATE" >"$tmp" && mv "$tmp" "$WSDOTS_STATE"
+}

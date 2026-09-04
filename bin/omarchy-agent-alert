@@ -1,21 +1,50 @@
 #!/bin/bash
 # omarchy-agent-alert — record per-session Claude Code state for the bar.
 #
-# Driven by Claude Code hooks; the payload arrives on stdin as JSON.
-#   omarchy-agent-alert running    # UserPromptSubmit / PreToolUse / PostCompact -> working
-#   omarchy-agent-alert input      # PermissionRequest / Notification         -> waiting for you
-#   omarchy-agent-alert done       # Stop                                     -> finished its turn
-#   omarchy-agent-alert error      # StopFailure                              -> turn failed
-#   omarchy-agent-alert clear      # SessionEnd (and manual /compact)         -> forget the session
-#   omarchy-agent-alert clear --ws N   # from the bar widget when you leave workspace N;
-#                                      # removes done/error entries only
+# Driven by Claude Code hooks; the payload arrives on stdin as JSON. The
+# subcommand names the state the event usually means; the helper then looks
+# at hook_event_name (and a few payload fields) to decide whether the stored
+# record really changes:
 #
-# Latest event wins. A `running` after `input` is the signal that Claude got
-# its answer (an approved tool fires PreToolUse; a denial or reply makes it
-# continue or stop), so nothing here special-cases transitions.
+#   running   UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure,
+#             PostCompact
+#   input     PermissionRequest, Notification
+#   done      Stop
+#   error     StopFailure
+#   clear     SessionEnd (and manual /compact)
+#   clear --ws N   from the bar widget when you leave workspace N; removes
+#                  done/error entries only
+#
+# Rules (v1.1). "main" = the payload has no agent_id (the main thread; sub-
+# agents carry one). "fresh" = the stored record was written < 2 s ago. "fp" =
+# sha1(tool_name, tool_input) truncated to 16 hex chars — PermissionRequest
+# carries no tool_use_id, so the open prompt is matched by this fingerprint.
+#
+#   UserPromptSubmit                     -> running
+#   PreToolUse AskUserQuestion/ExitPlanMode (main) -> input, tool = fp
+#   PreToolUse while stored input        -> sub: keep; main+fresh: keep (a
+#                                           sibling of the same batch, spawned
+#                                           before the dialog); main+not fresh:
+#                                           running (the dialog was resolved,
+#                                           e.g. deny with a message)
+#   PreToolUse otherwise                 -> running
+#   PermissionRequest                    -> input, tool = fp (always overwritten)
+#   Notification (only when not fresh)   -> wanted types: input, tool kept;
+#                                           idle_prompt: running/input -> done
+#   PostToolUse / PostToolUseFailure     -> sub: running unless stored input;
+#                                           main: keep when stored input has a
+#                                           different non-empty fp, else running
+#   Stop                                 -> done (ignored with stop_hook_active)
+#   StopFailure                          -> error
+#   PostCompact                          -> manual: clear; auto: running
+#   SessionEnd                           -> clear
+#
+# Every guard is evaluated inside the locked read-modify-write against the
+# file as it is at that moment, so racing hook processes cannot apply a
+# stale decision.
 #
 # One record per session, keyed by session id:
-#   {"state","at","pid","ws":[..],"win":["5621ad8e6510",..]}
+#   {"state","at","pid","ws":[..],"win":["5621ad8e6510",..],"tool":"<fp>|"}
 # `win` holds the terminal window address(es) in Quickshell's format
 # (lower-case hex, no 0x). The bar maps them to workspaces live, so a moved
 # window takes its dot along and a closed window loses it without any hook
@@ -37,8 +66,9 @@ NOW=$(date +%s)
 # notification_type values that mean "a human is being waited on". Everything
 # else Claude Code emits here (auth_success, push_notification, the ten
 # quota_auto_resume_* variants) must not light the bar.
-# idle_prompt is deliberately absent: it fires 60 s after a finished turn and
-# would turn a green dot yellow with no later event to clear it.
+# idle_prompt is handled separately: 60 s of silence after an interrupted
+# turn (Esc, plain deny — neither fires Stop) is the only signal that the
+# turn is over, so it corrects running/input to done.
 WANTED_NOTIFICATIONS="permission_prompt agent_needs_input elicitation_dialog elicitation_url_dialog"
 
 command -v jq >/dev/null 2>&1 || exit 0
@@ -48,6 +78,20 @@ payload=""
 [ -n "$payload" ] || payload='{}'
 
 field() { jq -r --arg k "$1" '.[$k] // "" | tostring' <<<"$payload" 2>/dev/null; }
+
+# Fingerprint of the tool call this payload describes (see header).
+# Empty when the payload names no tool.
+fingerprint() {
+  local j
+  j=$(jq -c 'select(.tool_name != null) | [.tool_name, .tool_input]' <<<"$payload" 2>/dev/null)
+  [ -n "$j" ] || return 0
+  printf '%s\n' "$j" | sha1sum | cut -c1-16
+}
+# true when the hook fired from inside a subagent.
+is_sub() { [ -n "$(field agent_id)" ]; }
+# Helper-side view of the guard inputs, for the jq filters below.
+IS_SUB=false
+is_sub && IS_SUB=true
 
 # Walk up the process tree from $1, matching each ancestor against the
 # Hyprland client list. Depth varies (bash -> claude -> bash -> foot), so walk
@@ -212,18 +256,29 @@ mutate() {
   if jq --argjson dead "$deadjson" "$@" \
     ".sessions |= with_entries(select(.key as \$k | (\$dead | index(\$k)) | not)) | $filter" \
     <<<"$cur" >"$tmp" 2>/dev/null; then
-    mv -f "$tmp" "$FILE" 2>/dev/null || rm -f "$tmp"
+    # A decision to keep the record produces the same JSON; leave the file
+    # (inode, mtime) alone so the widget is not woken for nothing.
+    if cmp -s "$tmp" "$FILE" 2>/dev/null; then
+      rm -f "$tmp"
+    else
+      mv -f "$tmp" "$FILE" 2>/dev/null || rm -f "$tmp"
+    fi
   else
     rm -f "$tmp"
   fi
 }
 
-# Record $1 for this session. Always written, even when its workspace is
-# focused: the dot is a status light, not only an alert.
+# Record $1 for this session: set_state <state> <tool-expr> [guard]
+#   tool-expr  jq expression for the new "tool" field: $fp, "", or ($r.tool // "")
+#   guard      jq boolean over $r (the stored record or null), $at (now), $fp,
+#              $sub; the record is written only when it holds. Default true.
+# Always written when the guard holds, even when its workspace is focused:
+# the dot is a status light, not only an alert.
 set_state() {
-  local state=$1 sid wsjson winjson
+  local state=$1 toolexpr=${2:-'""'} guard=${3:-true} sid wsjson winjson fp
   sid=$(field session_id)
   [ -n "$sid" ] || return 0
+  fp=$(fingerprint)
 
   resolve || return 0
   [ -n "$RESOLVED_WS" ] || return 0
@@ -231,11 +286,18 @@ set_state() {
   wsjson=$(printf '%s\n' $RESOLVED_WS | jq -s . 2>/dev/null) || return 0
   winjson=$(printf '%s\n' $RESOLVED_WIN | jq -R . | jq -s . 2>/dev/null) || winjson='[]'
 
-  mutate '.sessions[$sid] = {state: $st, at: $at, pid: $pid, ws: $wss, win: $wins}' \
-    --arg sid "$sid" --arg st "$state" \
+  mutate "(.sessions[\$sid] // null) as \$r
+    | if ($guard) then
+        .sessions[\$sid] = {state: \$st, at: \$at, pid: \$pid, ws: \$wss, win: \$wins, tool: ($toolexpr)}
+      else . end" \
+    --arg sid "$sid" --arg st "$state" --arg fp "$fp" --argjson sub "$IS_SUB" \
     --argjson wss "$wsjson" --argjson wins "$winjson" \
     --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}"
 }
+
+# jq fragments shared by the guards.
+NOT_FRESH='(($r | not) or (($at - ($r.at // 0)) >= 2))'
+STORED_INPUT='($r != null and $r.state == "input")'
 
 # Forget every entry of the calling session.
 clear_session() {
@@ -252,22 +314,56 @@ shift 2>/dev/null
 
 case "$cmd" in
 running)
-  # PostCompact lands here too. After an auto-compact the agent carries on
-  # with the turn; after a manual /compact it sits at the prompt with nothing
-  # pending, so that is a clear.
-  if [ "$(field hook_event_name)" = "PostCompact" ] && [ "$(field trigger)" != "auto" ]; then
-    clear_session
-    exit 0
-  fi
-  set_state running
+  event=$(field hook_event_name)
+  case $event in
+  PostCompact)
+    # After an auto-compact the agent carries on with the turn; after a
+    # manual /compact it sits at the prompt with nothing pending: a clear.
+    if [ "$(field trigger)" != "auto" ]; then
+      clear_session
+      exit 0
+    fi
+    set_state running
+    ;;
+  PreToolUse)
+    tool=$(field tool_name)
+    if ! is_sub && { [ "$tool" = AskUserQuestion ] || [ "$tool" = ExitPlanMode ]; }; then
+      # Claude's own question / plan approval: a prompt is open from now on.
+      set_state input '$fp'
+    else
+      set_state running '""' "($STORED_INPUT | not) or ((\$sub | not) and $NOT_FRESH)"
+    fi
+    ;;
+  PostToolUse | PostToolUseFailure)
+    if is_sub; then
+      set_state running '""' "$STORED_INPUT | not"
+    else
+      set_state running '""' "($STORED_INPUT and (\$r.tool // \"\") != \"\" and \$r.tool != \$fp) | not"
+    fi
+    ;;
+  *)
+    # UserPromptSubmit and anything else wired to "running".
+    set_state running
+    ;;
+  esac
   ;;
 input)
   ntype=$(field notification_type)
-  # Belt and braces: settings.json already carries a matcher, but filtering
-  # here too means a matcher that changes shape cannot start false-alerting.
-  # PermissionRequest carries no notification_type; an empty value counts.
-  [ -n "$ntype" ] && ! grep -qw -- "$ntype" <<<"$WANTED_NOTIFICATIONS" && exit 0
-  set_state input
+  if [ "$(field hook_event_name)" = PermissionRequest ] || [ -z "$ntype" ]; then
+    # The immediate signal; a newer prompt always replaces the fingerprint
+    # (queued dialogs are answered in request order).
+    set_state input '$fp'
+  elif [ "$ntype" = idle_prompt ]; then
+    # 60 s of silence after a turn that ended without Stop (Esc, plain deny).
+    set_state done '""' "$NOT_FRESH and \$r != null and (\$r.state == \"running\" or \$r.state == \"input\")"
+  elif grep -qw -- "$ntype" <<<"$WANTED_NOTIFICATIONS"; then
+    # Belt and braces: settings.json already carries a matcher, but filtering
+    # here too means a matcher that changes shape cannot start false-alerting.
+    # These notifications are sent >= 6 s after the dialog opened and are
+    # fire-and-forget, so one landing on a fresh record is late news about a
+    # prompt that was just answered.
+    set_state input '($r.tool // "")' "$NOT_FRESH"
+  fi
   ;;
 done)
   # Stop fires on the auto-compact boundary too. That continuation is not a
