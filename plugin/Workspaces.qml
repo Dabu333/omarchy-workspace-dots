@@ -17,11 +17,17 @@ import qs.Ui
 //
 //   running  white  (bar foreground)   slow pulse  gone at the next state change
 //   input    yellow (theme colors.toml) fast pulse  gone once Claude gets its answer
-//   done     green  (theme colors.toml) static      gone when you leave the workspace
-//   error    red    (bar.urgent)        static      gone when you leave the workspace
+//   done     green  (theme colors.toml) static      gone once its workspace left the screen
+//   error    red    (bar.urgent)        static      gone once its workspace left the screen
 //
 // Dots show on the focused workspace too. When several sessions share a
 // workspace the pill shows the most pressing one: input > error > done > running.
+// A finished session is acknowledged on its own: when the workspace showing
+// it drops out of the set of visible workspaces (one per monitor; special
+// workspaces do not count), exactly that record is hidden and the helper is
+// asked to delete exactly that record. Other sessions on the same workspace,
+// and a finished window moved onto a workspace you already left, keep their
+// dot.
 BarWidget {
   id: root
   moduleName: "omarchy.workspaces"
@@ -32,19 +38,20 @@ BarWidget {
     return state + "/omarchy/agent-alerts.json"
   }
 
-  // Last successfully parsed { sid: {state, at, pid, ws: [..], win: [..]} }.
+  // Last successfully parsed { sid: {state, at, pid, ws: [..], win: [..], tool} }.
   property var alertMap: ({})
   property string alertText: ""
-  // { wsId: epochMillis } — a done/error record only counts if it is newer
-  // than the moment the workspace was last left. Lets the widget clear
-  // instantly without waiting for the (fire-and-forget) helper to rewrite
-  // the file. running/input are never dismissed this way.
-  property var dismissedAt: ({})
+  // { sid: at } — the done/error record of session sid written at `at` has
+  // been acknowledged. Hides it instantly, without waiting for the
+  // (fire-and-forget) helper to delete it, and hides nothing else: a newer
+  // record of the same session has a different `at`, another session has a
+  // different key. running/input are never acknowledged.
+  property var acked: ({})
 
   readonly property var severity: ({ input: 4, error: 3, done: 2, running: 1 })
 
   // One derived value for everything the pills need. It reads alertMap,
-  // dismissedAt, the toplevel list and each toplevel's address and
+  // acked, the toplevel list and each toplevel's address and
   // workspace, so it re-evaluates on a file change, a window open/close and
   // a window move (Quickshell updates HyprlandToplevel.workspace on
   // movewindowv2).
@@ -95,8 +102,10 @@ BarWidget {
     root.alertText = text
     try {
       var parsed = JSON.parse(text)
-      if (parsed && typeof parsed === "object" && parsed.sessions && typeof parsed.sessions === "object")
+      if (parsed && typeof parsed === "object" && parsed.sessions && typeof parsed.sessions === "object") {
         root.alertMap = parsed.sessions
+        root.pruneAcked()
+      }
     } catch (e) {
       console.warn("dabutz.workspaces", "Ignoring bad alert file", root.alertsPath, e)
     }
@@ -123,12 +132,25 @@ BarWidget {
     return ids
   }
 
-  function recordCounts(rec, id) {
-    if (rec.state === "done" || rec.state === "error") {
-      var dismissed = root.dismissedAt[id]
-      if (dismissed !== undefined && (rec.at || 0) * 1000 <= dismissed) return false
-    }
+  function isFinished(rec) {
+    return rec.state === "done" || rec.state === "error"
+  }
+
+  // A done/error record is hidden iff it is the exact record that was
+  // acknowledged (same session, same write time).
+  function recordCounts(rec, sid) {
+    if (root.isFinished(rec) && root.acked[sid] === rec.at) return false
     return true
+  }
+
+  // Forget acknowledgements of sessions the file no longer has.
+  function pruneAcked() {
+    var next = {}, changed = false
+    for (var sid in root.acked) {
+      if (root.alertMap[sid] !== undefined) next[sid] = root.acked[sid]
+      else changed = true
+    }
+    if (changed) root.acked = next
   }
 
   // { byWs: {wsId: state}, input: bool, running: bool } — the highest-
@@ -140,10 +162,10 @@ BarWidget {
     for (var key in map) {
       var rec = map[key]
       if (!rec || root.severity[rec.state] === undefined) continue
+      if (!root.recordCounts(rec, key)) continue
       var wss = root.workspacesOf(rec, toplevels)
       for (var i = 0; i < wss.length; i++) {
         var id = wss[i]
-        if (!root.recordCounts(rec, id)) continue
         if (rec.state === "input") input = true
         else if (rec.state === "running") running = true
         var cur = byWs[id]
@@ -159,12 +181,24 @@ BarWidget {
     return state === undefined ? "" : state
   }
 
+  // Acknowledge every finished session shown on workspace id right now.
   function dismiss(id) {
-    var next = {}
-    for (var k in root.dismissedAt) next[k] = root.dismissedAt[k]
-    next[id] = Date.now()
-    root.dismissedAt = next
-    pendingClear.push(id)
+    var map = root.alertMap
+    var toplevels = Hyprland.toplevels.values
+    var next = null
+    for (var sid in map) {
+      var rec = map[sid]
+      if (!rec || !root.isFinished(rec) || root.acked[sid] === rec.at) continue
+      if (root.workspacesOf(rec, toplevels).indexOf(id) === -1) continue
+      if (next === null) {
+        next = {}
+        for (var k in root.acked) next[k] = root.acked[k]
+      }
+      next[sid] = rec.at
+      pendingClear.push({ sid: sid, at: rec.at })
+    }
+    if (next === null) return
+    root.acked = next
     clearDebounce.restart()
   }
 
@@ -175,39 +209,73 @@ BarWidget {
     interval: 250
     onTriggered: {
       if (!root.bar) return
-      var ids = root.pendingClear
+      var items = root.pendingClear
       root.pendingClear = []
       var seen = {}
-      for (var i = 0; i < ids.length; i++) {
-        if (seen[ids[i]]) continue
-        seen[ids[i]] = true
-        root.bar.run("omarchy-agent-alert clear --ws " + Util.shellQuote(String(ids[i])))
+      for (var i = 0; i < items.length; i++) {
+        var key = items[i].sid + "@" + items[i].at
+        if (seen[key]) continue
+        seen[key] = true
+        root.bar.run("omarchy-agent-alert clear --sid " + Util.shellQuote(String(items[i].sid))
+                     + " --at " + Util.shellQuote(String(items[i].at)))
       }
     }
   }
 
-  // Focus-leave dismissal, tracked here rather than per pill: the Repeater
-  // rebuilds its delegates whenever Hyprland.workspaces.values changes, which
-  // often coincides with a focus change, and a per-pill onFocusedChanged can
-  // be lost in that rebuild. done/error on the workspace you just left are
-  // acknowledged; running/input are left alone.
-  property int lastFocusedId: -1
+  // Dismissal on leaving the screen, tracked here rather than per pill: the
+  // Repeater rebuilds its delegates whenever Hyprland.workspaces.values
+  // changes, which often coincides with a focus change, and a per-pill
+  // handler can be lost in that rebuild.
+  //
+  // "On screen" is the set of active workspaces over all monitors, not the
+  // focused workspace: focusing another monitor leaves the first one's
+  // workspace visible, so nothing on it is acknowledged. A special workspace
+  // (scratchpad) covers a monitor without replacing its workspace; while one
+  // is shown the monitor keeps the last ordinary workspace it had, so
+  // toggling it neither acknowledges nor swallows anything.
+  property var lastVisible: []
+  // { monitorName: wsId } — last ordinary workspace seen on each monitor.
+  property var monitorWs: ({})
 
-  function focusedId() {
-    return Hyprland.focusedWorkspace !== null ? Hyprland.focusedWorkspace.id : -1
+  function visibleIds() {
+    var ids = [], mem = root.monitorWs
+    var monitors = Hyprland.monitors.values
+    for (var i = 0; i < monitors.length; i++) {
+      var m = monitors[i]
+      if (!m) continue
+      var ws = m.activeWorkspace
+      var id = (ws !== null && ws !== undefined && ws.id > 0) ? ws.id : mem[m.name]
+      if (id === undefined) continue
+      mem[m.name] = id
+      if (ids.indexOf(id) === -1) ids.push(id)
+    }
+    return ids
   }
 
-  Component.onCompleted: root.lastFocusedId = root.focusedId()
+  function checkVisible() {
+    var prev = root.lastVisible
+    var cur = root.visibleIds()
+    root.lastVisible = cur
+    for (var i = 0; i < prev.length; i++) {
+      var id = prev[i]
+      if (cur.indexOf(id) !== -1) continue
+      var a = root.alertFor(id)
+      if (a === "done" || a === "error") root.dismiss(id)
+    }
+  }
 
+  Component.onCompleted: root.lastVisible = root.visibleIds()
+
+  // Quickshell updates HyprlandMonitor.activeWorkspace from these events
+  // (and refreshes its monitor list on the last two); re-read the set once
+  // that has settled.
   Connections {
     target: Hyprland
-    function onFocusedWorkspaceChanged() {
-      var prev = root.lastFocusedId
-      var cur = root.focusedId()
-      root.lastFocusedId = cur
-      if (prev < 0 || prev === cur) return
-      var a = root.alertFor(prev)
-      if (a === "done" || a === "error") root.dismiss(prev)
+    function onRawEvent(event) {
+      var n = event.name
+      if (n === "workspacev2" || n === "focusedmonv2" || n === "focusedmon"
+          || n === "moveworkspacev2" || n === "monitoradded" || n === "monitorremoved")
+        Qt.callLater(root.checkVisible)
     }
   }
 

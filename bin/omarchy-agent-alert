@@ -12,8 +12,9 @@
 #   done      Stop
 #   error     StopFailure
 #   clear     SessionEnd (and manual /compact)
-#   clear --ws N   from the bar widget when you leave workspace N; removes
-#                  done/error entries only
+#   clear --sid S --at T   from the bar widget once the workspace showing
+#             session S left the screen; deletes S only if it is still the
+#             done/error record written at T (a newer record has a newer T)
 #
 # Rules (v1.1). "main" = the payload has no agent_id (the main thread; sub-
 # agents carry one). "fresh" = the stored record was written < 2 s ago. "fp" =
@@ -375,16 +376,17 @@ error)
   set_state error
   ;;
 clear)
-  if [ "${1:-}" = "--ws" ] && [ -n "${2:-}" ]; then
-    case $2 in
-    '' | *[!0-9-]*) exit 0 ;;
+  if [ "${1:-}" = "--sid" ] && [ -n "${2:-}" ] && [ "${3:-}" = "--at" ] && [ -n "${4:-}" ]; then
+    case $4 in
+    *[!0-9]*) exit 0 ;;
     esac
-    # Only the states that clear on focus-leave. running/input entries of
-    # other sessions on that workspace must survive.
+    # Acknowledgement from the bar: exactly the record the widget hid. The
+    # same session finishing again (newer at), or a running/input record,
+    # is left alone.
     mutate '.sessions |= with_entries(select(
-        ((.value.ws == $ws or any(.value.ws[]?; . == $ws))
-          and (.value.state == "done" or .value.state == "error")) | not))' \
-      --argjson ws "$2"
+        (.key == $sid and (.value.state == "done" or .value.state == "error")
+          and .value.at == $at) | not))' \
+      --arg sid "$2" --argjson at "$4"
   else
     clear_session
   fi

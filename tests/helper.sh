@@ -166,6 +166,33 @@ expect running "" "PostToolUse(Y) clears"
 hook clear "$(ev SessionEnd)"
 expect_gone "SessionEnd"
 
+# 11b. the bar's acknowledgement: clear --sid S --at T deletes exactly that record
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop)"
+at1=$(jq -r .at <<<"$(record "$S")")
+"$WSDOTS_HELPER" clear --sid "$S" --at "$((at1 - 1))" </dev/null
+expect done "" "clear --sid with another at keeps the record"
+"$WSDOTS_HELPER" clear --sid other-session --at "$at1" </dev/null
+expect done "" "clear --sid of another session keeps the record"
+hook running "$(ev UserPromptSubmit)"
+"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+expect running "" "clear --sid never deletes a running record"
+hook input "$(ev PermissionRequest "$X")"
+"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+expect input "$(fp "$X")" "clear --sid never deletes an input record"
+hook done "$(ev Stop)"
+"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+expect_gone "clear --sid --at on the matching done record"
+hook error "$(ev StopFailure)"
+"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+expect_gone "clear --sid --at on the matching error record"
+hook done "$(ev Stop)"
+"$WSDOTS_HELPER" clear --sid "$S" --at "x$(jq -r .at <<<"$(record "$S")")" </dev/null
+expect done "" "clear --sid with a malformed at is a no-op"
+"$WSDOTS_HELPER" clear --sid "$S" </dev/null
+expect done "" "clear --sid without --at is a no-op (no session id on stdin)"
+reset
+
 # 12. multi-window resolve (bug 12)
 AGENT_ALERT_CLIENT_MAP=$'9999999 1 zzz\n'"$$ 2 a"$'\n'"$$ 2 b" hook running "$(ev UserPromptSubmit)"
 [ "$(jq -c '[.ws, .win]' <<<"$(record "$S")")" = '[[2],["a","b"]]' ] || fail "two windows on one workspace: $(record "$S")"
