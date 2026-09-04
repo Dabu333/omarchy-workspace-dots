@@ -1,0 +1,158 @@
+#!/bin/bash
+# Shared helpers for the omarchy-workspace-dots test scripts. Source it.
+#
+#   WSDOTS_HELPER   helper under test (default: the installed one)
+#   XDG_STATE_HOME  where the helper writes agent-alerts.json (leave unset to
+#                   test against the real bar)
+#
+# The scratch window is a silent `foot` window (app id wsdots-test) whose
+# shell runs a tiny queue: the test drops "<sid> <state>" into a file and the
+# window's own shell feeds it to the helper, so the helper resolves *that*
+# window through its process tree, exactly as it does for a Claude session.
+# Nothing here touches the user's focus.
+
+WSDOTS_HELPER=${WSDOTS_HELPER:-/usr/local/bin/omarchy-agent-alert}
+WSDOTS_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agent-alerts.json"
+WSDOTS_THEME="$HOME/.local/state/omarchy/current/theme"
+WSDOTS_RUN="${XDG_RUNTIME_DIR:-/tmp}/wsdots-test"
+WSDOTS_APP_ID=wsdots-test
+WSDOTS_TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+ok()   { printf 'ok: %s\n' "$*"; }
+note() { printf '   %s\n' "$*"; }
+
+need() {
+  local c
+  for c in "$@"; do
+    command -v "$c" >/dev/null 2>&1 || fail "missing command: $c"
+  done
+}
+
+# Poll "$@" (a command) every 100 ms until it succeeds or $1 seconds pass.
+# Prints the elapsed time in ms on success. wait_for <secs> <what> cmd...
+wait_for() {
+  local secs=$1 what=$2 start now
+  shift 2
+  start=$(date +%s%N)
+  while :; do
+    if "$@"; then
+      now=$(date +%s%N)
+      WAITED_MS=$(((now - start) / 1000000))
+      return 0
+    fi
+    now=$(date +%s%N)
+    if [ $(((now - start) / 1000000)) -ge $((secs * 1000)) ]; then
+      WAITED_MS=$(((now - start) / 1000000))
+      return 1
+    fi
+    sleep 0.1
+  done
+}
+
+# Theme colour by key from colors.toml, e.g. theme_color green -> #9ece6a.
+theme_color() {
+  local hex
+  hex=$(sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*[\"']?(#[0-9A-Fa-f]{6}).*/\1/p" "$WSDOTS_THEME/colors.toml" | head -1)
+  [ -n "$hex" ] || case $1 in
+    yellow) hex="#e0af68" ;; green) hex="#9ece6a" ;; red) hex="#f7768e" ;;
+    foreground) hex="#a9b1d6" ;; background) hex="#1a1b26" ;; *) hex="#000000" ;;
+  esac
+  printf '%s\n' "$hex"
+}
+
+# --- state file -------------------------------------------------------------
+
+record() { jq -c --arg s "$1" '.sessions[$s] // empty' "$WSDOTS_STATE" 2>/dev/null; }
+has_record() { [ -n "$(record "$1")" ]; }
+no_record() { [ -z "$(record "$1")" ]; }
+
+# Pipe a payload with session id $1 into the helper with subcommand $2..
+# from *this* process (the helper resolves this process's window).
+helper_here() {
+  local sid=$1
+  shift
+  printf '{"session_id":"%s"}' "$sid" | "$WSDOTS_HELPER" "$@"
+}
+
+# --- hyprland ---------------------------------------------------------------
+
+focused_ws() { hyprctl -j activeworkspace | jq -r '.id'; }
+client_ws() { hyprctl -j clients | jq -r --arg a "$1" '.[] | select(.address == $a) | .workspace.id'; }
+client_exists() { [ -n "$(client_ws "$1")" ]; }
+client_gone() { [ -z "$(client_ws "$1")" ]; }
+# Quickshell form of a hyprctl address: lower-case hex without 0x.
+qs_addr() { printf '%s\n' "${1#0x}" | tr 'A-F' 'a-f'; }
+# Workspaces 1..5 other than the focused one, empty ones first, one per line.
+# Moving a window onto any of them changes nothing on the user's screen.
+candidate_workspaces() {
+  local used f i
+  used=$(hyprctl -j clients | jq -r '.[].workspace.id' | sort -un)
+  f=$(focused_ws)
+  for i in 1 2 3 4 5; do [ "$i" != "$f" ] && ! grep -qx "$i" <<<"$used" && echo "$i"; done
+  for i in 1 2 3 4 5; do [ "$i" != "$f" ] && grep -qx "$i" <<<"$used" && echo "$i"; done
+}
+fullscreen_active() { [ "$(hyprctl -j activewindow | jq -r '.fullscreen // 0')" != "0" ]; }
+
+# Never act on the user's active window: every dispatcher call names the window.
+move_window() { # move_window <addr> <ws>
+  hyprctl dispatch "hl.dsp.window.move({ window = \"address:$1\", workspace = \"$2\", follow = false })" >/dev/null
+}
+close_window() { hyprctl dispatch "hl.dsp.window.close({ window = \"address:$1\" })" >/dev/null; }
+
+# --- scratch window ---------------------------------------------------------
+
+SCRATCH_ADDR=""
+scratch_addr() { hyprctl -j clients | jq -r --arg c "$WSDOTS_APP_ID" '.[] | select(.class == $c) | .address' | head -1; }
+
+# Open the scratch window on the focused workspace (where foot puts it) and
+# wait for Hyprland to list it. Sets SCRATCH_ADDR.
+scratch_open() {
+  need foot
+  [ -z "$(scratch_addr)" ] || fail "a $WSDOTS_APP_ID window is already open; close it first"
+  mkdir -p "$WSDOTS_RUN"
+  rm -f "$WSDOTS_RUN/queue" "$WSDOTS_RUN/done"
+  : >"$WSDOTS_RUN/done"
+  # The queue loop: each line "<sid> <state>" is fed to the helper, then the
+  # line is echoed to the done file so the caller can wait for it.
+  local loop
+  loop="while :; do
+    if [ -s '$WSDOTS_RUN/queue' ]; then
+      line=\$(head -1 '$WSDOTS_RUN/queue'); sed -i 1d '$WSDOTS_RUN/queue'
+      set -- \$line
+      printf '{\"session_id\":\"%s\"}' \"\$1\" | XDG_STATE_HOME='${XDG_STATE_HOME:-}' '$WSDOTS_HELPER' \"\$2\"
+      echo \"\$line\" >> '$WSDOTS_RUN/done'
+    fi
+    sleep 0.05
+  done"
+  [ -n "${XDG_STATE_HOME:-}" ] || loop=${loop//XDG_STATE_HOME=\'\' /}
+  setsid -f foot --app-id "$WSDOTS_APP_ID" --title "wsdots test window" -e bash -c "$loop" >/dev/null 2>&1
+  wait_for 5 "scratch window" sh -c '[ -n "$(hyprctl -j clients | jq -r --arg c "$1" ".[] | select(.class == \$c) | .address")" ]' _ "$WSDOTS_APP_ID" ||
+    fail "the scratch window did not appear within 5 s"
+  SCRATCH_ADDR=$(scratch_addr)
+}
+
+# Run the helper inside the scratch window: scratch_seed <sid> <state>
+scratch_seed() {
+  local n
+  n=$(wc -l <"$WSDOTS_RUN/done" 2>/dev/null || echo 0)
+  printf '%s %s\n' "$1" "$2" >>"$WSDOTS_RUN/queue"
+  wait_for 5 "seed $1 $2" sh -c '[ "$(wc -l < "$1" 2>/dev/null || echo 0)" -gt "$2" ]' _ "$WSDOTS_RUN/done" "$n" ||
+    fail "the scratch window did not run the helper for '$1 $2' within 5 s"
+}
+
+scratch_close() {
+  local a
+  a=$(scratch_addr)
+  [ -n "$a" ] || return 0
+  close_window "$a"
+  wait_for 5 "scratch window closed" client_gone "$a" || true
+}
+
+# Remove the scratch window and every record it left. Safe to call twice.
+scratch_cleanup() {
+  scratch_close
+  local sid
+  for sid in "$@"; do helper_here "$sid" clear; done
+  rm -f "$WSDOTS_RUN/queue" "$WSDOTS_RUN/done"
+}

@@ -9,8 +9,11 @@ import qs.Ui
 // Workspace pills with a status light for Claude Code sessions.
 //
 // /usr/local/bin/omarchy-agent-alert (driven by Claude Code hooks) records
-// per-session state into agent-alerts.json. A pill whose workspace hosts a
-// session grows a dot in its top-left corner:
+// per-session state into agent-alerts.json, together with the address(es) of
+// the terminal window the session runs in. The pill of the workspace that
+// currently shows that window grows a dot in its top-left corner, so a moved
+// window takes its dot along and a closed window loses it, with no hook
+// event in between:
 //
 //   running  white  (bar foreground)   slow pulse  gone at the next state change
 //   input    yellow (theme colors.toml) fast pulse  gone once Claude gets its answer
@@ -29,8 +32,9 @@ BarWidget {
     return state + "/omarchy/agent-alerts.json"
   }
 
-  // Last successfully parsed { "sid@ws": {ws, state, at, pid, sid} }.
+  // Last successfully parsed { sid: {state, at, pid, ws: [..], win: [..]} }.
   property var alertMap: ({})
+  property string alertText: ""
   // { wsId: epochMillis } — a done/error record only counts if it is newer
   // than the moment the workspace was last left. Lets the widget clear
   // instantly without waiting for the (fire-and-forget) helper to rewrite
@@ -39,8 +43,14 @@ BarWidget {
 
   readonly property var severity: ({ input: 4, error: 3, done: 2, running: 1 })
 
-  readonly property bool hasInputAlert: root.anyAlert("input")
-  readonly property bool hasRunningAlert: root.anyAlert("running")
+  // One derived value for everything the pills need. It reads alertMap,
+  // dismissedAt, the toplevel list and each toplevel's address and
+  // workspace, so it re-evaluates on a file change, a window open/close and
+  // a window move (Quickshell updates HyprlandToplevel.workspace on
+  // movewindowv2).
+  readonly property var alerts: root.computeAlerts()
+  readonly property bool hasInputAlert: root.alerts.input
+  readonly property bool hasRunningAlert: root.alerts.running
 
   // Theme colours. Color exposes only foreground/background/accent/urgent/
   // muted, so yellow and green are read from the theme's colors.toml with the
@@ -80,8 +90,11 @@ BarWidget {
   }
 
   function parse(content) {
+    var text = String(content || "")
+    if (text === root.alertText) return
+    root.alertText = text
     try {
-      var parsed = JSON.parse(String(content || ""))
+      var parsed = JSON.parse(text)
       if (parsed && typeof parsed === "object" && parsed.sessions && typeof parsed.sessions === "object")
         root.alertMap = parsed.sessions
     } catch (e) {
@@ -89,9 +102,28 @@ BarWidget {
     }
   }
 
+  // Where a record shows right now: the workspaces of the live toplevels
+  // whose address is in rec.win. A record with addresses but no live window
+  // (terminal closed, session killed) shows nowhere; only a record without
+  // addresses falls back to the workspace stored at write time.
+  function workspacesOf(rec, toplevels) {
+    var wins = rec.win
+    if (!wins || wins.length === 0) {
+      if (Array.isArray(rec.ws)) return rec.ws
+      return typeof rec.ws === "number" ? [rec.ws] : []
+    }
+    var ids = []
+    for (var i = 0; i < toplevels.length; i++) {
+      var t = toplevels[i]
+      if (!t || wins.indexOf(t.address) === -1) continue
+      var ws = t.workspace   // null for a moment while a window is created
+      if (ws === null || ws === undefined) continue
+      if (ids.indexOf(ws.id) === -1) ids.push(ws.id)
+    }
+    return ids
+  }
+
   function recordCounts(rec, id) {
-    if (!rec || rec.ws !== id) return false
-    if (root.severity[rec.state] === undefined) return false
     if (rec.state === "done" || rec.state === "error") {
       var dismissed = root.dismissedAt[id]
       if (dismissed !== undefined && (rec.at || 0) * 1000 <= dismissed) return false
@@ -99,26 +131,32 @@ BarWidget {
     return true
   }
 
-  // "" or the highest-severity state among the sessions on workspace id.
-  function alertFor(id) {
-    var result = "", best = 0
+  // { byWs: {wsId: state}, input: bool, running: bool } — the highest-
+  // severity state per workspace over all sessions shown there.
+  function computeAlerts() {
+    var byWs = {}, input = false, running = false
     var map = root.alertMap
+    var toplevels = Hyprland.toplevels.values
     for (var key in map) {
       var rec = map[key]
-      if (!root.recordCounts(rec, id)) continue
-      var s = root.severity[rec.state]
-      if (s > best) { best = s; result = rec.state }
+      if (!rec || root.severity[rec.state] === undefined) continue
+      var wss = root.workspacesOf(rec, toplevels)
+      for (var i = 0; i < wss.length; i++) {
+        var id = wss[i]
+        if (!root.recordCounts(rec, id)) continue
+        if (rec.state === "input") input = true
+        else if (rec.state === "running") running = true
+        var cur = byWs[id]
+        if (cur === undefined || root.severity[rec.state] > root.severity[cur]) byWs[id] = rec.state
+      }
     }
-    return result
+    return { byWs: byWs, input: input, running: running }
   }
 
-  function anyAlert(state) {
-    var map = root.alertMap
-    for (var key in map) {
-      var rec = map[key]
-      if (rec && rec.state === state && root.recordCounts(rec, rec.ws)) return true
-    }
-    return false
+  // "" or the highest-severity state among the sessions on workspace id.
+  function alertFor(id) {
+    var state = root.alerts.byWs[id]
+    return state === undefined ? "" : state
   }
 
   function dismiss(id) {
@@ -180,7 +218,7 @@ BarWidget {
     printErrors: false
     onFileChanged: reload()
     onLoaded: root.parse(text())
-    onLoadFailed: root.alertMap = ({})
+    onLoadFailed: { root.alertText = ""; root.alertMap = ({}) }
   }
 
   // Cheap self-heal in case a directory-watch event is missed.

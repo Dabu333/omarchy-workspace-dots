@@ -1,0 +1,139 @@
+#!/bin/bash
+# Read the dot colour of a workspace pill from a screenshot of the bar.
+#
+#   tests/bar-dots.sh <ws>        prints: none | running | input | done | error
+#   tests/bar-dots.sh calibrate   (re)measures where the dots are
+#   tests/bar-dots.sh dump        prints every dot-coloured blob in the bar strip
+#
+# Exit 0 with the classification on stdout, 2 with "cannot-assert" when a
+# fullscreen window hides the bar (grim returns black then), 1 on error.
+#
+# Calibration seeds a green (done) record from a silent scratch window, walks
+# the window across the workspaces and records where the new green dot shows
+# up for each pill, as "ws x y" lines in $XDG_RUNTIME_DIR/wsdots-test/calibration.
+set -u
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+need grim magick jq hyprctl
+
+CALIB="$WSDOTS_RUN/calibration"
+STRIP_W=600
+STRIP_H=24
+TOL=40 # max per-channel distance to still count as "that colour"
+
+shot() { grim -s 1 -g "0,0 ${STRIP_W}x${STRIP_H}" -t ppm - 2>/dev/null; }
+
+# Pixels of the strip as "x y r g b" lines.
+pixels() { magick ppm:- -depth 8 txt:- 2>/dev/null | awk -F'[,: ()]+' 'NR > 1 { print $1, $2, $3, $4, $5 }'; }
+
+hex_rgb() { printf '%d %d %d\n' "0x${1:1:2}" "0x${1:3:2}" "0x${1:5:2}"; }
+
+# Blobs of colour #rrggbb in a pixel dump on stdin: "minx miny maxx maxy count"
+# per blob, clustering by x gaps of more than 3 px. A pill showing done/input/
+# error colours its number label too, so a blob is the dot plus the glyph; the
+# dot is the blob's top-left corner (2 px in from the pill's edge, 4 px wide).
+blobs() {
+  local rgb
+  rgb=$(hex_rgb "$1")
+  awk -v tol="$TOL" -v want="$rgb" '
+    BEGIN { split(want, w, " ") }
+    function near(r, g, b) { return (r - w[1])^2 <= tol^2 && (g - w[2])^2 <= tol^2 && (b - w[3])^2 <= tol^2 }
+    function flush() { if (c >= 4) printf "%d %d %d %d %d\n", minx, miny, maxx, maxy, c }
+    near($3, $4, $5) { xs[n] = $1; ys[n] = $2; n++ }
+    END {
+      if (n == 0) exit
+      for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) if (xs[j] < xs[i]) { t = xs[i]; xs[i] = xs[j]; xs[j] = t; t = ys[i]; ys[i] = ys[j]; ys[j] = t }
+      minx = maxx = xs[0]; miny = maxy = ys[0]; c = 1
+      for (i = 1; i < n; i++) {
+        if (xs[i] - maxx > 3) { flush(); minx = xs[i]; miny = maxy = ys[i]; c = 0 }
+        if (xs[i] > maxx) maxx = xs[i]
+        if (ys[i] < miny) miny = ys[i]
+        if (ys[i] > maxy) maxy = ys[i]
+        c++
+      }
+      flush()
+    }'
+}
+
+# One new green blob relative to $1 after the scratch window sat on ws $2 for
+# a moment; prints "x y" of that dot or nothing.
+new_dot_on() {
+  local before=$1 ws=$2 after new
+  move_window "$SCRATCH_ADDR" "$ws"
+  sleep 1.2
+  after=$(shot | pixels | blobs "$(theme_color green)")
+  new=$(comm -13 <(sort <<<"$before") <(sort <<<"$after"))
+  [ -n "$new" ] || return 1
+  # The dot is the leftmost new blob; the pill's green label may follow as a
+  # second one when the glyph sits more than 3 px away from the dot.
+  read -r minx miny _ <<<"$(sort -n <<<"$new" | head -1)"
+  # The dot is 4 px with antialiased edges; its solid core is 1 px in.
+  echo "$((minx + 1)) $((miny + 1))"
+}
+
+# Measure every pill the scratch window can visit: "ws x y" per line. The
+# focused workspace is skipped (nothing may change on the user's screen), as
+# is a pill that already shows done/input/error (no new blob appears there).
+calibrate() {
+  local before f dot ws n=0
+  fullscreen_active && { echo cannot-assert; exit 2; }
+  before=$(shot | pixels | blobs "$(theme_color green)")
+  scratch_open
+  trap 'scratch_cleanup wsdots-calib' EXIT
+  scratch_seed wsdots-calib done
+  has_record wsdots-calib || fail "calibration: the helper wrote no record (helper: $WSDOTS_HELPER)"
+  mkdir -p "$WSDOTS_RUN"
+  : >"$CALIB.tmp"
+  for ws in $(candidate_workspaces | sort -n); do
+    dot=$(new_dot_on "$before" "$ws") || { note "pill $ws: no new green dot (already coloured?)"; continue; }
+    echo "$ws $dot" >>"$CALIB.tmp"
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] || fail "calibration: no new green dot appeared on any pill"
+  mv -f "$CALIB.tmp" "$CALIB"
+  echo "calibrated $n pills (ws x y): $(tr '\n' ';' <"$CALIB")"
+}
+
+# Classify the 3x3 box around the calibrated dot centre of pill $1: a theme
+# colour anywhere in the box wins, anything else that is not the bar
+# background is the pulsing foreground-coloured running dot.
+classify() {
+  local ws=$1 x y r g b name cr cg cb d best_d
+  [ -f "$CALIB" ] || fail "not calibrated; run: tests/bar-dots.sh calibrate"
+  fullscreen_active && { echo cannot-assert; exit 2; }
+  read -r x y <<<"$(awk -v w="$ws" '$1 == w { print $2, $3 }' "$CALIB")"
+  [ -n "$x" ] || fail "pill $ws is not calibrated (focused or already coloured during calibration)"
+  local -A theme
+  for name in green yellow red background; do theme[$name]=$(hex_rgb "$(theme_color "$name")"); done
+  local hit_done=0 hit_input=0 hit_error=0 hit_other=0
+  while read -r _ _ r g b; do
+    best_d=999999; name=other
+    for c in green yellow red background; do
+      read -r cr cg cb <<<"${theme[$c]}"
+      d=$(((r - cr) * (r - cr) + (g - cg) * (g - cg) + (b - cb) * (b - cb)))
+      [ $d -lt $best_d ] && { best_d=$d; name=$c; }
+    done
+    [ $best_d -le $((TOL * TOL)) ] || name=other
+    case $name in
+    green) hit_done=1 ;; yellow) hit_input=1 ;; red) hit_error=1 ;;
+    background) ;; *) hit_other=1 ;;
+    esac
+  done < <(shot | pixels | awk -v x="$x" -v y="$y" '$1 >= x - 1 && $1 <= x + 1 && $2 >= y - 1 && $2 <= y + 1')
+  if [ $hit_input = 1 ]; then echo input
+  elif [ $hit_error = 1 ]; then echo error
+  elif [ $hit_done = 1 ]; then echo done
+  elif [ $hit_other = 1 ]; then echo running
+  else echo none; fi
+}
+
+case ${1:-} in
+calibrate) calibrate ;;
+dump)
+  for name in green yellow red foreground; do
+    printf '%s: ' "$name"
+    shot | pixels | blobs "$(theme_color "$name")" | tr '\n' ';'
+    echo
+  done
+  ;;
+'' | *[!0-9]*) echo "usage: $0 <ws> | calibrate | dump" >&2; exit 1 ;;
+*) classify "$1" ;;
+esac

@@ -14,6 +14,14 @@
 # its answer (an approved tool fires PreToolUse; a denial or reply makes it
 # continue or stop), so nothing here special-cases transitions.
 #
+# One record per session, keyed by session id:
+#   {"state","at","pid","ws":[..],"win":["5621ad8e6510",..]}
+# `win` holds the terminal window address(es) in Quickshell's format
+# (lower-case hex, no 0x). The bar maps them to workspaces live, so a moved
+# window takes its dot along and a closed window loses it without any hook
+# event. `ws` is the workspace list at the time of writing and is used by the
+# bar only when `win` is empty.
+#
 # A failing hook must never disturb a session, so every path exits 0.
 
 trap 'exit 0' EXIT
@@ -43,14 +51,18 @@ field() { jq -r --arg k "$1" '.[$k] // "" | tostring' <<<"$payload" 2>/dev/null;
 
 # Walk up the process tree from $1, matching each ancestor against the
 # Hyprland client list. Depth varies (bash -> claude -> bash -> foot), so walk
-# until something matches. Sets WALK_WS to the workspace id; sets RESOLVED_PID to the
-# first "claude" ancestor seen (what liveness pruning checks) and
-# HERDR_SERVER_PID if a "herdr server" process is passed on the way up.
+# until something matches. Sets WALK_WS to the workspace id and WALK_WIN to
+# every window address of that ancestor (newline separated); sets
+# RESOLVED_PID to the first "claude" ancestor seen (what liveness pruning
+# checks) and HERDR_SERVER_PID if a "herdr server" process is passed on the
+# way up.
 HERDR_SERVER_PID=""
 WALK_WS=""
+WALK_WIN=""
 walk_up() {
-  local pid=$1 ws ppid comm guard=0
+  local pid=$1 rows wss ppid comm guard=0
   WALK_WS=""
+  WALK_WIN=""
   while [ "${pid:-0}" -gt 1 ] && [ "$guard" -lt 40 ]; do
     guard=$((guard + 1))
     comm=$(cat "/proc/$pid/comm" 2>/dev/null)
@@ -60,17 +72,22 @@ walk_up() {
       HERDR_SERVER_PID=$pid
     fi
 
-    ws=$(awk -v p="$pid" '$1 == p { print $2 }' <<<"$CLIENT_MAP")
-    case $ws in
-    "") ;;
-    # One pid can own windows on several workspaces (Nautilus does today).
-    # Bail rather than guess which one this session is sitting in.
-    *$'\n'*) return 1 ;;
-    *)
-      WALK_WS=$ws
+    # Every window this pid owns: "ws addr" per line.
+    rows=$(awk -v p="$pid" '$1 == p { print $2, $3 }' <<<"$CLIENT_MAP")
+    if [ -n "$rows" ]; then
+      wss=$(awk '{ print $1 }' <<<"$rows" | sort -u)
+      case $wss in
+      # Windows on several workspaces (Nautilus does that today, so can a
+      # single-instance terminal). Bail rather than guess which one this
+      # session is sitting in.
+      *$'\n'*) return 1 ;;
+      esac
+      # One workspace, possibly several windows (foot --server, kitty
+      # --single-instance): the session is behind one of them; record all.
+      WALK_WS=$wss
+      WALK_WIN=$(awk '{ print $2 }' <<<"$rows" | sort -u)
       return 0
-      ;;
-    esac
+    fi
 
     # PPid from /proc/<pid>/status, never field 4 of /proc/<pid>/stat, whose
     # comm field can contain spaces and parentheses.
@@ -86,8 +103,8 @@ walk_up() {
 # The tree walk therefore always lands on that first terminal's workspace.
 # The windows that actually show the pane are the attached herdr *clients*;
 # find them through their unix-socket connections to the server and walk
-# each one up to its terminal window. Prints one workspace id per line.
-herdr_client_workspaces() {
+# each one up to its terminal window. Prints "ws addr" pairs, one per line.
+herdr_client_windows() {
   local server=$1 ss_out inodes peers pid ws
   command -v ss >/dev/null 2>&1 || return 1
   ss_out=$(ss -xpH 2>/dev/null) || return 1
@@ -105,22 +122,32 @@ herdr_client_workspaces() {
   [ -n "$peers" ] || return 1
   for pid in $peers; do
     [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "herdr" ] || continue
-    walk_up "$pid" && [ -n "$WALK_WS" ] && echo "$WALK_WS"
-  done | sort -un
+    walk_up "$pid" && [ -n "$WALK_WS" ] || continue
+    for w in $WALK_WIN; do echo "$WALK_WS $w"; done
+  done | sort -u
 }
 
-# Sets RESOLVED_WS (one or more workspace ids, newline separated) and
-# RESOLVED_PID.
+# Sets RESOLVED_WS (one or more workspace ids, newline separated),
+# RESOLVED_WIN (window addresses, newline separated) and RESOLVED_PID.
 RESOLVED_WS=""
+RESOLVED_WIN=""
 RESOLVED_PID=""
 CLIENT_MAP=""
 resolve() {
-  local ws server
-  CLIENT_MAP=$(hyprctl -j clients 2>/dev/null | jq -r '.[] | "\(.pid) \(.workspace.id)"' 2>/dev/null) || return 1
+  local ws win server
+  # "pid ws addr" per window, addr as Quickshell reports it (lower-case hex,
+  # no 0x). AGENT_ALERT_CLIENT_MAP is a test seam for the multi-window cases.
+  if [ -n "${AGENT_ALERT_CLIENT_MAP:-}" ]; then
+    CLIENT_MAP=$AGENT_ALERT_CLIENT_MAP
+  else
+    CLIENT_MAP=$(hyprctl -j clients 2>/dev/null |
+      jq -r '.[] | "\(.pid) \(.workspace.id) \(.address | ltrimstr("0x") | ascii_downcase)"' 2>/dev/null) || return 1
+  fi
   [ -n "$CLIENT_MAP" ] || return 1
 
   walk_up $$
   ws=$WALK_WS
+  win=$WALK_WIN
 
   server=$HERDR_SERVER_PID
   # A daemonised server is not in our ancestry; find it by its socket instead.
@@ -129,16 +156,18 @@ resolve() {
       grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
   fi
   if [ -n "$server" ]; then
-    local hws
-    hws=$(herdr_client_workspaces "$server")
-    if [ -n "$hws" ]; then
-      RESOLVED_WS=$hws
+    local pairs
+    pairs=$(herdr_client_windows "$server")
+    if [ -n "$pairs" ]; then
+      RESOLVED_WS=$(awk '{ print $1 }' <<<"$pairs" | sort -un)
+      RESOLVED_WIN=$(awk '{ print $2 }' <<<"$pairs" | sort -u)
       return 0
     fi
   fi
 
   [ -n "$ws" ] || return 1
   RESOLVED_WS=$ws
+  RESOLVED_WIN=$win
   return 0
 }
 
@@ -159,6 +188,9 @@ mutate() {
   jq -e 'type == "object" and (.sessions | type == "object")' <<<"$cur" >/dev/null 2>&1 ||
     cur='{"sessions":{}}'
 
+  # pid is "null" (never empty) when the session has no claude ancestor, e.g.
+  # a test seed: an empty field would collapse under the tab IFS and the
+  # timestamp would be tested as a pid.
   local dead=() sid pid at
   while IFS=$'\t' read -r sid pid at; do
     [ -n "$sid" ] || continue
@@ -168,7 +200,7 @@ mutate() {
       dead+=("$sid")
     fi
   done < <(jq -r '.sessions | to_entries[]
-    | [.key, (.value.pid // "" | tostring), (.value.at // 0 | tostring)] | @tsv' <<<"$cur" 2>/dev/null)
+    | [.key, (.value.pid // null | tostring), (.value.at // 0 | tostring)] | @tsv' <<<"$cur" 2>/dev/null)
 
   local deadjson='[]'
   if [ ${#dead[@]} -gt 0 ]; then
@@ -186,10 +218,10 @@ mutate() {
   fi
 }
 
-# Record $1 for every workspace showing this session. Always written, even
-# when that workspace is focused: the dot is a status light, not only an alert.
+# Record $1 for this session. Always written, even when its workspace is
+# focused: the dot is a status light, not only an alert.
 set_state() {
-  local state=$1 sid wsjson
+  local state=$1 sid wsjson winjson
   sid=$(field session_id)
   [ -n "$sid" ] || return 0
 
@@ -197,13 +229,12 @@ set_state() {
   [ -n "$RESOLVED_WS" ] || return 0
 
   wsjson=$(printf '%s\n' $RESOLVED_WS | jq -s . 2>/dev/null) || return 0
+  winjson=$(printf '%s\n' $RESOLVED_WIN | jq -R . | jq -s . 2>/dev/null) || winjson='[]'
 
-  # One entry per workspace showing the session (a herdr pane can be attached
-  # from several windows), keyed "<sid>@<ws>" and carrying sid for clearing.
-  mutate 'reduce $wss[] as $ws (.;
-      .sessions[$sid + "@" + ($ws | tostring)] = {ws: $ws, state: $st, at: $at, pid: $pid, sid: $sid})' \
+  mutate '.sessions[$sid] = {state: $st, at: $at, pid: $pid, ws: $wss, win: $wins}' \
     --arg sid "$sid" --arg st "$state" \
-    --argjson wss "$wsjson" --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}"
+    --argjson wss "$wsjson" --argjson wins "$winjson" \
+    --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}"
 }
 
 # Forget every entry of the calling session.
@@ -211,7 +242,9 @@ clear_session() {
   local sid
   sid=$(field session_id)
   [ -n "$sid" ] || return 0
-  mutate '.sessions |= with_entries(select(.value.sid != $sid and .key != $sid))' --arg sid "$sid"
+  # `.value.sid` matches the v1.0 "<sid>@<ws>" records that an upgrade may
+  # leave behind.
+  mutate '.sessions |= with_entries(select(.key != $sid and .value.sid != $sid))' --arg sid "$sid"
 }
 
 cmd=${1:-}
@@ -253,7 +286,8 @@ clear)
     # Only the states that clear on focus-leave. running/input entries of
     # other sessions on that workspace must survive.
     mutate '.sessions |= with_entries(select(
-        (.value.ws == $ws and (.value.state == "done" or .value.state == "error")) | not))' \
+        ((.value.ws == $ws or any(.value.ws[]?; . == $ws))
+          and (.value.state == "done" or .value.state == "error")) | not))' \
       --argjson ws "$2"
   else
     clear_session
