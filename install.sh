@@ -77,7 +77,11 @@ say "Merging hooks into $settings"
 mkdir -p "$(dirname "$settings")"
 [ -f "$settings" ] || echo '{}' > "$settings"
 cp "$settings" "$settings.bak.$ts"
-tmp=$(mktemp)
+# settings.json may be a symlink (e.g. into an encrypted drive shared between
+# machines): write to the file it points at, so the link survives, and build
+# the new file next to it so the final mv is an atomic rename.
+target=$(readlink -f "$settings")
+tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
 # Strip every hook group of ours (any command mentioning omarchy-agent-alert)
 # from every event, then append the current set. An upgrade therefore never
 # keeps a stale event wiring; hooks that are not ours are left untouched.
@@ -86,26 +90,50 @@ jq --slurpfile ours "$here/hooks/claude-hooks.json" '
     ((.hooks // {})
       | with_entries(.value |= map(select((.hooks // []) | any(.command | tostring | test("omarchy-agent-alert")) | not)))) as $cur
     | reduce ($ours[0] | to_entries[]) as $e ($cur; .[$e.key] = ((.[$e.key] // []) + $e.value))
-    | with_entries(select(.value | length > 0)))' "$settings" > "$tmp"
-jq -e . "$tmp" >/dev/null || fail "generated settings.json is not valid JSON; original untouched (backup at $settings.bak.$ts)"
-mv "$tmp" "$settings"
+    | with_entries(select(.value | length > 0)))' "$settings" > "$tmp" ||
+  { rm -f "$tmp"; fail "could not merge hooks; original untouched (backup at $settings.bak.$ts)"; }
+jq -e . "$tmp" >/dev/null ||
+  { rm -f "$tmp"; fail "generated settings.json is not valid JSON; original untouched (backup at $settings.bak.$ts)"; }
+chmod 600 "$tmp"   # the file holds hook commands: keep it private, as Claude Code does
+mv -f "$tmp" "$target"
 
 # --- 4. state + reload ------------------------------------------------------
-mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+# The state file format changed in v1.1 (records are per session, not per
+# workspace), so start from an empty v1.1 document. Live sessions write
+# themselves back on their next hook event. Done under the helper's lock so an
+# event landing right now is not torn, and its leftovers (.agent-alerts.*
+# temp files from a killed helper) go with it.
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+state="$state_dir/agent-alerts.json"
+lock="${XDG_RUNTIME_DIR:-/tmp}/omarchy-agent-alert.lock"
+say "Resetting $state"
+mkdir -p "$state_dir"
+(
+  flock -w 2 9 || warn "state file busy; resetting it anyway"
+  rm -f "$state_dir"/.agent-alerts.*
+  tmp=$(mktemp "$state_dir/.agent-alerts.XXXXXX")
+  printf '{"sessions":{}}\n' > "$tmp"
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$state"
+) 9>"$lock"
+
 say "Restarting the Omarchy shell so the widget loads"
 omarchy restart shell >/dev/null 2>&1 || true
 
 cat <<DONE
 
-Installed.
+Installed Omarchy Workspace Dots v1.1.
   helper : /usr/local/bin/omarchy-agent-alert (root-owned)
   plugin : $plugin_dir  (id $plugin_id)
   hooks  : $settings   (backup $settings.bak.$ts)
+  state  : $state   (reset; live sessions repopulate it on their next event)
 
 Claude Code sessions that were already running pick the hooks up via the
 settings watcher; if unsure, run /hooks inside them or restart them.
 
 Test: in a Claude session on workspace N, ask something trivial. Pill N gets a
-white pulsing dot top-left at once, green when the turn ends; the green dot goes
-away once you have been on workspace N and leave it.
+white pulsing dot top-left at once and a green one when the turn ends; the
+green dot goes away once you have been on workspace N and leave it. Ask for
+something that needs permission: the dot turns yellow, and white again the
+moment you approve. Dots follow a window you move to another workspace.
 DONE

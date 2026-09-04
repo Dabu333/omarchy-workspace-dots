@@ -1,0 +1,171 @@
+#!/bin/bash
+# install.sh / uninstall.sh against a scratch home, without touching the system.
+#
+# HOME, XDG_STATE_HOME and XDG_RUNTIME_DIR point into a temp dir; `sudo`,
+# `omarchy`, `hyprctl` and `claude` are fakes on PATH that log their calls
+# (the fake omarchy keeps a tiny plugin registry, so clone/enable/disable
+# behave). The scratch settings.json is a symlink into a second directory, as
+# on the desktop machine, and starts with a foreign hook plus a stale v1.0
+# wiring of ours (plain command form, an event we no longer use). Asserts,
+# after one and after two installer runs: the link is still a link, the file
+# it points at is mode 0600, exactly the ten events of hooks/claude-hooks.json
+# carry exactly one hook of ours each in the hardened form, the foreign hook
+# and everything else in the file survive, the state file is {"sessions":{}}
+# with no temp files next to it, an old ~/.local/bin copy is gone, the plugin
+# clone holds our QML. Then the uninstaller: our hooks gone, foreign hook and
+# the rest intact, link still a link, helper removal asked of sudo, stock
+# widget re-enabled, plugin dir / state file / temp files / lock gone, a
+# settings backup left behind. Exit 0 when everything holds.
+set -u
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+need jq flock
+REPO=$(cd "$WSDOTS_TESTS_DIR/.." && pwd)
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-install.XXXXXX")
+trap 'rm -rf "$T"' EXIT
+export HOME="$T/home" XDG_STATE_HOME="$T/home/.local/state" XDG_RUNTIME_DIR="$T/run" USER=wsdots
+mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$T/drive" "$T/run" "$T/fake"
+WSDOTS_STATE="$XDG_STATE_HOME/omarchy/agent-alerts.json"
+LOG="$T/calls.log"; : >"$LOG"
+
+# --- fakes ------------------------------------------------------------------
+cat >"$T/fake/sudo" <<FAKE
+#!/bin/bash
+printf 'sudo %s\n' "\$*" >>'$LOG'
+FAKE
+cat >"$T/fake/hyprctl" <<FAKE
+#!/bin/bash
+printf 'hyprctl %s\n' "\$*" >>'$LOG'
+FAKE
+cat >"$T/fake/claude" <<FAKE
+#!/bin/bash
+echo '2.1.258 (Claude Code)'
+FAKE
+REG="$T/plugins.json"
+printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"wsdots.workspaces","enabled":false}]\n' >"$REG"
+cat >"$T/fake/omarchy" <<FAKE
+#!/bin/bash
+printf 'omarchy %s\n' "\$*" >>'$LOG'
+reg='$REG'
+set_enabled() { jq --arg id "\$1" --argjson on "\$2" 'map(if .id == \$id then .enabled = \$on else . end)' "\$reg" >"\$reg.tmp" && mv "\$reg.tmp" "\$reg"; }
+case "\$1 \$2" in
+  "plugin list") [ "\${3:-}" = --json ] && cat "\$reg"; exit 0 ;;
+  "plugin clone")
+    d="\$HOME/.config/omarchy/plugins/wsdots.workspaces"; mkdir -p "\$d"
+    echo '// stock widget' >"\$d/Workspaces.qml"
+    set_enabled omarchy.workspaces false; set_enabled wsdots.workspaces true ;;
+  "plugin enable")  set_enabled "\$3" true ;;
+  "plugin disable") set_enabled "\$3" false ;;
+  "restart shell"|"pkg add") ;;
+  *) echo "fake omarchy: unexpected: \$*" >&2; exit 1 ;;
+esac
+FAKE
+chmod +x "$T"/fake/*
+export PATH="$T/fake:$PATH"
+
+# --- scratch settings: symlink, foreign hook, stale v1.0 wiring of ours ------
+cat >"$T/drive/settings.json" <<'JSON'
+{
+  "model": "opus",
+  "permissions": { "allow": ["Bash(ls:*)"] },
+  "hooks": {
+    "SessionStart": [ { "hooks": [ { "type": "command", "command": "bash /home/u/.claude/hooks/herdr-agent-state.sh session" } ] } ],
+    "Notification": [ { "hooks": [ { "type": "command", "command": "/usr/local/bin/omarchy-agent-alert input", "timeout": 10 } ] } ],
+    "SubagentStop": [ { "hooks": [ { "type": "command", "command": "~/.local/bin/omarchy-agent-alert done" } ] } ]
+  }
+}
+JSON
+chmod 644 "$T/drive/settings.json"
+ln -s "$T/drive/settings.json" "$HOME/.claude/settings.json"
+SETTINGS="$HOME/.claude/settings.json"
+echo old >"$HOME/.local/bin/omarchy-agent-alert"; echo old >"$HOME/.local/bin/omarchy-agent-alert.bak.1"
+# A v1.0 state file plus a temp file a killed helper would leave behind.
+mkdir -p "$XDG_STATE_HOME/omarchy"
+echo '{"sid@3":{"state":"done"}}' >"$XDG_STATE_HOME/omarchy/agent-alerts.json"
+echo garbage >"$XDG_STATE_HOME/omarchy/.agent-alerts.zzz"
+
+EXPECTED=$(jq -r 'keys_unsorted[]' "$REPO/hooks/claude-hooks.json" | sort)
+HARDENED='^\[ -x /usr/local/bin/omarchy-agent-alert \] && /usr/local/bin/omarchy-agent-alert (running|input|done|error|clear) \|\| true$'
+ours() { jq -r '[.hooks // {} | to_entries[] | .key as $e | .value[] | .hooks[] | select(.command | test("omarchy-agent-alert")) | "\($e)\t\(.command)"] | .[]' "$SETTINGS"; }
+
+check_installed() {
+  local run=$1 lines
+  [ -L "$SETTINGS" ] || fail "run $run: settings.json is no longer a symlink"
+  [ "$(readlink -f "$SETTINGS")" = "$T/drive/settings.json" ] || fail "run $run: symlink target changed"
+  [ "$(stat -c %a "$T/drive/settings.json")" = 600 ] || fail "run $run: settings mode is $(stat -c %a "$T/drive/settings.json"), want 600"
+  lines=$(ours)
+  [ "$(printf '%s\n' "$lines" | cut -f1 | sort)" = "$EXPECTED" ] || fail "run $run: our hooks are on the wrong events:
+$lines"
+  [ "$(printf '%s\n' "$lines" | wc -l)" = 10 ] || fail "run $run: expected 10 hooks of ours, got $(printf '%s\n' "$lines" | wc -l)"
+  while IFS=$'\t' read -r ev cmd; do
+    [[ $cmd =~ $HARDENED ]] || fail "run $run: $ev hook is not in the hardened form: $cmd"
+  done <<<"$lines"
+  jq -e '.hooks.Notification[] | select(.hooks[].command | test("omarchy-agent-alert")) | .matcher | test("permission_prompt")' "$SETTINGS" >/dev/null || fail "run $run: Notification hook lost its matcher"
+  jq -e '.hooks.SessionStart[0].hooks[0].command | test("herdr")' "$SETTINGS" >/dev/null || fail "run $run: foreign SessionStart hook lost"
+  [ "$(jq -r '.model, .permissions.allow[0]' "$SETTINGS" | paste -sd,)" = "opus,Bash(ls:*)" ] || fail "run $run: other settings changed"
+  [ "$(jq -c . "$WSDOTS_STATE")" = '{"sessions":{}}' ] || fail "run $run: state file is $(cat "$WSDOTS_STATE")"
+  [ "$(stat -c %a "$WSDOTS_STATE")" = 600 ] || fail "run $run: state file mode is $(stat -c %a "$WSDOTS_STATE")"
+  [ -z "$(ls -A "$XDG_STATE_HOME/omarchy" | grep '^\.agent-alerts\.')" ] || fail "run $run: temp files left in state dir"
+  [ ! -e "$HOME/.local/bin/omarchy-agent-alert" ] && [ ! -e "$HOME/.local/bin/omarchy-agent-alert.bak.1" ] || fail "run $run: old ~/.local/bin helper copies remain"
+  cmp -s "$REPO/plugin/Workspaces.qml" "$HOME/.config/omarchy/plugins/wsdots.workspaces/Workspaces.qml" || fail "run $run: plugin clone does not hold our Workspaces.qml"
+  jq -e 'any(.[]; .id == "wsdots.workspaces" and .enabled)' "$REG" >/dev/null || fail "run $run: plugin not enabled"
+  grep -q '^sudo install -o root -g root -m 755 .*bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert$' "$LOG" || fail "run $run: helper install not requested via sudo"
+  ls "$HOME/.claude"/settings.json.bak.* >/dev/null 2>&1 || fail "run $run: no settings backup"
+  ok "install run $run: symlink kept, mode 600, 10 hardened hooks, foreign hook intact, state reset, plugin current"
+}
+
+for run in 1 2; do
+  [ "$run" = 2 ] && sleep 1   # distinct backup timestamp
+  "$REPO/install.sh" >"$T/install.$run.out" 2>&1 || fail "install.sh run $run failed:
+$(cat "$T/install.$run.out")"
+  check_installed "$run"
+  [ "$run" = 1 ] && cp "$T/drive/settings.json" "$T/after-run-1.json"
+done
+cmp -s "$T/after-run-1.json" "$T/drive/settings.json" || fail "second run changed settings.json:
+$(diff "$T/after-run-1.json" "$T/drive/settings.json")"
+ok "second run: settings.json byte-identical to the first"
+
+grep -q '^omarchy plugin clone omarchy.workspaces$' "$LOG" || fail "first run did not clone the stock plugin"
+[ "$(grep -c '^omarchy plugin clone' "$LOG")" = 1 ] || fail "second run cloned again"
+[ "$(grep -c '^omarchy restart shell$' "$LOG")" = 2 ] || fail "shell not restarted once per run"
+
+# The uninstaller must also remove temp files a killed helper left behind.
+echo garbage >"$XDG_STATE_HOME/omarchy/.agent-alerts.left"   # for the uninstaller to remove
+: >"$LOG"; sleep 1
+"$REPO/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed:
+$(cat "$T/uninstall.out")"
+[ -L "$SETTINGS" ] || fail "uninstall: settings.json is no longer a symlink"
+[ "$(stat -c %a "$T/drive/settings.json")" = 600 ] || fail "uninstall: settings mode is $(stat -c %a "$T/drive/settings.json")"
+[ -z "$(ours)" ] || fail "uninstall: our hooks remain:
+$(ours)"
+jq -e '.hooks.SessionStart[0].hooks[0].command | test("herdr")' "$SETTINGS" >/dev/null || fail "uninstall: foreign SessionStart hook lost"
+[ "$(jq -r '.hooks | keys | join(",")' "$SETTINGS")" = SessionStart ] || fail "uninstall: leftover empty events: $(jq -c '.hooks | keys' "$SETTINGS")"
+[ "$(jq -r '.model, .permissions.allow[0]' "$SETTINGS" | paste -sd,)" = "opus,Bash(ls:*)" ] || fail "uninstall: other settings changed"
+grep -q '^sudo rm -f /usr/local/bin/omarchy-agent-alert$' "$LOG" || fail "uninstall: helper removal not requested via sudo"
+grep -q '^omarchy plugin enable omarchy.workspaces left$' "$LOG" || fail "uninstall: stock widget not re-enabled"
+jq -e 'any(.[]; .id == "omarchy.workspaces" and .enabled) and any(.[]; .id == "wsdots.workspaces" and (.enabled | not))' "$REG" >/dev/null || fail "uninstall: plugin registry: $(cat "$REG")"
+[ ! -e "$HOME/.config/omarchy/plugins/wsdots.workspaces" ] || fail "uninstall: plugin dir remains"
+[ ! -e "$WSDOTS_STATE" ] || fail "uninstall: state file remains"
+[ -z "$(ls -A "$XDG_STATE_HOME/omarchy" | grep '^\.agent-alerts\.')" ] || fail "uninstall: temp files remain"
+[ ! -e "$XDG_RUNTIME_DIR/omarchy-agent-alert.lock" ] || fail "uninstall: lock file remains"
+[ "$(ls "$HOME/.claude"/settings.json.bak.* | wc -l)" = 3 ] || fail "uninstall: expected 3 backups, got $(ls "$HOME/.claude"/settings.json.bak.*)"
+grep -q '^omarchy restart shell$' "$LOG" || fail "uninstall: shell not restarted"
+ok "uninstall: our hooks gone, foreign hook intact, symlink kept, helper/plugin/state/temp/lock removed, backup left"
+
+# --- the settings file is a plain file (laptop) ------------------------------
+rm -f "$SETTINGS"; echo '{}' >"$SETTINGS"; chmod 644 "$SETTINGS"
+"$REPO/install.sh" >"$T/install.3.out" 2>&1 || fail "install.sh on a plain settings file failed:
+$(cat "$T/install.3.out")"
+[ ! -L "$SETTINGS" ] && [ -f "$SETTINGS" ] || fail "plain file: settings.json changed type"
+[ "$(stat -c %a "$SETTINGS")" = 600 ] || fail "plain file: mode is $(stat -c %a "$SETTINGS")"
+[ "$(ours | wc -l)" = 10 ] || fail "plain file: expected 10 hooks, got $(ours | wc -l)"
+ok "install on a plain settings file: mode 600, 10 hooks"
+
+# --- no settings file at all --------------------------------------------------
+rm -f "$SETTINGS"
+"$REPO/install.sh" >"$T/install.4.out" 2>&1 || fail "install.sh without a settings file failed:
+$(cat "$T/install.4.out")"
+[ "$(ours | wc -l)" = 10 ] && [ "$(stat -c %a "$SETTINGS")" = 600 ] || fail "no settings file: hooks or mode wrong"
+ok "install without a settings file: created with mode 600, 10 hooks"
+
+echo PASS
