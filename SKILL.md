@@ -178,4 +178,5 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 lock), or: `omarchy plugin disable <user>.workspaces`,
 `omarchy plugin enable omarchy.workspaces left`, delete the `hooks` entries
 containing `omarchy-agent-alert` from `~/.claude/settings.json`. To fall back
-to v1.0: `git checkout v1.0 && ./install.sh` (README "Versions").
+to v1.0: `git checkout v1.0 && rm -f ~/.local/state/omarchy/agent-alerts.json && ./install.sh`
+(v1.0 does not read v1.1 records; README "Versions").

@@ -339,10 +339,11 @@ pill 3).
 - **v1.0** — GitHub release "Version 1", kept as a fallback. To go back:
 
 ```bash
-git -C ~/.local/share/omarchy-workspace-dots checkout v1.0 && ~/.local/share/omarchy-workspace-dots/install.sh
+git -C ~/.local/share/omarchy-workspace-dots checkout v1.0 && rm -f ~/.local/state/omarchy/agent-alerts.json && ~/.local/share/omarchy-workspace-dots/install.sh
 ```
 
-  and to return, `git -C ~/.local/share/omarchy-workspace-dots checkout main`
+  The state file must go: v1.0 keeps one record per workspace and shows
+  nothing for v1.1's per-session records. To return, `git -C ~/.local/share/omarchy-workspace-dots checkout main`
   followed by the one-line install.
 
 ## Uninstall
