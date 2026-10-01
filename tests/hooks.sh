@@ -18,8 +18,8 @@
 #       permission_prompt notification lands; white (running) once the
 #       approved Read finishes. A serial run is reported as "not batched"
 #       (retried up to 3x), never as a failure.
-#   (b) deny ("No" + a message): white on Claude's next tool call, or on the
-#       message if the TUI turned it into a new prompt.
+#   (b) deny ("No", picked by its label, + a message): white on Claude's next
+#       tool call, or on the message if the TUI turned it into a new prompt.
 #   (c) Esc on the dialog: no Stop, the dot stays yellow; typing the next
 #       prompt turns it white; the turn ends green.
 #   (d) /exit: done before SessionEnd, record gone after it, no temp files.
@@ -128,6 +128,12 @@ wait_event() { # wait_event <secs> <event> <tool|""> <path|""> <after> -> T
 }
 send() { printf '%s\n' "$1" >"$FIFO"; }
 say()  { send "type $1"; send "key enter"; }
+# The session output after byte $1 as lines of text: a cursor move becomes a
+# space, other escape codes go (the TUI draws "Do\e[5Gyou", "3. \e[39mNo").
+tty_text() { tail -c +"$(($1 + 1))" "$TLOG" | tr '\r' '\n' | sed 's/\x1b\[[0-9]*[CG]/ /g; s/\x1b\[[0-9;?<=>]*[A-Za-z]//g'; }
+# Number of the dialog option labelled exactly $1, drawn after byte $2. The
+# list differs per tool and version: 2.1.258 "2. No", 2.1.284 "3. No".
+option_no() { tty_text "$2" | sed -nE "s/^[^0-9]*([0-9]+)\. $1[[:space:]]*\$/\1/p" | tail -1; }
 
 # --- the session --------------------------------------------------------------
 : >"$RLOG"; : >"$PLOG"; : >"$TLOG"; rm -f "$WSDOTS_STATE" "$FIFO"; mkfifo "$FIFO"
@@ -181,12 +187,15 @@ tstop=$(t_of Stop "" "" "$tpr")
 ok "turn ended -> done (green)"
 
 # (b) deny with a message -----------------------------------------------------
-t0=$(now_ns)
+t0=$(now_ns); off=$(stat -c %s "$TLOG")
 say "Read $A once more. If that is refused, Read $B instead and tell me what it says."
 wait_event 90 PermissionRequest Read "$A" "$t0" || fail "no PermissionRequest for the second Read; recorder: $(cat "$RLOG")"
 tpr=$T
 sleep 3
-send "type 2"                               # 2. No (opens the feedback box or denies outright)
+no=$(option_no No "$off")
+[ -n "$no" ] || fail "the dialog has no option labelled No; screen: $(tty_text "$off" | tr -cd '[:print:]\n' | grep -v '^ *$' | tail -12)"
+send "type $no"                             # No (opens the feedback box or denies outright)
+note "(No is option $no on this dialog)"
 sleep 1
 say "Use $B instead."
 # Either Claude carries on with the message attached to the denied tool

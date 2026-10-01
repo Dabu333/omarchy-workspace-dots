@@ -153,8 +153,11 @@ as `WSDOTS_WIRING`.
   established (tmux focus, or the shell).
 - The Read permission dialog in 2.1.284 reads "1. Yes / 2. Yes, and switch to accept edits
   (auto-approve file edits and common file commands) for this session / 3. No".
-  `tests/hooks.sh` (b) types `2` for "No" and therefore approves; it fails at "500 ms after the
-  new prompt the record should be running" (2026-10-01 03:38). Not caused by Report 2.
+  `tests/hooks.sh` (b) typed `2` for "No" and therefore approved; it failed at "500 ms after the
+  new prompt the record should be running" (2026-10-01 03:38). Not caused by Report 2. Fixed:
+  (b) now types the number of the option labelled "No" as drawn on screen (`option_no`). On
+  2.1.284 `3` denies outright ("Interrupted · What should Claude do instead?"), and the message
+  typed next becomes a new prompt (`UserPromptSubmit`), as `2` did on 2.1.258.
 
 ### Added by Report 3 (2026-10-01, Claude Code 2.1.284; `bg-deny*.jsonl`, `bg-two-dialogs*.jsonl`)
 
