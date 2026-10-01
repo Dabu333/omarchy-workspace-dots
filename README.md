@@ -15,9 +15,10 @@ Tool failures are not errors here — Claude handles those itself and stays
 white. For yellow, green and red the workspace number takes the same colour;
 a merely running session leaves the number alone.
 
-v1.1 built and verified on **Omarchy 4.0.2 / Hyprland 0.56.2 / Quickshell
-0.3.1 / Claude Code 2.1.258**, terminal `foot`, with and without the `herdr`
-multiplexer. v1.0 was built on Omarchy 4.0.0.alpha / Claude Code 2.1.241.
+v1.1 built and verified on **Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell
+0.3.1 / Claude Code 2.1.284**, terminal `foot` without a multiplexer; with the
+`herdr` multiplexer last verified on Omarchy 4.0.2 / Claude Code 2.1.258.
+v1.0 was built on Omarchy 4.0.0.alpha / Claude Code 2.1.241.
 
 ---
 
@@ -392,9 +393,9 @@ tests the checkout's helper instead of the installed one. None of them needs
 | `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 5 s |
 | `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 20 s |
-| `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots | running bar, `grim`, `magick`, `foot`; two free workspaces | 15 s |
+| `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots | running bar, `grim`, `magick`, `foot`; two free workspaces; a single monitor, at layout position 0,0 | 15 s |
 | `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s) | as above plus `claude` and the installed helper | 40 s |
-| `tests/hooks.sh` | a real interactive Claude session in a pseudo-terminal: batch with a slow approval, deny with a message, Esc, `/exit` | `claude`, `python3`, a terminal in the shell's ancestry | 2 min |
+| `tests/hooks.sh` | a real interactive Claude session in a pseudo-terminal: batch with a slow approval, deny with a message, Esc, `/exit` | `claude`, `python3`, a terminal in the shell's ancestry | 45 s |
 | `tests/capture.sh <scenario>` | records a new trace for `tests/replay.sh` from a real interactive Claude session in a pseudo-terminal (seven scenarios); asserts nothing about the helper; costs one short sonnet session | `claude`, `python3` | 20 s – 3 min |
 
 `tests/hooks.sh` has one timing assertion (300 ms) that fails on a heavily

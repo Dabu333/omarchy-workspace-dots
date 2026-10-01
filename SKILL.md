@@ -31,8 +31,8 @@ ten hook events in `hooks/claude-hooks.json` (`UserPromptSubmit`,
 `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`,
 `Notification`, `Stop`, `StopFailure`, `PostCompact`, `SessionEnd`; check
 with `grep -c PostToolUseFailure "$(readlink -f "$(command -v claude)")"` if
-in doubt). Verified on Omarchy 4.0.2 / Hyprland 0.56.2 / Quickshell 0.3.1 /
-Claude Code 2.1.258.
+in doubt). Verified on Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell 0.3.1 /
+Claude Code 2.1.284.
 
 ## 2. Install
 
@@ -75,12 +75,16 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    from screenshots (`grim`, `magick`); nothing on the user's screen changes.
    `tests/multi.sh` additionally launches three headless `claude -p` sessions
    and, in its last part, switches the user's focus away and back for about a
-   second — say so before running it.
+   second — say so before running it. Both read the bar at layout position
+   0,0 and assume a single monitor: with a second monitor, or none at 0,0,
+   calibration fails with "no new green dot appeared on any pill". Run them
+   with one monitor placed at `0x0` in `~/.config/hypr/monitors.lua`, or use
+   the seed below.
    ```bash
    tests/move.sh && tests/multi.sh
    ```
-   Without `grim`/`magick`, seed a record from the user's terminal instead
-   and look at the bar (`grim -g "0,0 600x44" -s 3 /tmp/bar.png`, or ask):
+   Without `grim`/`magick`, or with several monitors, seed a record from the
+   user's terminal instead and look at the bar (`grim -g "$(hyprctl -j monitors | jq -r '.[] | select(.focused) | "\(.x),\(.y) 600x44"')" -s 3 /tmp/bar.png`, or ask):
    ```bash
    echo '{"session_id":"test"}' | /usr/local/bin/omarchy-agent-alert running   # white dot on this workspace's pill
    jq . ~/.local/state/omarchy/agent-alerts.json                                 # state running, win = this window's address, pid null
@@ -95,7 +99,7 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    finishes; turn ends → green; leave N → gone; move the terminal to another
    workspace → the dot follows. `tests/hooks.sh` drives the same lifecycle
    (batch with a slow approval, deny with a message, Esc, `/exit`) in a
-   pseudo-terminal without touching focus; it takes ~2 min and its 300 ms
+   pseudo-terminal without touching focus; it takes ~45 s and its 300 ms
    assertion is unreliable under load.
 
 ## 4. Known traps (each cost a session — do not rediscover them)
