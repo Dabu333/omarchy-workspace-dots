@@ -79,21 +79,31 @@ helper_here() {
 # --- hyprland ---------------------------------------------------------------
 
 focused_ws() { hyprctl -j activeworkspace | jq -r '.id'; }
+focused_monitor() { hyprctl -j monitors | jq -r '.[] | select(.focused) | .name'; }
+# What every monitor shows: "<monitor> <ws>" per line. A special workspace
+# (scratchpad) covers a monitor without replacing its workspace.
+monitor_workspaces() { hyprctl -j monitors | jq -r '.[] | "\(.name) \(.activeWorkspace.id)"'; }
 client_ws() { hyprctl -j clients | jq -r --arg a "$1" '.[] | select(.address == $a) | .workspace.id'; }
 client_exists() { [ -n "$(client_ws "$1")" ]; }
 client_gone() { [ -z "$(client_ws "$1")" ]; }
 # Quickshell form of a hyprctl address: lower-case hex without 0x.
 qs_addr() { printf '%s\n' "${1#0x}" | tr 'A-F' 'a-f'; }
-# Workspaces 1..5 other than the focused one, empty ones first, one per line.
+# Workspaces 1..5 that no monitor shows, empty ones first, one per line.
 # Moving a window onto any of them changes nothing on the user's screen.
 candidate_workspaces() {
-  local used f i
+  local used shown i
   used=$(hyprctl -j clients | jq -r '.[].workspace.id' | sort -un)
-  f=$(focused_ws)
-  for i in 1 2 3 4 5; do [ "$i" != "$f" ] && ! grep -qx "$i" <<<"$used" && echo "$i"; done
-  for i in 1 2 3 4 5; do [ "$i" != "$f" ] && grep -qx "$i" <<<"$used" && echo "$i"; done
+  shown=$(monitor_workspaces | awk '{ print $2 }')
+  for i in 1 2 3 4 5; do ! grep -qx "$i" <<<"$shown" && ! grep -qx "$i" <<<"$used" && echo "$i"; done
+  for i in 1 2 3 4 5; do ! grep -qx "$i" <<<"$shown" && grep -qx "$i" <<<"$used" && echo "$i"; done
 }
-fullscreen_active() { [ "$(hyprctl -j activewindow | jq -r '.fullscreen // 0')" != "0" ]; }
+# A fullscreen window covers the bar of monitor $1 (default: the focused
+# one), on its workspace or on a special workspace shown over it.
+fullscreen_active() {
+  local shown
+  shown=$(hyprctl -j monitors | jq -c --arg m "${1:-}" '[.[] | select(if $m == "" then .focused else .name == $m end) | .activeWorkspace.id, .specialWorkspace.id]')
+  hyprctl -j workspaces | jq -e --argjson s "$shown" 'any(.[]; (.id | IN($s[])) and .hasfullscreen)' >/dev/null
+}
 
 # Never act on the user's active window: every dispatcher call names the window.
 move_window() { # move_window <addr> <ws>

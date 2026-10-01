@@ -28,7 +28,7 @@ for ws in $(candidate_workspaces); do
   [ "$("$BAR" "$ws" 2>/dev/null)" = none ] || continue
   if [ -z "$A" ]; then A=$ws; elif [ -z "$B" ]; then B=$ws; break; fi
 done
-[ -n "$B" ] || fail "need two unfocused workspaces (1-5) whose pills show no dot"
+[ -n "$B" ] || fail "need two workspaces (1-5) that no monitor shows and whose pills show no dot"
 note "using workspaces $A and $B"
 
 pill_is() { [ "$("$BAR" "$1")" = "$2" ]; }

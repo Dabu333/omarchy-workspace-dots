@@ -1,8 +1,8 @@
 #!/bin/bash
 # Several sessions in one workspace.
 #
-# Runs against the real bar, with one scratch window on an unfocused
-# workspace N (nothing on your screen changes until part c).
+# Runs against the real bar, with one scratch window on a workspace N that
+# no monitor shows (nothing on your screen changes until part c).
 #   (a) Mixed states seeded on that window: three records on the same window
 #       address, the pill shows the most pressing one (input > error > done >
 #       running) and reveals the next as records are answered or cleared.
@@ -12,8 +12,9 @@
 #       are the ones installed in ~/.claude/settings.json (the installed
 #       helper); WSDOTS_MODEL picks the model (default sonnet).
 #   (c) The dismissal test: two sessions, one finished and one running. The
-#       test then focuses N and comes straight back (the only test that moves
-#       your focus, for about a second per round), after which the finished
+#       test then focuses N and puts the screen straight back, every monitor
+#       on the workspace it showed and the focus on yours (the only test that
+#       moves your focus, for about a second per round), after which the finished
 #       session must be gone and the running one still white; a session
 #       finishing on N later shows green again; a finished session moved off
 #       screen in the same moment another finishes is acknowledged on its
@@ -45,12 +46,32 @@ if ! cmp -s "$WSDOTS_HELPER" "$INSTALLED"; then
 fi
 
 F=$(focused_ws)
-special_open() { [ "$(hyprctl -j monitors | jq -r '[.[] | .specialWorkspace.id] | map(select(. != 0)) | length')" != 0 ]; }
+SCREEN=$(monitor_workspaces) # what every monitor shows; each focus round puts it back
+# The scratchpad toggles on the focused monitor; another monitor's is the user's.
+special_open() { [ "$(hyprctl -j monitors | jq -r '.[] | select(.focused) | .specialWorkspace.id')" != 0 ]; }
+special_closed() { ! special_open; }
 focus() { hyprctl dispatch "hl.dsp.focus({ workspace = \"$1\" })" >/dev/null; }
 toggle_special() { hyprctl dispatch 'hl.dsp.workspace.toggle_special("scratchpad")' >/dev/null; }
+# Every monitor back on the workspace it showed at the start, the focus back
+# on F. Focusing N shows N on the monitor N belongs to; when that is not F's,
+# that monitor goes on showing N (and nothing on N is acknowledged) until
+# its own workspace is focused again.
+restore_screen() {
+  local mon ws
+  while read -r mon ws; do
+    [ "$ws" = "$F" ] || grep -qx "$mon $ws" <<<"$(monitor_workspaces)" || focus "$ws"
+  done <<<"$SCREEN"
+  [ "$(focused_ws)" = "$F" ] || focus "$F"
+}
+screen_restored() { [ "$(monitor_workspaces)" = "$SCREEN" ] && [ "$(focused_ws)" = "$F" ]; }
+back_to_start() {
+  restore_screen
+  wait_for 3 "screen restored" screen_restored ||
+    fail "could not put the screen back: want $(tr '\n' ' ' <<<"$SCREEN")focus $F, got $(monitor_workspaces | tr '\n' ' ')focus $(focused_ws)"
+}
 cleanup() {
   special_open && toggle_special
-  [ "$(focused_ws)" = "$F" ] || focus "$F"
+  restore_screen
   scratch_cleanup $SIDS
 }
 trap cleanup EXIT
@@ -61,7 +82,7 @@ for ws in $(candidate_workspaces); do
   [ "$("$BAR" "$ws" 2>/dev/null)" = none ] || continue
   N=$ws; break
 done
-[ -n "$N" ] || fail "need an unfocused workspace (1-5) whose pill shows no dot"
+[ -n "$N" ] || fail "need a workspace (1-5) that no monitor shows and whose pill shows no dot"
 note "using workspace $N (focused: $F)"
 
 expect_pill() { # expect_pill <secs> <state> <what>
@@ -86,18 +107,18 @@ all_on_scratch() {
   done
 }
 none_left() { local sid; for sid in "$@"; do no_record "$sid" || return 1; done; }
-# Focus N for a moment, then come back: N leaves the screen.
+# Focus N for a moment, then put the screen back: N leaves the screen.
 away_and_back() {
   focus "$N"
   wait_for 3 "focus $N" sh -c '[ "$(hyprctl -j activeworkspace | jq -r .id)" = "$1" ]' _ "$N" || fail "could not focus workspace $N"
   sleep 0.5
-  focus "$F"
-  wait_for 3 "focus $F" sh -c '[ "$(hyprctl -j activeworkspace | jq -r .id)" = "$1" ]' _ "$F" || fail "could not return to workspace $F"
+  back_to_start
 }
 
 scratch_open
 move_window "$SCRATCH_ADDR" "$N"
 wait_for 3 "window on $N" sh -c '[ "$(hyprctl -j clients | jq -r --arg a "$1" ".[] | select(.address == \$a) | .workspace.id")" = "$2" ]' _ "$SCRATCH_ADDR" "$N" || fail "could not move the scratch window to $N"
+note "workspace $N belongs to $(hyprctl -j workspaces | jq -r --argjson n "$N" '.[] | select(.id == $n) | .monitor'), the focus is on $(focused_monitor); screen: $(tr '\n' ' ' <<<"$SCREEN")"
 
 # --- (a) mixed states on one window ----------------------------------------
 scratch_seed "$A" running; scratch_seed "$A" done
@@ -176,11 +197,10 @@ wait_for 3 "special open" special_open || fail "the scratchpad did not open"
 sleep 0.5
 expect_pill 2 done "the scratchpad over $N does not acknowledge D"
 toggle_special
-wait_for 3 "special closed" sh -c '! "$0"' special_open 2>/dev/null || { special_open && fail "the scratchpad did not close"; }
+wait_for 3 "special closed" special_closed || fail "the scratchpad did not close"
 sleep 0.3
 expect_pill 2 done "closing the scratchpad does not acknowledge D"
-focus "$F"
-wait_for 3 "focus $F" sh -c '[ "$(hyprctl -j activeworkspace | jq -r .id)" = "$1" ]' _ "$F" || fail "could not return to workspace $F"
+back_to_start
 expect_pill 3 none "leaving $N after the scratchpad round still acknowledges D"
 expect_record_gone "$D" "the bar deleted D's record"
 

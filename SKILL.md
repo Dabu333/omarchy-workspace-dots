@@ -70,21 +70,23 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    (`tests/fixtures/README.md`). When the user reports a wrong colour, record
    a matching scenario with `tests/capture.sh` (a real session; it has seven,
    add one if none fits) and replay its trace before changing the helper.
-3. Run the bar tests. `tests/move.sh` opens a silent scratch terminal on an
-   unfocused workspace, moves it with the dispatcher and reads the pills
-   from screenshots (`grim`, `magick`); nothing on the user's screen changes.
+3. Run the bar tests. `tests/move.sh` opens a silent scratch terminal (it
+   shows on the focused workspace for a moment), moves it with the
+   dispatcher between workspaces that no monitor shows and reads the pills
+   from screenshots of the focused monitor's bar (`grim`, `magick`).
    `tests/multi.sh` additionally launches three headless `claude -p` sessions
    and, in its last part, switches the user's focus away and back for about a
-   second — say so before running it. Both read the bar at layout position
-   0,0 and assume a single monitor: with a second monitor, or none at 0,0,
-   calibration fails with "no new green dot appeared on any pill". Run them
-   with one monitor placed at `0x0` in `~/.config/hypr/monitors.lua`, or use
-   the seed below.
+   second — say so before running it; every monitor ends on the workspace it
+   showed. Any number of monitors, anywhere in the layout, works. They need
+   pills among 1–5 whose workspace no monitor shows and that show no dot
+   (`tests/move.sh` two, `tests/multi.sh` one). A dot of the user's own
+   sessions blocks its pill: white while that session works, green until
+   the user has looked at its workspace.
    ```bash
    tests/move.sh && tests/multi.sh
    ```
-   Without `grim`/`magick`, or with several monitors, seed a record from the
-   user's terminal instead and look at the bar (`grim -g "$(hyprctl -j monitors | jq -r '.[] | select(.focused) | "\(.x),\(.y) 600x44"')" -s 3 /tmp/bar.png`, or ask):
+   Without `grim`/`magick`, seed a record from the user's terminal instead
+   and look at the bar (`grim -g "$(hyprctl -j monitors | jq -r '.[] | select(.focused) | "\(.x),\(.y) 600x44"')" -s 3 /tmp/bar.png`, or ask):
    ```bash
    echo '{"session_id":"test"}' | /usr/local/bin/omarchy-agent-alert running   # white dot on this workspace's pill
    jq . ~/.local/state/omarchy/agent-alerts.json                                 # state running, win = this window's address, pid null
