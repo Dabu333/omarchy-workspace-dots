@@ -20,6 +20,8 @@
 # agents carry one). "fresh" = the stored record was written < 2 s ago. "fp" =
 # sha1(tool_name, tool_input) truncated to 16 hex chars — PermissionRequest
 # carries no tool_use_id, so the open prompt is matched by this fingerprint.
+# AskUserQuestion is hashed without the answers/annotations keys that Claude
+# Code adds to its tool_input once the user answered.
 #
 #   UserPromptSubmit                     -> running
 #   PreToolUse AskUserQuestion/ExitPlanMode (main) -> input, tool = fp
@@ -92,7 +94,11 @@ field() { jq -r --arg k "$1" '.[$k] // "" | tostring' <<<"$payload" 2>/dev/null;
 # Empty when the payload names no tool.
 fingerprint() {
   local j
-  j=$(jq -c 'select(.tool_name != null) | [.tool_name, .tool_input]' <<<"$payload" 2>/dev/null)
+  # AskUserQuestion's PostToolUse carries the user's answers inside tool_input
+  # (answers, annotations); hash the question as it was asked.
+  j=$(jq -c 'select(.tool_name != null)
+    | [.tool_name, (if .tool_name == "AskUserQuestion" and (.tool_input | type) == "object"
+                    then .tool_input | del(.answers, .annotations) else .tool_input end)]' <<<"$payload" 2>/dev/null)
   [ -n "$j" ] || return 0
   printf '%s\n' "$j" | sha1sum | cut -c1-16
 }

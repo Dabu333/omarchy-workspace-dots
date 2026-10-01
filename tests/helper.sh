@@ -28,11 +28,14 @@ hook() {
 }
 fp() { printf '%s\n' "$(jq -c '[.tool_name, .tool_input]' <<<"$1")" | sha1sum | cut -c1-16; }
 
-# Tool payloads. X is the prompted tool, Y a sibling, Q a question.
+# Tool payloads. X is the prompted tool, Y a sibling, Q a question. QA is Q
+# answered: Claude Code adds answers and annotations to tool_input before the
+# tool runs, so PostToolUse carries QA (captured with Claude Code 2.1.284).
 X='{"tool_name":"Read","tool_input":{"file_path":"/tmp/wsdots-ask/a.txt"},"tool_use_id":"toolu_x"}'
 Y='{"tool_name":"Grep","tool_input":{"pattern":"x","path":"/tmp/wsdots-free"},"tool_use_id":"toolu_y"}'
 Z='{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"toolu_z"}'
-Q='{"tool_name":"AskUserQuestion","tool_input":{"questions":[]},"tool_use_id":"toolu_q"}'
+Q='{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which?","header":"Colour","options":[{"label":"Red","description":"red"},{"label":"Blue","description":"blue"}],"multiSelect":false}]},"tool_use_id":"toolu_q"}'
+QA=$(jq -c '.tool_input += {answers: {"Which?": "Red"}, annotations: {}}' <<<"$Q")
 ev() { jq -c --arg e "$1" '. + {hook_event_name: $e}' <<<"${2:-{\}}"; }          # ev <event> [json]
 sub() { jq -c '. + {agent_id: "agent-1"}' <<<"$1"; }                            # mark as subagent
 
@@ -100,8 +103,16 @@ expect running "" "main PostToolUse clears an unfingerprinted input"
 # 5. AskUserQuestion round trip; a subagent's AskUserQuestion is an ordinary tool
 hook running "$(ev PreToolUse "$Q")"
 expect input "$(fp "$Q")" "PreToolUse AskUserQuestion"
-hook running "$(ev PostToolUse "$Q")"
-expect running "" "PostToolUse AskUserQuestion answered"
+hook input "$(ev PermissionRequest "$Q")"
+expect input "$(fp "$Q")" "PermissionRequest AskUserQuestion"
+hook running "$(ev PostToolUse "$QA")"
+expect running "" "PostToolUse AskUserQuestion answered (answers in tool_input)"
+hook running "$(ev PreToolUse "$Q")"
+hook input "$(ev PermissionRequest "$X")"
+hook running "$(ev PostToolUse "$QA")"
+expect input "$(fp "$X")" "answered question keeps input for a prompt opened after it"
+hook running "$(ev PostToolUse "$X")"
+expect running "" "PostToolUse(X) then clears"
 hook running "$(sub "$(ev PreToolUse "$Q")")"
 expect running "" "subagent AskUserQuestion is not a prompt"
 hook running "$(ev PreToolUse '{"tool_name":"ExitPlanMode","tool_input":{},"tool_use_id":"toolu_p"}')"

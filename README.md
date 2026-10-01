@@ -115,7 +115,8 @@ record per session in `~/.local/state/omarchy/agent-alerts.json`:
 `win` is the terminal window address as Quickshell reports it (lower-case
 hex, no `0x`); `ws` is the workspace at the time of writing and is used only
 when `win` is empty. `tool` is a fingerprint of the tool call whose prompt is
-open (`sha1(tool_name, tool_input)`, 16 hex chars), empty otherwise.
+open (`sha1(tool_name, tool_input)`, 16 hex chars; for `AskUserQuestion`,
+`tool_input` minus `answers` and `annotations`), empty otherwise.
 
 Subcommands: `running`, `input`, `done`, `error`, `clear`, and
 `clear --sid S --at T` (the bar's acknowledgement: deletes session S only if
@@ -239,7 +240,10 @@ address, and the bar looks the workspace up live from then on. Two traps:
   `sha1(tool_name, tool_input)`. Only a main-thread `PostToolUse` /
   `PostToolUseFailure` with that fingerprint (or with none stored) turns
   yellow white; a sibling tool of the same batch, or a subagent, finishing
-  meanwhile does not.
+  meanwhile does not. `AskUserQuestion` is hashed without `answers` and
+  `annotations`: Claude Code adds your answers to its `tool_input` before
+  the tool runs, so its `PostToolUse` would otherwise never match the
+  question as asked, and yellow would stay on after you answered.
 - **Two seconds tell batch noise from an answer.** Tools of one message start
   together, before the dialog opens, so a `PreToolUse` within 2 s of the
   yellow write is a sibling; anything later means the dialog was resolved.

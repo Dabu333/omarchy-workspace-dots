@@ -100,7 +100,10 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   signal. The approval signal is the main thread's `PostToolUse` /
   `PostToolUseFailure` whose fingerprint (`sha1(tool_name, tool_input)`)
   matches the stored prompt; `PermissionRequest` carries no `tool_use_id`,
-  hence the fingerprint. A `PreToolUse` within 2 s of the yellow write is a
+  hence the fingerprint. `AskUserQuestion`'s `PostToolUse` carries the
+  user's answers inside `tool_input` (`answers`, `annotations`); the
+  fingerprint drops those two keys for that tool, otherwise yellow stays on
+  after every answer. A `PreToolUse` within 2 s of the yellow write is a
   sibling of the same batch (siblings start before the dialog) and must keep
   yellow; one later than 2 s means the dialog was resolved. Keep both rules.
 - **Events with `agent_id` (subagents) never turn yellow into white.**
