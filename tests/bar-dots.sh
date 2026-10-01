@@ -13,10 +13,11 @@
 # Exit 0 with the classification on stdout, 2 with "cannot-assert" when a
 # fullscreen window hides the bar (grim returns black then), 1 on error.
 #
-# Calibration seeds a green (done) record from a silent scratch window, walks
-# the window across the workspaces and records where the new green dot shows
-# up for each pill, as "ws x y" lines in $XDG_RUNTIME_DIR/wsdots-test/calibration
-# below a first line "monitor <name>".
+# Calibration seeds a green (done) record from a scratch window that opens
+# directly on a workspace off screen, walks the window across the workspaces
+# and records where the new green dot shows up for each pill, as "ws x y"
+# lines in $XDG_RUNTIME_DIR/wsdots-test/calibration below a first line
+# "monitor <name>".
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need grim magick jq hyprctl
@@ -93,7 +94,9 @@ calibrate() {
   use_monitor "$(focused_monitor)"
   fullscreen_active "$MON" && { echo cannot-assert; exit 2; }
   before=$(shot | pixels | blobs "$(theme_color green)")
-  scratch_open
+  ws=$(candidate_workspaces | head -1)
+  [ -n "$ws" ] || fail "calibration: every workspace 1-5 is on a monitor's screen"
+  scratch_open "$ws"
   trap 'scratch_cleanup wsdots-calib' EXIT
   scratch_seed wsdots-calib done
   has_record wsdots-calib || fail "calibration: the helper wrote no record (helper: $WSDOTS_HELPER)"

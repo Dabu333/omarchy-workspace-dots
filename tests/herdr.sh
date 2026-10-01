@@ -6,11 +6,10 @@
 # Runs against the real bar, in a herdr session of its own (wsdots-herdr;
 # yours are not touched) whose working directory is a scratch project. Two
 # `foot -e herdr --session wsdots-herdr` windows open directly on two
-# workspaces X and N that no monitor shows, so they never show on your screen
-# and never take the focus; only the calibration's scratch window shows on
-# the focused workspace for a moment, as in tests/move.sh. An interactive
-# `claude` (WSDOTS_MODEL, default sonnet) runs in herdr's pane and is
-# prompted through herdr's own CLI; its hooks are the ones installed in
+# workspaces X and N that no monitor shows, as does the calibration's scratch
+# window, so none of them shows on your screen or takes the focus. An
+# interactive `claude` (WSDOTS_MODEL, default sonnet) runs in herdr's pane and
+# is prompted through herdr's own CLI; its hooks are the ones installed in
 # ~/.claude/settings.json (the installed helper). Each turn runs `sleep 6`,
 # long enough to read the white dot.
 #   (a) Window A on X starts herdr's server as a child of its herdr client, so

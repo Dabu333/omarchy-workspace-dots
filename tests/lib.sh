@@ -5,12 +5,14 @@
 #   XDG_STATE_HOME  where the helper writes agent-alerts.json (leave unset to
 #                   test against the real bar)
 #
-# The scratch window is a silent `foot` window (app id wsdots-test) whose
-# shell runs a tiny queue: the test drops "<sid> <state>" into a file and the
-# window's own shell feeds it to the helper, so the helper resolves *that*
-# window through its process tree, exactly as it does for a Claude session.
-# A line starting with "!" is run by that shell as a command instead (real
-# sessions launched from the window). Nothing here touches the user's focus.
+# The scratch window is a `foot` window (app id wsdots-test) that opens
+# directly on a workspace no monitor shows, so it never shows on the user's
+# screen. Its shell runs a tiny queue: the test drops "<sid> <state>" into a
+# file and the window's own shell feeds it to the helper, so the helper
+# resolves *that* window through its process tree, exactly as it does for a
+# Claude session. A line starting with "!" is run by that shell as a command
+# instead (real sessions launched from the window). Nothing here touches the
+# user's focus.
 
 WSDOTS_HELPER=${WSDOTS_HELPER:-/usr/local/bin/omarchy-agent-alert}
 WSDOTS_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agent-alerts.json"
@@ -120,36 +122,45 @@ exec_on() { hyprctl dispatch "hl.dsp.exec_cmd(\"$2\", { workspace = \"$1 silent\
 SCRATCH_ADDR=""
 scratch_addr() { hyprctl -j clients | jq -r --arg c "$WSDOTS_APP_ID" '.[] | select(.class == $c) | .address' | head -1; }
 
-# Open the scratch window on the focused workspace (where foot puts it) and
-# wait for Hyprland to list it. Sets SCRATCH_ADDR.
+# Open the scratch window directly on workspace $1, one that no monitor
+# shows, and wait for Hyprland to list it there. Sets SCRATCH_ADDR.
 scratch_open() {
   need foot
   [ -z "$(scratch_addr)" ] || fail "a $WSDOTS_APP_ID window is already open; close it first"
   mkdir -p "$WSDOTS_RUN"
-  rm -f "$WSDOTS_RUN/queue" "$WSDOTS_RUN/done"
+  rm -f "$WSDOTS_RUN/queue" "$WSDOTS_RUN/done" "$WSDOTS_RUN/scratch.sh"
   : >"$WSDOTS_RUN/done"
   # The queue loop: each line "<sid> <state>" is fed to the helper ("!<cmd>"
   # is eval'd instead), then the line is echoed to the done file so the
   # caller can wait for it. Commands that end in & stay children of this
   # shell, so a helper run from them still resolves this window.
-  local loop
+  local loop ws
   loop="while :; do
     if [ -s '$WSDOTS_RUN/queue' ]; then
       line=\$(head -1 '$WSDOTS_RUN/queue'); sed -i 1d '$WSDOTS_RUN/queue'
       case \$line in
       '!'*) eval \"\${line#!}\" ;;
       *) set -- \$line
-         printf '{\"session_id\":\"%s\"}' \"\$1\" | XDG_STATE_HOME='${XDG_STATE_HOME:-}' '$WSDOTS_HELPER' \"\$2\" ;;
+         printf '{\"session_id\":\"%s\"}' \"\$1\" | '$WSDOTS_HELPER' \"\$2\" ;;
       esac
       echo \"\$line\" >> '$WSDOTS_RUN/done'
     fi
     sleep 0.05
   done"
-  [ -n "${XDG_STATE_HOME:-}" ] || loop=${loop//XDG_STATE_HOME=\'\' /}
-  setsid -f foot --app-id "$WSDOTS_APP_ID" --title "wsdots test window" -e bash -c "$loop" >/dev/null 2>&1
+  # Hyprland starts the window with its own environment (exec_on), so the
+  # loop's script first takes the test's working directory (a relative
+  # WSDOTS_HELPER), PATH (claude) and XDG_STATE_HOME (the state file).
+  {
+    printf 'cd %q || exit 1\nexport PATH=%q\n' "$PWD" "$PATH"
+    if [ -n "${XDG_STATE_HOME:-}" ]; then printf 'export XDG_STATE_HOME=%q\n' "$XDG_STATE_HOME"; else echo 'unset XDG_STATE_HOME'; fi
+    printf '%s\n' "$loop"
+  } >"$WSDOTS_RUN/scratch.sh"
+  exec_on "$1" "foot --app-id $WSDOTS_APP_ID --title 'wsdots test window' -e bash '$WSDOTS_RUN/scratch.sh'"
   wait_for 5 "scratch window" sh -c '[ -n "$(hyprctl -j clients | jq -r --arg c "$1" ".[] | select(.class == \$c) | .address")" ]' _ "$WSDOTS_APP_ID" ||
     fail "the scratch window did not appear within 5 s"
   SCRATCH_ADDR=$(scratch_addr)
+  ws=$(client_ws "$SCRATCH_ADDR")
+  [ "$ws" = "$1" ] || { close_window "$SCRATCH_ADDR"; fail "the scratch window opened on workspace $ws, not on $1"; }
 }
 
 # Run the helper inside the scratch window: scratch_seed <sid> <state>
@@ -184,7 +195,7 @@ scratch_cleanup() {
   scratch_close
   local sid
   for sid in "$@"; do helper_here "$sid" clear; done
-  rm -f "$WSDOTS_RUN/queue" "$WSDOTS_RUN/done"
+  rm -f "$WSDOTS_RUN/queue" "$WSDOTS_RUN/done" "$WSDOTS_RUN/scratch.sh"
 }
 
 # --- claude -----------------------------------------------------------------

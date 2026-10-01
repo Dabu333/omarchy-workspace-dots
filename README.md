@@ -400,11 +400,11 @@ tests the checkout's helper instead of the installed one. None of them needs
 |---|---|---|---|
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
 | `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path) | any terminal; `python3` for the herdr case (skipped without) | 10 s |
-| `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 5 s |
-| `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 20 s |
-| `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots of the focused monitor's bar | running bar, `grim`, `magick`, `foot`; two of the workspaces 1–5 that no monitor shows and whose pills show no dot; any number of monitors | 15 s |
-| `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s; every monitor ends on the workspace it showed) | as above, one such workspace, plus `claude` and the installed helper | 40 s |
-| `tests/herdr.sh` | real bar: an interactive Claude session in a `herdr` pane (a herdr session of its own, `wsdots-herdr`) lights the pill of every window attached to herdr's server, not only the window that started it; once that window has closed, the other one alone; `/exit` clears the dot (both windows open directly on workspaces off screen) | as `tests/move.sh`, plus `herdr`, `claude` and the installed helper | 30 s |
+| `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 1 s |
+| `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 28 s |
+| `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots of the focused monitor's bar (the window opens directly on a workspace off screen) | running bar, `grim`, `magick`, `foot`; two of the workspaces 1–5 that no monitor shows and whose pills show no dot; any number of monitors | 8 s |
+| `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s; every monitor ends on the workspace it showed) | as above, one such workspace, plus `claude` and the installed helper | 19 s |
+| `tests/herdr.sh` | real bar: an interactive Claude session in a `herdr` pane (a herdr session of its own, `wsdots-herdr`) lights the pill of every window attached to herdr's server, not only the window that started it; once that window has closed, the other one alone; `/exit` clears the dot (both windows open directly on workspaces off screen) | as `tests/move.sh`, plus `herdr`, `claude` and the installed helper | 31 s |
 | `tests/hooks.sh` | a real interactive Claude session in a pseudo-terminal: batch with a slow approval, deny with a message, Esc, `/exit` | `claude`, `python3`, a terminal in the shell's ancestry | 45 s |
 | `tests/capture.sh <scenario>` | records a new trace for `tests/replay.sh` from a real interactive Claude session in a pseudo-terminal (seven scenarios); asserts nothing about the helper; costs one short sonnet session | `claude`, `python3` | 20 s – 3 min |
 
@@ -414,7 +414,10 @@ mark their scratch directory as trusted in `~/.claude.json` while they run
 (an interactive session there would ask first) and remove that entry at the
 end. `tests/bar-dots.sh` is the screenshot reader the bar tests share; it
 reads the bar of the monitor that had the focus when it was calibrated
-(`tests/bar-dots.sh 3` prints the dot state of pill 3). A failing
+(`tests/bar-dots.sh 3` prints the dot state of pill 3). Every window the bar
+tests open, the calibration's scratch window included, opens directly on a
+workspace that no monitor shows; one shows on your screen only while
+`tests/multi.sh` has moved your focus to it. A failing
 `tests/replay.sh` names the trace; `tests/fixtures/README.md` describes each
 scenario and which commit made it pass.
 

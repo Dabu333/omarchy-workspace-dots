@@ -70,9 +70,9 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    (`tests/fixtures/README.md`). When the user reports a wrong colour, record
    a matching scenario with `tests/capture.sh` (a real session; it has seven,
    add one if none fits) and replay its trace before changing the helper.
-3. Run the bar tests. `tests/move.sh` opens a silent scratch terminal (it
-   shows on the focused workspace for a moment), moves it with the
-   dispatcher between workspaces that no monitor shows and reads the pills
+3. Run the bar tests. `tests/move.sh` opens a scratch terminal directly on
+   a workspace that no monitor shows (nothing on the user's screen changes),
+   moves it with the dispatcher between such workspaces and reads the pills
    from screenshots of the focused monitor's bar (`grim`, `magick`).
    `tests/multi.sh` additionally launches three headless `claude -p` sessions
    and, in its last part, switches the user's focus away and back for about a

@@ -1,10 +1,11 @@
 #!/bin/bash
 # The dot follows a moved window and disappears with a closed one.
 #
-# Runs against the real bar. Opens a silent scratch terminal, seeds a
-# finished (green) record from inside it, moves the window between two free
-# workspaces with the Hyprland dispatcher (never touching your focus), and
-# reads the dot colour of both pills from screenshots after every step.
+# Runs against the real bar. Opens a scratch terminal directly on one of two
+# free workspaces (no monitor shows them, so it never shows on your screen),
+# seeds a finished (green) record from inside it, moves the window between
+# the two with the Hyprland dispatcher (never touching your focus), and reads
+# the dot colour of both pills from screenshots after every step.
 # Exit 0 when everything holds, 1 with the failing assertion printed.
 #
 #   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/move.sh   # test the repo copy
@@ -42,9 +43,7 @@ expect_pills() { # expect_pills <secs> <wsA> <stateA> <wsB> <stateB> <what>
 }
 
 # 1. scratch window on A, seeded done
-scratch_open
-move_window "$SCRATCH_ADDR" "$A"
-wait_for 3 "window on $A" sh -c '[ "$(hyprctl -j clients | jq -r --arg a "$1" ".[] | select(.address == \$a) | .workspace.id")" = "$2" ]' _ "$SCRATCH_ADDR" "$A" || fail "could not move the scratch window to $A"
+scratch_open "$A"
 scratch_seed "$SID" running
 scratch_seed "$SID" done
 rec=$(record "$SID")

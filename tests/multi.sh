@@ -1,8 +1,9 @@
 #!/bin/bash
 # Several sessions in one workspace.
 #
-# Runs against the real bar, with one scratch window on a workspace N that
-# no monitor shows (nothing on your screen changes until part c).
+# Runs against the real bar, with one scratch window opened directly on a
+# workspace N that no monitor shows (nothing on your screen changes until
+# part c).
 #   (a) Mixed states seeded on that window: three records on the same window
 #       address, the pill shows the most pressing one (input > error > done >
 #       running) and reveals the next as records are answered or cleared.
@@ -115,9 +116,7 @@ away_and_back() {
   back_to_start
 }
 
-scratch_open
-move_window "$SCRATCH_ADDR" "$N"
-wait_for 3 "window on $N" sh -c '[ "$(hyprctl -j clients | jq -r --arg a "$1" ".[] | select(.address == \$a) | .workspace.id")" = "$2" ]' _ "$SCRATCH_ADDR" "$N" || fail "could not move the scratch window to $N"
+scratch_open "$N"
 note "workspace $N belongs to $(hyprctl -j workspaces | jq -r --argjson n "$N" '.[] | select(.id == $n) | .monitor'), the focus is on $(focused_monitor); screen: $(tr '\n' ' ' <<<"$SCREEN")"
 
 # --- (a) mixed states on one window ----------------------------------------
