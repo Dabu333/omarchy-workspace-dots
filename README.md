@@ -391,14 +391,17 @@ tests the checkout's helper instead of the installed one. None of them needs
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
 | `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 5 s |
+| `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 20 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots | running bar, `grim`, `magick`, `foot`; two free workspaces | 15 s |
 | `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s) | as above plus `claude` and the installed helper | 40 s |
 | `tests/hooks.sh` | a real interactive Claude session in a pseudo-terminal: batch with a slow approval, deny with a message, Esc, `/exit` | `claude`, `python3`, a terminal in the shell's ancestry | 2 min |
+| `tests/capture.sh <scenario>` | records a new trace for `tests/replay.sh` from a real interactive Claude session in a pseudo-terminal (seven scenarios); asserts nothing about the helper; costs one short sonnet session | `claude`, `python3` | 20 s – 3 min |
 
 `tests/hooks.sh` has one timing assertion (300 ms) that fails on a heavily
 loaded machine; check `uptime` first. `tests/bar-dots.sh` is the screenshot
 reader the bar tests share (`tests/bar-dots.sh 3` prints the dot state of
-pill 3).
+pill 3). A failing `tests/replay.sh` names the trace; `tests/fixtures/README.md`
+describes each scenario and which commit made it pass.
 
 ## Versions
 

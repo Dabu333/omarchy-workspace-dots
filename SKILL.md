@@ -62,10 +62,14 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    mode 600.
 2. Run the scripts that need no bar and no focus, from the checkout:
    ```bash
-   tests/install.sh && tests/helper.sh && tests/stress.sh
+   tests/install.sh && tests/helper.sh && tests/stress.sh && tests/replay.sh
    ```
    They use scratch directories and fakes; the real state file, settings and
    system are never touched. Each ends with an `ok:` list and exit 0.
+   `tests/replay.sh` replays hook traces of real sessions
+   (`tests/fixtures/README.md`). When the user reports a wrong colour, record
+   a matching scenario with `tests/capture.sh` (a real session; it has seven,
+   add one if none fits) and replay its trace before changing the helper.
 3. Run the bar tests. `tests/move.sh` opens a silent scratch terminal on an
    unfocused workspace, moves it with the dispatcher and reads the pills
    from screenshots (`grim`, `magick`); nothing on the user's screen changes.
