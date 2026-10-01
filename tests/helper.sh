@@ -15,7 +15,14 @@ need jq sha1sum
 [ -x "$WSDOTS_HELPER" ] || fail "helper not found: $WSDOTS_HELPER"
 
 scratch_state
-trap scratch_state_cleanup EXIT
+HD=""; HSRV=""; HCLI="" # the fake herdr of case 12b
+cleanup() {
+  [ -z "$HSRV" ] || kill "$HSRV" 2>/dev/null
+  [ -z "$HCLI" ] || kill "$HCLI" 2>/dev/null
+  [ -z "$HD" ] || rm -rf "$HD"
+  scratch_state_cleanup
+}
+trap cleanup EXIT
 export AGENT_ALERT_CLIENT_MAP="$$ 2 abc"
 S=unit-test
 
@@ -439,6 +446,45 @@ ok "two windows on one workspace -> ws [2], win [a,b]"
 reset
 AGENT_ALERT_CLIENT_MAP="$$ 2 a"$'\n'"$$ 3 b" hook running "$(ev UserPromptSubmit)"
 expect_gone "two windows on different workspaces -> no record"
+
+# 12b. herdr's socket. herdr sets $HERDR_SOCKET_PATH in its panes, and every
+# process started from a pane inherits it, a terminal started there included.
+# The helper looks the server up by it only when the walk meets neither a
+# herdr server nor a window. A fake herdr (python3 under the name herdr)
+# listens on a socket; a fake herdr client, window hhh on workspace 7, is
+# attached to it.
+if command -v python3 >/dev/null 2>&1 && command -v ss >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1; then
+  HD=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-herdr.XXXXXX")
+  HSOCK="$HD/herdr.sock"
+  ln -s "$(command -v python3)" "$HD/herdr" # comm "herdr", which the helper requires of a herdr client
+  "$HD/herdr" -c 'import socket, sys, time; p = sys.argv[1]; s = socket.socket(socket.AF_UNIX); s.bind(p); s.listen(); open(p + ".ready", "w").close(); c = s.accept(); time.sleep(60)' "$HSOCK" &
+  HSRV=$!
+  wait_for 5 "fake herdr server" test -e "$HSOCK.ready" || fail "the fake herdr server did not listen within 5 s"
+  "$HD/herdr" -c 'import socket, sys, time; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); time.sleep(60)' "$HSOCK" &
+  HCLI=$!
+  wait_for 5 "fake herdr client" sh -c 'ss -xpH | grep -q "pid=$1,"' _ "$HSRV" || fail "the fake herdr client did not attach within 5 s"
+  reset
+  HERDR_SOCKET_PATH=$HSOCK AGENT_ALERT_CLIENT_MAP="$$ 2 abc"$'\n'"$HCLI 7 hhh" hook running "$(ev UserPromptSubmit)"
+  [ "$(jq -c '[.ws, .win]' <<<"$(record "$S")")" = '[[2],["abc"]]' ] ||
+    fail "an inherited HERDR_SOCKET_PATH should not outrank the window the walk found: $(record "$S")"
+  ok "inherited HERDR_SOCKET_PATH, the walk finds a window -> ws [2], win [abc]"
+  reset
+  HERDR_SOCKET_PATH=$HSOCK AGENT_ALERT_CLIENT_MAP="$$ 2 a"$'\n'"$$ 3 b"$'\n'"$HCLI 7 hhh" hook running "$(ev UserPromptSubmit)"
+  expect_gone "inherited HERDR_SOCKET_PATH, the walk finds windows on two workspaces"
+  # Detached, the helper has neither a window nor a herdr server above it,
+  # wherever this test runs.
+  reset
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" >"$HD/payload"
+  HERDR_SOCKET_PATH=$HSOCK AGENT_ALERT_CLIENT_MAP="$HCLI 7 hhh" setsid -f "$WSDOTS_HELPER" running <"$HD/payload"
+  wait_for 5 "detached helper" has_record "$S" ||
+    fail "HERDR_SOCKET_PATH, no window on the way up: no record within 5 s"
+  [ "$(jq -c '[.ws, .win]' <<<"$(record "$S")")" = '[[7],["hhh"]]' ] ||
+    fail "HERDR_SOCKET_PATH, no window on the way up: expected the herdr client's window, got $(record "$S")"
+  ok "HERDR_SOCKET_PATH, no window on the way up -> the herdr client's window: ws [7], win [hhh]"
+  reset
+else
+  note "(no python3, ss or setsid; herdr's socket skipped)"
+fi
 
 # 13. a dead pid is pruned on the next write
 mkdir -p "$(dirname "$WSDOTS_STATE")"

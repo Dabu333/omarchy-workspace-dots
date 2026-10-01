@@ -18,10 +18,6 @@ WSDOTS_THEME="$HOME/.local/state/omarchy/current/theme"
 WSDOTS_RUN="${XDG_RUNTIME_DIR:-/tmp}/wsdots-test"
 WSDOTS_APP_ID=wsdots-test
 WSDOTS_TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# The helper records the windows of the herdr server that HERDR_SOCKET_PATH
-# names in place of the window a process tree outside herdr leads to. Run
-# from a herdr pane, a test would pass it on to its scratch windows.
-unset HERDR_SOCKET_PATH
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 ok()   { printf 'ok: %s\n' "$*"; }

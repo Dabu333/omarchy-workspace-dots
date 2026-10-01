@@ -163,7 +163,8 @@ HANDED='[]'
 # every window address of that ancestor (newline separated); sets
 # RESOLVED_PID to the first "claude" ancestor seen (what liveness pruning
 # checks) and HERDR_SERVER_PID if a "herdr server" process is passed on the
-# way up.
+# way up. Returns 0 at a window, 2 at an ancestor whose windows are on
+# several workspaces (WALK_WS stays empty), 1 when no ancestor owns a window.
 HERDR_SERVER_PID=""
 WALK_WS=""
 WALK_WIN=""
@@ -188,7 +189,7 @@ walk_up() {
       # Windows on several workspaces (Nautilus does that today, so can a
       # single-instance terminal). Bail rather than guess which one this
       # session is sitting in.
-      *$'\n'*) return 1 ;;
+      *$'\n'*) return 2 ;;
       esac
       # One workspace, possibly several windows (foot --server, kitty
       # --single-instance): the session is behind one of them; record all.
@@ -242,7 +243,7 @@ RESOLVED_WIN=""
 RESOLVED_PID=""
 CLIENT_MAP=""
 resolve() {
-  local ws win server
+  local ws win server walked
   # "pid ws addr" per window, addr as Quickshell reports it (lower-case hex,
   # no 0x). AGENT_ALERT_CLIENT_MAP is a test seam for the multi-window cases.
   if [ -n "${AGENT_ALERT_CLIENT_MAP:-}" ]; then
@@ -254,12 +255,17 @@ resolve() {
   [ -n "$CLIENT_MAP" ] || return 1
 
   walk_up $$
+  walked=$?
   ws=$WALK_WS
   win=$WALK_WIN
 
   server=$HERDR_SERVER_PID
-  # A daemonised server is not in our ancestry; find it by its socket instead.
-  if [ -z "$server" ] && [ -n "${HERDR_SOCKET_PATH:-}" ] && command -v ss >/dev/null 2>&1; then
+  # Neither a herdr server nor a window on the way up (walk_up returned 1):
+  # look the server up by the socket herdr names in its panes' environment.
+  # Not once the walk met a window: every process started from a herdr pane
+  # inherits $HERDR_SOCKET_PATH, a terminal started there included, and a
+  # session in that terminal is not in herdr.
+  if [ -z "$server" ] && [ "$walked" = 1 ] && [ -n "${HERDR_SOCKET_PATH:-}" ] && command -v ss >/dev/null 2>&1; then
     server=$(ss -xlpH 2>/dev/null | awk -v p="$HERDR_SOCKET_PATH" '$5 == p' |
       grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
   fi

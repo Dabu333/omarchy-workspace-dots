@@ -253,14 +253,17 @@ address, and the bar looks the workspace up live from then on. Two traps:
    first launched it* (`systemd --user` once that window has closed). The
    tree walk therefore always landed on that first workspace — every
    finished session showed up under workspace 2. The helper detects the
-   server (an ancestor named `herdr` with `server` in its cmdline, or the
-   listener on `$HERDR_SOCKET_PATH`), finds the **attached clients** via
-   `ss -xp` (peer inodes of the server's unix sockets), and walks each client
-   up to *its* terminal window. Every window attached to the server is
-   recorded and lights its pill: each herdr window has a view of its own, but
-   herdr does not say which window shows which pane, and switching panes
-   inside herdr fires no hook. `tests/herdr.sh` checks this with a real
-   session.
+   server (an ancestor named `herdr` with `server` in its cmdline), finds
+   the **attached clients** via `ss -xp` (peer inodes of the server's unix
+   sockets), and walks each client up to *its* terminal window. Every window
+   attached to the server is recorded and lights its pill: each herdr window
+   has a view of its own, but herdr does not say which window shows which
+   pane, and switching panes inside herdr fires no hook. `tests/herdr.sh`
+   checks this with a real session. herdr also names its server's socket in
+   its panes' environment (`$HERDR_SOCKET_PATH`); the helper looks the
+   server up by it only when the walk meets neither the server nor a window.
+   Every process started from a herdr pane inherits the variable, a terminal
+   included, and a session in such a terminal lights that terminal's pill.
 
    tmux/zellij daemonise their server (parent = init), so the tree walk finds
    nothing and no dot appears; the same socket-peer trick would work for them
@@ -344,9 +347,6 @@ address, and the bar looks the workspace up live from then on. Two traps:
   windows on **different** workspaces is ambiguous and gets no dot.
 - **Several herdr windows on one herdr server** all light up for a session
   in any of them, whichever herdr workspace or tab each one shows.
-- **A terminal started from a herdr pane** inherits `$HERDR_SOCKET_PATH`; a
-  session in it lights the pills of that herdr server's windows instead of
-  its own.
 - **Headless `claude -p`** never opens a permission dialog, so it never
   shows yellow; white and green work.
 - **Same-second finish twice.** The acknowledgement deletes "the done/error
@@ -399,7 +399,7 @@ tests the checkout's helper instead of the installed one. None of them needs
 | Script | What it checks | Needs | Time |
 |---|---|---|---|
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
-| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
+| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path) | any terminal; `python3` for the herdr case (skipped without) | 10 s |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 5 s |
 | `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 20 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots of the focused monitor's bar | running bar, `grim`, `magick`, `foot`; two of the workspaces 1–5 that no monitor shows and whose pills show no dot; any number of monitors | 15 s |

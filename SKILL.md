@@ -193,9 +193,10 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   helper handles herdr via `ss -xp` socket peers and records every window
   attached to the server: herdr 0.8.2 gives each window a view of its own but
   does not say which one shows the pane (`tests/herdr.sh` checks this with a
-  real session). A process outside herdr that inherited `HERDR_SOCKET_PATH`
-  (a terminal started from a herdr pane) is recorded on the herdr windows
-  instead of its own; `tests/lib.sh` unsets it. tmux/zellij are **not**
+  real session). `HERDR_SOCKET_PATH` is asked only when the walk meets
+  neither a herdr server nor a window: every process started from a herdr
+  pane inherits it, and a session in a terminal started there belongs to
+  that terminal (`tests/helper.sh` case 12b). tmux/zellij are **not**
   handled (server is reparented to init); if the user runs those, extend
   `herdr_client_windows` with the same peer-inode approach against the
   tmux/zellij server pid and tell the user it is new, untested code.
