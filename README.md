@@ -15,10 +15,10 @@ Tool failures are not errors here — Claude handles those itself and stays
 white. For yellow, green and red the workspace number takes the same colour;
 a merely running session leaves the number alone.
 
-v1.1 built and verified on **Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell
+v1.1.1 built and verified on **Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell
 0.3.1 / Claude Code 2.1.284**, terminal `foot`, with and without the `herdr`
-multiplexer (herdr 0.8.2). v1.0 was built on Omarchy 4.0.0.alpha / Claude Code
-2.1.241.
+multiplexer (herdr 0.8.2). v1.1 was built on Omarchy 4.0.2 / Claude Code
+2.1.258, v1.0 on Omarchy 4.0.0.alpha / Claude Code 2.1.241.
 
 ---
 
@@ -100,7 +100,7 @@ That is the whole thing. `install.sh` is idempotent and backs up every file it
 touches as `<file>.bak.<epoch>`. Its preflight installs `jq` / `util-linux` /
 `iproute2` if missing, warns (does not fail) when Claude Code is older than
 2.1.241 or when an Omarchy update changed the stock `Workspaces.qml` this
-plugin is based on. It ends with `Installed Omarchy Workspace Dots v1.1.` and
+plugin is based on. It ends with `Installed Omarchy Workspace Dots v1.1.1.` and
 the paths it wrote. What it does, step by step — and what you would do by
 hand:
 
@@ -399,9 +399,9 @@ tests the checkout's helper instead of the installed one. None of them needs
 | Script | What it checks | Needs | Time |
 |---|---|---|---|
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
-| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path) | any terminal; `python3` for the herdr case (skipped without) | 10 s |
+| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path) | any terminal; `python3` for the herdr case (skipped without) | 8 s |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 1 s |
-| `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 28 s |
+| `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 25 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots of the focused monitor's bar (the window opens directly on a workspace off screen) | running bar, `grim`, `magick`, `foot`; two of the workspaces 1–5 that no monitor shows and whose pills show no dot; any number of monitors | 8 s |
 | `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s; every monitor ends on the workspace it showed) | as above, one such workspace, plus `claude` and the installed helper | 19 s |
 | `tests/herdr.sh` | real bar: an interactive Claude session in a `herdr` pane (a herdr session of its own, `wsdots-herdr`) lights the pill of every window attached to herdr's server, not only the window that started it; once that window has closed, the other one alone; `/exit` clears the dot (both windows open directly on workspaces off screen) | as `tests/move.sh`, plus `herdr`, `claude` and the installed helper | 31 s |
@@ -423,9 +423,18 @@ scenario and which commit made it pass.
 
 ## Versions
 
-- **v1.1** (this): per-session records with window addresses, the prompt
-  state machine above, ten hooks, per-session acknowledgement, symlink-safe
-  installer, `tests/`.
+- **v1.1.1** (this): yellow turns white as soon as a question is answered;
+  white while background subagents or shells still run, green once the last
+  has reported back; yellow until every open prompt is answered, a
+  background agent's included; green stays green when Claude Code's prompt
+  suggestion tries a tool; a terminal started from a herdr pane lights its
+  own pill. Tests: `tests/replay.sh` replays 14 hook traces of real
+  sessions and `tests/capture.sh` records more; `tests/herdr.sh` runs a
+  real session in herdr; the bar tests run on any number of monitors and
+  open their windows directly on workspaces off screen.
+- **v1.1** — GitHub release "Version 1.1": per-session records with window
+  addresses, the prompt state machine above, ten hooks, per-session
+  acknowledgement, symlink-safe installer, `tests/`.
 - **v1.0** — GitHub release "Version 1", kept as a fallback. To go back:
 
 ```bash

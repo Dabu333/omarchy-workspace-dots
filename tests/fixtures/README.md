@@ -76,7 +76,7 @@ it to `B=0`).
 From the checkout:
 
 ```bash
-tests/replay.sh                                       # every trace, ~28 s
+tests/replay.sh                                       # every trace, ~25 s
 tests/replay.sh tests/fixtures/ask.jsonl              # one trace, full timeline
 for f in tests/fixtures/*.jsonl; do QUIET=1 tests/replay.sh "$f" | tail -2; done   # one verdict column
 tests/capture.sh ask                                  # real session, ~20 s (bg, bg-kill: ~2 min)

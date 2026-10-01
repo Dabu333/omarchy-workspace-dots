@@ -122,7 +122,7 @@ omarchy restart shell >/dev/null 2>&1 || true
 
 cat <<DONE
 
-Installed Omarchy Workspace Dots v1.1.
+Installed Omarchy Workspace Dots v1.1.1.
   helper : /usr/local/bin/omarchy-agent-alert (root-owned)
   plugin : $plugin_dir  (id $plugin_id)
   hooks  : $settings   (backup $settings.bak.$ts)
