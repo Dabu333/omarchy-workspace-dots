@@ -28,6 +28,11 @@
 # Claude Code shows a main-thread dialog before an agent's that is already
 # open, so prompts are not answered in the order they opened: an entry
 # closes only on its owner's own signal, or when its owner is gone.
+# Claude Code's own agents are not work: the prompt suggestion it forks right
+# after a main-thread Stop carries an agent_id but no agent_type (subagents'
+# payloads carry both) and may try a tool, which is denied to it, so only its
+# PreToolUse fires. Its tool events never turn a done, error or missing
+# record into running.
 #
 #   PermissionRequest                    -> opens one for the caller and fp
 #   PreToolUse AskUserQuestion/ExitPlanMode (main) -> opens one for the main
@@ -40,6 +45,8 @@
 #                                           running
 #   PostToolUse / PostToolUseFailure     -> closes the caller's entry with this
 #                                           fp, or one without fp; running
+#   the three above from Claude Code's   -> the same, but only on a running or
+#   own agent (agent_id, no agent_type)     input record
 #   UserPromptSubmit                     -> typed: closes all; a hand-back
 #                                           (prompt starts with a prefix in
 #                                           HANDBACK_PREFIXES) closes only the
@@ -132,6 +139,8 @@ fingerprint() {
 # thread ($me in the jq filters below).
 ME=$(field agent_id)
 is_sub() { [ -n "$ME" ]; }
+# One of Claude Code's own agents, e.g. the prompt suggestion (see header).
+is_internal() { is_sub && [ -z "$(field agent_type)" ]; }
 
 # Prompts Claude Code submits by itself: a background task handing back (it
 # stopped: completed, failed or stopped from /tasks), or a message from
@@ -397,6 +406,8 @@ set_state() {
 
 # jq fragments shared by the events.
 NOT_FRESH='(($r | not) or (($at - ($r.at // 0)) >= 2))'
+# The session is at work or waiting: not done, error or gone.
+BUSY='($r != null and ($r.state == "running" or $r.state == "input"))'
 # Open-exprs: the caller's dialog for this tool opens (one entry per owner
 # and fingerprint; a repeat keeps the first);
 ASKS='$open + [{by: $me, tool: $fp, at: $at}] | unique_by([.by, .tool])'
@@ -423,6 +434,9 @@ shift 2>/dev/null
 case "$cmd" in
 running)
   event=$(field hook_event_name)
+  # Claude Code's own agents only act on a session that is at work already.
+  tool_guard=true
+  is_internal && tool_guard=$BUSY
   case $event in
   PostCompact)
     # After an auto-compact the agent carries on with the turn; after a
@@ -439,11 +453,11 @@ running)
       # Claude's own question / plan approval: a prompt is open from now on.
       set_state input "($MOVES_ON) as \$open | $ASKS"
     else
-      set_state running "$MOVES_ON"
+      set_state running "$MOVES_ON" "$tool_guard"
     fi
     ;;
   PostToolUse | PostToolUseFailure)
-    set_state running "$FINISHED"
+    set_state running "$FINISHED" "$tool_guard"
     ;;
   *)
     # UserPromptSubmit and anything else wired to "running". A hand-back
@@ -467,8 +481,7 @@ input)
     # 60 s of silence after a turn that ended without Stop (Esc, plain deny):
     # the main thread's prompt is gone. Background tasks still running (bg)
     # keep the session working; an agent's prompt stays open.
-    set_state done "$MAIN_DONE" "$NOT_FRESH and \$r != null and (\$r.state == \"running\" or \$r.state == \"input\")
-      and ((\$r.bg // []) | length) == 0"
+    set_state done "$MAIN_DONE" "$NOT_FRESH and $BUSY and ((\$r.bg // []) | length) == 0"
   elif grep -qw -- "$ntype" <<<"$WANTED_NOTIFICATIONS"; then
     # Belt and braces: settings.json already carries a matcher, but filtering
     # here too means a matcher that changes shape cannot start false-alerting.

@@ -45,7 +45,7 @@ FPX=$(fp "$X")
 emit() {
   local sid=$1 sub=$2 event=$3 json=${4:-{\}} agent=${5:-}
   jq -c --arg s "$sid" --arg e "$event" --arg a "$agent" \
-    '. + {session_id: $s, hook_event_name: $e} | if $a != "" then . + {agent_id: $a} else . end' <<<"$json" |
+    '. + {session_id: $s, hook_event_name: $e} | if $a != "" then . + {agent_id: $a, agent_type: "general-purpose"} else . end' <<<"$json" |
     "$HELPER" "$sub"
 }
 

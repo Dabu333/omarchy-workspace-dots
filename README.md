@@ -193,6 +193,13 @@ main-thread dialog before an agent's that is already open, so prompts are not
 answered in the order they opened, and the dot stays yellow until the last
 one is answered.
 
+Claude Code's own agents are nobody's work. Right after a turn's `Stop` it
+forks the conversation to suggest your next prompt (the grey text in the
+input box). That fork's payloads carry an `agent_id` but no `agent_type` (a
+subagent's carry both), and every tool it tries is denied, so only its
+`PreToolUse` fires. Tool events of such an agent act only on a white or
+yellow record, never on a green, red or acknowledged one.
+
 The installer strips every hook group that mentions `omarchy-agent-alert`
 and appends the current set, so re-running it after an upgrade never leaves
 a stale wiring behind; hooks that are not ours are untouched. It writes
@@ -283,6 +290,14 @@ address, and the bar looks the workspace up live from then on. Two traps:
   answered cannot turn yellow again.
 - **Yellow clears only on feedback.** Visiting the workspace does nothing to
   it; that is the whole point of a "needs you" light.
+- **Green stays green after the turn.** The prompt-suggestion fork (see the
+  hooks section) may try a tool 1.4–2.2 s after `Stop`: an `ls` of a directory
+  the turn had written to, in 5 of 13 captures with Claude Code 2.1.284. Its
+  `PreToolUse` turned the finished session white again until the next turn
+  ended. Events with an `agent_id` but no `agent_type` now act only on a
+  white or yellow record. The main thread's and real subagents' tool events
+  still turn green back to white: a `Stop` hook can continue the turn, and
+  an agent launched in a turn that Esc ended is listed by no `Stop`.
 - **Green/red clear per session when the workspace leaves the screen**, not
   on focus-enter, so you get to see what finished. The widget hides exactly
   those records instantly (`acked[sid] = at`) and, 250 ms later, asks the
@@ -342,6 +357,10 @@ address, and the bar looks the workspace up live from then on. Two traps:
   (verified on Claude Code 2.1.284). Without it the dot turns green at the
   end of the turn while background agents still work, as before, and a
   background agent's open prompt closes with the turn.
+- **`claude --agent` sessions are not captured.** Claude Code then puts the
+  session's `agent_type` on main-thread events too. If the prompt
+  suggestion's events carry it as well, they count as a subagent's, and the
+  dot can turn white again about 2 s after green until the next turn ends.
 
 ## Troubleshooting
 
@@ -350,6 +369,7 @@ address, and the bar looks the workspace up live from then on. Two traps:
 | No dot ever | `cat ~/.local/state/omarchy/agent-alerts.json` right after sending a prompt. Empty → hooks not active (`/hooks` in that session, or restart it). Has an entry → widget: `omarchy restart shell`. |
 | Entry has `"win": []` or the dot is on the wrong workspace | The window was not resolved; you are probably in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
 | Yellow never turns white after approval | Check the approved tool has finished; then `jq '.sessions[].open' ~/.local/state/omarchy/agent-alerts.json` — an entry that never clears means `PostToolUse` / `PostToolUseFailure` are not hooked (`/hooks`, or re-run `./install.sh`). |
+| White comes back about 2 s after green and stays until the next turn ends | The installed helper predates the prompt-suggestion rule: `cmp bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert`, then `./install.sh`. In a `claude --agent` session see "Known limits". |
 | Yellow/green look wrong | The theme's `colors.toml` lacks `yellow`/`green` → the Tokyo Night fallbacks are used. Add the keys to a custom theme overlay. |
 | Running dot hard to see | It uses the bar `foreground` (theme text colour), so it is as visible as the workspace numbers themselves. |
 | Widget warnings | Only in `/run/user/1000/quickshell/by-pid/<pid>/log.log` (`qs list --all` prints the pid), never journalctl. |
@@ -369,7 +389,7 @@ tests the checkout's helper instead of the installed one. None of them needs
 | Script | What it checks | Needs | Time |
 |---|---|---|---|
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
-| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
+| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 5 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots | running bar, `grim`, `magick`, `foot`; two free workspaces | 15 s |
 | `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s) | as above plus `claude` and the installed helper | 40 s |

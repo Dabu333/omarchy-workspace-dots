@@ -145,6 +145,15 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   no `SubagentStop`). A shell stopped from `/tasks` fires nothing at all.
   Background shells count as work by the owner's choice; to exclude them,
   filter `type == "subagent"` in the `done` branch.
+- **Not every `agent_id` is a subagent.** Right after a main-thread `Stop`,
+  Claude Code forks the conversation to suggest the next prompt
+  (`promptSuggestionEnabled`, on by default in interactive sessions). The
+  fork's payloads carry an `agent_id` but no `agent_type` (a subagent's carry
+  both, per the hooks docs), no `SubagentStart` fires for it, and every tool
+  it tries is denied, so only its `PreToolUse` fires, 1.4–2.2 s after `Stop`
+  (captured with 2.1.284). Such tool events may act only on a running/input
+  record: one that writes `running` turns a finished session white again
+  until its next turn ends.
 - **`clear --sid S --at T` removes exactly one done/error record.** The
   widget calls it once the workspace showing S left the screen; a
   `running`/`input` of another session on that workspace, and S finishing

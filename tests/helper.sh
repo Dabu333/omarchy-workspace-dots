@@ -37,7 +37,7 @@ Z='{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"toolu_z"}'
 Q='{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which?","header":"Colour","options":[{"label":"Red","description":"red"},{"label":"Blue","description":"blue"}],"multiSelect":false}]},"tool_use_id":"toolu_q"}'
 QA=$(jq -c '.tool_input += {answers: {"Which?": "Red"}, annotations: {}}' <<<"$Q")
 ev() { jq -c --arg e "$1" '. + {hook_event_name: $e}' <<<"${2:-{\}}"; }          # ev <event> [json]
-sub() { jq -c '. + {agent_id: "agent-1"}' <<<"$1"; }                            # mark as subagent
+sub() { jq -c '. + {agent_id: "agent-1", agent_type: "general-purpose"}' <<<"$1"; }   # mark as subagent
 
 # words in jq's sort order, space separated (the order of `open` is not part of the contract)
 sorted() { jq -rn --arg w "$1" '$w | split(" ") | map(select(. != "")) | sort | join(" ")'; }
@@ -233,6 +233,7 @@ expect done "" "Stop with a malformed background_tasks"
 # user. A main-thread dialog is shown before an agent's that is already open
 # (captured with Claude Code 2.1.284), so prompts close in any order.
 as() { jq -c --arg a "$1" '. + {agent_id: $a, agent_type: "general-purpose"}' <<<"$2"; }   # as <agent_id> <json>
+internal() { jq -c --arg a "$1" '. + {agent_id: $a}' <<<"$2"; }   # Claude Code's own agent: an agent_id, no agent_type
 handback() { jq -nc --arg id "$1" '{prompt: ("<task-notification>\n<task-id>" + $id + "</task-id>\n<status>completed</status>\n</task-notification>")}'; }
 A1='{"id":"agent-1","type":"subagent","status":"running","description":"B","agent_type":"general-purpose"}'
 A2='{"id":"agent-2","type":"subagent","status":"running","description":"A","agent_type":"general-purpose"}'
@@ -256,10 +257,10 @@ hook done "$(ev Stop "$(stop_bg "$A1")")"
 expect input "the hand-back turn ends while agent-1 waits"
 expect_bg '["agent-1"]' "that Stop still stores the new list"
 m1=$(file_mtime "$WSDOTS_STATE")
-hook running "$(as helper-1 "$(ev PreToolUse "$Z")")"
+hook running "$(internal fork-1 "$(ev PreToolUse "$Z")")"
 hook running "$(as agent-3 "$(ev PostToolUse "$X")")"
 hook running "$(ev PostToolUse "$Z")"
-expect input "$FX" "an internal helper agent, another agent finishing the same X, the main thread"
+expect input "$FX" "Claude Code's own agent, another agent finishing the same X, the main thread"
 [ "$(file_mtime "$WSDOTS_STATE")" = "$m1" ] || fail "other owners' events rewrote the file"
 ok "other owners' events leave the file untouched"
 hook running "$(as agent-1 "$(ev PostToolUse "$X")")"
@@ -336,6 +337,49 @@ hook running "$(as agent-1 "$(ev PostToolUse "$X")")"
 expect_open ":$FX" "an old input record, a subagent's PostToolUse(X)"
 hook running "$(ev PostToolUse "$X")"
 expect running "" "an old input record, the main thread's PostToolUse(X)"
+
+# 9d. Claude Code's own agents. The prompt suggestion is a fork Claude Code
+# starts right after a main-thread Stop; its payloads carry an agent_id but
+# no agent_type (a subagent's carry both), and every tool it tries is
+# denied, so only its PreToolUse fires (captured with Claude Code 2.1.284).
+# Such an agent never turns a finished, failed or acknowledged session white
+# again; on a running or input record it acts like any agent.
+reset
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop "$(stop_bg)")"
+m1=$(file_mtime "$WSDOTS_STATE")
+hook running "$(internal fork-1 "$(ev PreToolUse "$Z")")"
+expect done "" "the prompt suggestion's PreToolUse after the last Stop"
+hook running "$(internal fork-1 "$(ev PostToolUse "$Z")")"
+hook running "$(internal fork-1 "$(ev PostToolUseFailure "$Z")")"
+expect done "" "  its PostToolUse and PostToolUseFailure"
+hook running "$(jq -c '. + {agent_type: ""}' <<<"$(internal fork-1 "$(ev PreToolUse "$Z")")")"
+expect done "" "  with an empty agent_type"
+[ "$(file_mtime "$WSDOTS_STATE")" = "$m1" ] || fail "Claude Code's own agent rewrote a done record"
+ok "  the done record is untouched"
+hook error "$(ev StopFailure '{"error":"rate_limit"}')"
+hook running "$(internal fork-1 "$(ev PreToolUse "$Z")")"
+expect error "" "  after a failed turn"
+"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+hook running "$(internal fork-1 "$(ev PreToolUse "$Z")")"
+expect_gone "  after the bar acknowledged the record"
+# the same events from a subagent or the main thread are still work: an
+# agent no Stop listed (Esc ended the turn that launched it), a Stop hook
+# that keeps the turn going
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop "$(stop_bg)")"
+hook running "$(as agent-1 "$(ev PreToolUse "$Z")")"
+expect running "" "a subagent's PreToolUse on a done record"
+hook done "$(ev Stop "$(stop_bg)")"
+hook running "$(ev PreToolUse "$Z")"
+expect running "" "the main thread's PreToolUse on a done record"
+# on a running or input record, like any agent
+hook running "$(internal fork-1 "$(ev PreToolUse "$Z")")"
+expect running "" "Claude Code's own agent on a running record"
+hook input "$(internal fork-1 "$(ev PermissionRequest "$X")")"
+expect_open "fork-1:$FX" "its dialog (none captured) is a prompt like any other"
+hook running "$(internal fork-1 "$(ev PostToolUse "$X")")"
+expect running "" "  and closes on its own PostToolUse"
 
 # 10. PostCompact
 hook running "$(ev PostCompact '{"trigger":"auto"}')"
