@@ -7,7 +7,7 @@ workspace too.
 | Dot | Meaning | Colour | Pulse | Goes away when |
 |---|---|---|---|---|
 | **white** | Claude is **working** — on its turn, or on background subagents and shells that turn started | bar `foreground` (theme text colour) | slow (700 ms) | the next state change (done / input / error / session end). A turn that ends while its background work still runs stays white until the last of it has reported back |
-| **yellow** | Claude **needs you** — permission prompt, question, plan approval, elicitation | theme `colors.toml` `yellow` (fallback `#e0af68`) | fast (350 ms) | Claude actually gets your answer. **Approve** → white as soon as the approved tool finishes (at once for quick tools; a long command stays yellow until it ends). **Deny and tell Claude what to do** → white on its next tool call, green if it only replies. **Plain deny or Esc** → yellow until you type the next prompt (→ white) or Claude has sat idle for 60 s (→ green). **Never** by just visiting the workspace |
+| **yellow** | Claude **needs you** — permission prompt, question, plan approval, elicitation | theme `colors.toml` `yellow` (fallback `#e0af68`) | fast (350 ms) | Claude actually gets your answer. **Approve** → white as soon as the approved tool finishes (at once for quick tools; a long command stays yellow until it ends). **Deny and tell Claude what to do** → white on its next tool call, green if it only replies. **Plain deny or Esc** → yellow until you type the next prompt (→ white) or Claude has sat idle for 60 s (→ green). **A background agent's prompt** works the same for that agent; deny or Esc → white on its next tool call, or when it reports back. **Several prompts open at once** (Claude's and its agents') → yellow until the last one is answered. **Never** by just visiting the workspace |
 | **green** | Claude **finished** its turn, and nothing it started in the background still runs | theme `colors.toml` `green` (fallback `#9ece6a`) | none | its workspace has been on screen and then **leaves** it |
 | **red** | the turn **failed** (API error, rate limit, network, crash) | `bar.urgent` | none | same as green |
 
@@ -113,16 +113,22 @@ window and Hyprland workspace the calling session lives in**, and keeps one
 record per session in `~/.local/state/omarchy/agent-alerts.json`:
 
 ```json
-{ "sessions": { "<session_id>": { "state": "input", "at": 1787593564, "pid": 181345, "ws": [5], "win": ["5621ad8e6510"], "tool": "3f2a9c1d8e7b6a50", "bg": [] } } }
+{ "sessions": { "<session_id>": { "state": "input", "at": 1787593564, "pid": 181345, "ws": [5], "win": ["5621ad8e6510"],
+  "open": [ { "by": "", "tool": "3f2a9c1d8e7b6a50", "at": 1787593560 }, { "by": "a9ccd4a44862b5830", "tool": "81be0c7d5a2e4f19", "at": 1787593564 } ],
+  "bg": ["a9ccd4a44862b5830"] } } }
 ```
 
 `win` is the terminal window address as Quickshell reports it (lower-case
 hex, no `0x`); `ws` is the workspace at the time of writing and is used only
-when `win` is empty. `tool` is a fingerprint of the tool call whose prompt is
-open (`sha1(tool_name, tool_input)`, 16 hex chars; for `AskUserQuestion`,
-`tool_input` minus `answers` and `annotations`), empty otherwise. `bg` holds
-the ids of the background subagents and shells that the last `Stop`
-reported still running, empty otherwise; only `Stop` changes it.
+when `win` is empty. `open` lists the prompts waiting for you, one entry per
+dialog: `by` is who asked (`""` = Claude's main thread, otherwise the
+`agent_id` of the background subagent), `tool` a fingerprint of the tool
+call (`sha1(tool_name, tool_input)`, 16 hex chars; for `AskUserQuestion`,
+`tool_input` minus `answers` and `annotations`; empty for a dialog that
+names no tool), `at` when it opened. The record is `input` while `open` is
+non-empty. `bg` holds the ids of the background subagents and shells that
+the last `Stop` reported still running, empty otherwise; only `Stop`
+changes it.
 
 Subcommands: `running`, `input`, `done`, `error`, `clear`, and
 `clear --sid S --at T` (the bar's acknowledgement: deletes session S only if
@@ -168,19 +174,24 @@ runs → `PostToolUse` or `PostToolUseFailure`. On a deny nothing else fires.
 
 | Event | Call | Why |
 |---|---|---|
-| `UserPromptSubmit` | `running` | you sent a prompt. After a plain deny or Esc this is what turns yellow back to white |
-| `PreToolUse` (all tools) | `running` | a tool is about to run. It fires **before** the permission dialog, so it is **not** an approval signal. `AskUserQuestion` / `ExitPlanMode` → `input` instead (Claude is asking you). While a prompt is open, a `PreToolUse` within 2 s of it is a sibling of the same batch and leaves yellow alone; one later than that means the dialog was resolved (deny with a message) → white |
-| `PostToolUse` | `running` | the tool finished. When the stored prompt has this tool's fingerprint, or none, this is the **approval signal**: yellow → white |
+| `UserPromptSubmit` | `running` | you sent a prompt: every open prompt closes (after a plain deny or Esc this is what turns yellow back to white). A prompt Claude Code submits by itself — a background task reporting back (`<task-notification>…`), a message from another session — is not you: it closes only the prompts of the tasks it names, which have stopped |
+| `PreToolUse` (all tools) | `running` | a tool is about to run. It fires **before** the permission dialog, so it is **not** an approval signal. `AskUserQuestion` / `ExitPlanMode` → `input` instead (Claude is asking you). While a prompt is open, a `PreToolUse` from the thread or agent that asked, within 2 s of its prompt, is a sibling of the same batch and leaves it open; a later one means that dialog was resolved (a deny fires no hook) → the prompt closes. Tools of anyone else leave it open |
+| `PostToolUse` | `running` | the tool finished. When the thread or agent that called it has a prompt open with this tool's fingerprint, or one without, this is the **approval signal**: that prompt closes (white once none is open) |
 | `PostToolUseFailure` | `running` | same, for an approved tool that then failed |
-| `PermissionRequest` | `input` | the permission dialog is about to open: the immediate yellow. Stores the tool fingerprint (no stdout → normal prompting continues) |
-| `Notification` (matcher `permission_prompt\|agent_needs_input\|elicitation_dialog\|elicitation_url_dialog\|idle_prompt`) | `input` | the 6 s-late backup for prompts and the only signal for elicitation dialogs; `idle_prompt` (60 s of silence) turns a white/yellow record **green**, because Esc and a plain deny end a turn without `Stop`; it is ignored while background tasks run (`bg` non-empty), since Claude Code sends it 60 s after `Stop` even then. Every notification is ignored when the record changed less than 2 s ago (late news about a prompt that was just answered) |
-| `Stop` | `done` | turn finished (ignored with `stop_hook_active`, the auto-compact boundary). Its `background_tasks` lists the subagents and background shells still running; while any runs the helper writes `running` instead and keeps their ids in `bg`. Each that ends on its own, and an agent you stop from `/tasks`, hands a turn back to Claude, and that turn's `Stop` brings the new list |
+| `PermissionRequest` | `input` | the permission dialog is about to open: the immediate yellow. Adds the prompt to `open`, with the tool fingerprint and who asked (no stdout → normal prompting continues) |
+| `Notification` (matcher `permission_prompt\|agent_needs_input\|elicitation_dialog\|elicitation_url_dialog\|idle_prompt`) | `input` | the 6 s-late backup for prompts (it opens one only when none is open) and the only signal for elicitation dialogs; `idle_prompt` (60 s of silence) closes Claude's own prompt and turns a white/yellow record **green**, because Esc and a plain deny end a turn without `Stop` (an agent's prompt stays open); it is ignored while background tasks run (`bg` non-empty), since Claude Code sends it 60 s after `Stop` even then. Every notification is ignored when the record changed less than 2 s ago (late news about a prompt that was just answered) |
+| `Stop` | `done` | turn finished (ignored with `stop_hook_active`, the auto-compact boundary). Its `background_tasks` lists the subagents and background shells still running; while any runs the helper writes `running` instead and keeps their ids in `bg`. Each that ends on its own, and an agent you stop from `/tasks`, hands a turn back to Claude, and that turn's `Stop` brings the new list. Claude's own prompts end with its turn; a background agent's prompt stays open while the list names that agent |
 | `StopFailure` | `error` | turn failed |
 | `PostCompact` | `running` | after an **auto**-compact the agent carries on; the helper reads `trigger` and turns a **manual** `/compact` into `clear` |
 | `SessionEnd` | `clear` | session gone — `/exit`, and closing the terminal (SIGHUP) |
 
-Events from a subagent carry `agent_id`; they never turn yellow into white
-(the main thread is still waiting on you).
+Every prompt has an owner: Claude's main thread, or the background subagent
+whose `agent_id` its `PermissionRequest` carries. Only the owner's own events
+close it — or its hand-back, a `Stop` that no longer lists it running, a
+prompt you type; events of anyone else never do. Claude Code shows a
+main-thread dialog before an agent's that is already open, so prompts are not
+answered in the order they opened, and the dot stays yellow until the last
+one is answered.
 
 The installer strips every hook group that mentions `omarchy-agent-alert`
 and appends the current set, so re-running it after an upgrade never leaves
@@ -203,7 +214,11 @@ From a Claude session on workspace N:
 3. Turn ends → green. Stay on N → stays green. Switch to another workspace →
    gone.
 4. Move the terminal to another workspace → the dot moves with it.
-5. Watch the state with `cat ~/.local/state/omarchy/agent-alerts.json`.
+5. Have Claude start two background agents, one of which runs a command that
+   needs approval → yellow while that agent's dialog waits, also while the
+   other agent reports back; approve → white until the last agent has
+   reported back, then green.
+6. Watch the state with `cat ~/.local/state/omarchy/agent-alerts.json`.
 
 Sessions that were already running when you installed pick up the hooks via
 Claude Code's settings watcher; if a session shows nothing, run `/hooks` in it
@@ -242,17 +257,27 @@ address, and the bar looks the workspace up live from then on. Two traps:
 ## Design rules that keep it from being annoying
 
 - **A prompt is matched by fingerprint, not by luck.** `PermissionRequest`
-  carries no tool id, so the open prompt is stored as
-  `sha1(tool_name, tool_input)`. Only a main-thread `PostToolUse` /
-  `PostToolUseFailure` with that fingerprint (or with none stored) turns
-  yellow white; a sibling tool of the same batch, or a subagent, finishing
-  meanwhile does not. `AskUserQuestion` is hashed without `answers` and
-  `annotations`: Claude Code adds your answers to its `tool_input` before
-  the tool runs, so its `PostToolUse` would otherwise never match the
-  question as asked, and yellow would stay on after you answered.
+  carries no tool id, so an open prompt is stored as
+  `sha1(tool_name, tool_input)`. Only a `PostToolUse` / `PostToolUseFailure`
+  of the thread or agent that asked, with that fingerprint (or with none
+  stored), closes it; a sibling tool of the same batch, or anyone else,
+  finishing meanwhile does not. `AskUserQuestion` is hashed without
+  `answers` and `annotations`: Claude Code adds your answers to its
+  `tool_input` before the tool runs, so its `PostToolUse` would otherwise
+  never match the question as asked, and yellow would stay on after you
+  answered.
+- **Every prompt has an owner, and prompts close in any order.** Each open
+  dialog is its own entry in `open`, tagged with who asked. Claude Code shows
+  a main-thread dialog before an agent's that is already open (3 of 3
+  captures with Claude Code 2.1.284), so the first prompt answered is not
+  always the first one asked; with a single "current prompt" the dot turned
+  white while an agent's dialog was still on screen. Hand-back prompts (`<task-notification>…`, a message from
+  another session) are not you and close nothing but the prompts of the
+  tasks they name.
 - **Two seconds tell batch noise from an answer.** Tools of one message start
-  together, before the dialog opens, so a `PreToolUse` within 2 s of the
-  yellow write is a sibling; anything later means the dialog was resolved.
+  together, before the dialog opens, so a `PreToolUse` within 2 s of a prompt
+  opening is a sibling; a later one from the same thread or agent means its
+  dialog was resolved.
   Late notifications (`permission_prompt` after 6 s, `idle_prompt` after
   60 s) are dropped when the record is younger than 2 s, so a prompt you just
   answered cannot turn yellow again.
@@ -290,6 +315,9 @@ address, and the bar looks the workspace up live from then on. Two traps:
   command stays yellow until it is done.
 - **Plain deny and Esc** leave Claude idle without any hook. The dot stays
   yellow until you type (white) or 60 s pass (green).
+- **Deny or Esc on a background agent's dialog** fires no hook either. Its
+  prompt closes when that agent starts its next tool, or when it reports
+  back if it stops instead.
 - **No pill, no dot**: a session on a special workspace or on a workspace id
   above 10 has no pill to light.
 - **tmux/zellij** are not resolved (see above); a terminal process with
@@ -312,7 +340,8 @@ address, and the bar looks the workspace up live from then on. Two traps:
   release the white within seconds.
 - **Background tasks need `background_tasks` in the `Stop` payload**
   (verified on Claude Code 2.1.284). Without it the dot turns green at the
-  end of the turn while background agents still work, as before.
+  end of the turn while background agents still work, as before, and a
+  background agent's open prompt closes with the turn.
 
 ## Troubleshooting
 
@@ -320,7 +349,7 @@ address, and the bar looks the workspace up live from then on. Two traps:
 |---|---|
 | No dot ever | `cat ~/.local/state/omarchy/agent-alerts.json` right after sending a prompt. Empty → hooks not active (`/hooks` in that session, or restart it). Has an entry → widget: `omarchy restart shell`. |
 | Entry has `"win": []` or the dot is on the wrong workspace | The window was not resolved; you are probably in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
-| Yellow never turns white after approval | Check the approved tool has finished; then `jq '.sessions[].tool' ~/.local/state/omarchy/agent-alerts.json` — a fingerprint that never clears means `PostToolUse` / `PostToolUseFailure` are not hooked (`/hooks`, or re-run `./install.sh`). |
+| Yellow never turns white after approval | Check the approved tool has finished; then `jq '.sessions[].open' ~/.local/state/omarchy/agent-alerts.json` — an entry that never clears means `PostToolUse` / `PostToolUseFailure` are not hooked (`/hooks`, or re-run `./install.sh`). |
 | Yellow/green look wrong | The theme's `colors.toml` lacks `yellow`/`green` → the Tokyo Night fallbacks are used. Add the keys to a custom theme overlay. |
 | Running dot hard to see | It uses the bar `foreground` (theme text colour), so it is as visible as the workspace numbers themselves. |
 | Widget warnings | Only in `/run/user/1000/quickshell/by-pid/<pid>/log.log` (`qs list --all` prints the pid), never journalctl. |
@@ -340,7 +369,7 @@ tests the checkout's helper instead of the installed one. None of them needs
 | Script | What it checks | Needs | Time |
 |---|---|---|---|
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
-| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
+| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 5 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots | running bar, `grim`, `magick`, `foot`; two free workspaces | 15 s |
 | `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s) | as above plus `claude` and the installed helper | 40 s |

@@ -107,7 +107,7 @@ jq -n --arg h "$HELPER" --arg st "$XDG_STATE_HOME" --arg rec "$PROJ/.claude/hook
 poller() { # log every change of the (single) record in the scratch state file
   local last="" cur
   while :; do
-    cur=$(jq -r '.sessions | to_entries[0].value | if . == null then "none -" else "\(.state) \(.tool // "-")" end' "$WSDOTS_STATE" 2>/dev/null || echo "none -")
+    cur=$(jq -r '.sessions | to_entries[0].value | if . == null then "none -" else "\(.state) \([.open[]?.tool] | join(",") | if . == "" then "-" else . end)" end' "$WSDOTS_STATE" 2>/dev/null || echo "none -")
     if [ "$cur" != "$last" ]; then printf '%s %s\n' "$(date +%s%N)" "$cur" >>"$PLOG"; last=$cur; fi
     sleep 0.02
   done

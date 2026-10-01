@@ -16,56 +16,73 @@
 #             session S left the screen; deletes S only if it is still the
 #             done/error record written at T (a newer record has a newer T)
 #
-# Rules (v1.1). "main" = the payload has no agent_id (the main thread; sub-
-# agents carry one). "fresh" = the stored record was written < 2 s ago. "fp" =
-# sha1(tool_name, tool_input) truncated to 16 hex chars — PermissionRequest
-# carries no tool_use_id, so the open prompt is matched by this fingerprint.
-# AskUserQuestion is hashed without the answers/annotations keys that Claude
-# Code adds to its tool_input once the user answered.
+# Rules (v1.1). Every prompt waiting for the user is an entry of the record's
+# "open" list, {by, tool, at}: by = the agent_id of the payload that opened it
+# ("" = the main thread; subagents' payloads carry an agent_id), tool = fp,
+# at = when it opened. While any entry is open the record is "input";
+# otherwise it is the state named below. "fp" = sha1(tool_name, tool_input)
+# truncated to 16 hex chars — PermissionRequest carries no tool_use_id, so a
+# prompt is matched by this fingerprint. AskUserQuestion is hashed without
+# the answers/annotations keys that Claude Code adds to its tool_input once
+# the user answered. "fresh" = the stored record was written < 2 s ago.
+# Claude Code shows a main-thread dialog before an agent's that is already
+# open, so prompts are not answered in the order they opened: an entry
+# closes only on its owner's own signal, or when its owner is gone.
 #
-#   UserPromptSubmit                     -> running
-#   PreToolUse AskUserQuestion/ExitPlanMode (main) -> input, tool = fp
-#   PreToolUse while stored input        -> sub: keep; main+fresh: keep (a
-#                                           sibling of the same batch, spawned
-#                                           before the dialog); main+not fresh:
-#                                           running (the dialog was resolved,
-#                                           e.g. deny with a message)
-#   PreToolUse otherwise                 -> running
-#   PermissionRequest                    -> input, tool = fp (always overwritten)
-#   Notification (only when not fresh)   -> wanted types: input, tool kept;
-#                                           idle_prompt: running/input -> done
-#                                           unless bg is non-empty
-#   PostToolUse / PostToolUseFailure     -> sub: running unless stored input;
-#                                           main: keep when stored input has a
-#                                           different non-empty fp, else running
-#   Stop                                 -> done; running while background
-#                                           tasks run, bg = their ids (ignored
-#                                           with stop_hook_active)
-#   StopFailure                          -> error
+#   PermissionRequest                    -> opens one for the caller and fp
+#   PreToolUse AskUserQuestion/ExitPlanMode (main) -> opens one for the main
+#                                           thread (after the rule below)
+#   PreToolUse                           -> closes the caller's entries opened
+#                                           >= 2 s ago (its dialog was
+#                                           resolved: a deny fires no hook);
+#                                           younger ones stay (siblings of one
+#                                           batch start before the dialog);
+#                                           running
+#   PostToolUse / PostToolUseFailure     -> closes the caller's entry with this
+#                                           fp, or one without fp; running
+#   UserPromptSubmit                     -> typed: closes all; a hand-back
+#                                           (prompt starts with a prefix in
+#                                           HANDBACK_PREFIXES) closes only the
+#                                           entries of the tasks it names, as
+#                                           they have stopped; running
+#   Notification (only when not fresh)   -> wanted types: opens one without
+#                                           owner or fp when none is open;
+#                                           idle_prompt (running/input, bg
+#                                           empty): closes the main thread's;
+#                                           done
+#   Stop                                 -> closes the main thread's entries and
+#                                           those of agents it does not list
+#                                           running; done, or running while
+#                                           background tasks run, bg = their
+#                                           ids (ignored with stop_hook_active)
+#   StopFailure                          -> closes the main thread's; error
 #   PostCompact                          -> manual: clear; auto: running
 #   SessionEnd                           -> clear
 #
 # Every guard is evaluated inside the locked read-modify-write against the
 # file as it is at that moment, so racing hook processes cannot apply a
 # stale decision. Before that, set_state takes one unlocked look at the
-# stored record (current()): when it already holds the state, prompt
-# fingerprint and background list the event would write, the event changes
-# nothing and the helper exits without asking the compositor or touching the
-# file (the common case: PreToolUse/PostToolUse pairs of a running turn,
-# including those of background subagents). Only the
+# stored record (current()): when it already holds the state, open prompts
+# and background list the event would write, the event changes nothing and
+# the helper exits without asking the compositor or touching the file (the
+# common case: PreToolUse/PostToolUse pairs of a running turn, including
+# those of background subagents, and every event that leaves a prompt it
+# does not own open). Only the
 # timestamp would differ, and that is refreshed at least hourly so the TTL
 # below cannot expire a live, silent session. A stale look can only ever
 # skip an event whose record a racing writer is replacing anyway; the write
 # path itself never trusts it.
 #
 # One record per session, keyed by session id:
-#   {"state","at","pid","ws":[..],"win":["5621ad8e6510",..],"tool":"<fp>|",
-#    "bg":["<task id>",..]}
+#   {"state","at","pid","ws":[..],"win":["5621ad8e6510",..],
+#    "open":[{"by":"<agent id>|","tool":"<fp>|","at":<s>},..],"bg":["<task id>",..]}
 # `win` holds the terminal window address(es) in Quickshell's format
 # (lower-case hex, no 0x). The bar maps them to workspaces live, so a moved
 # window takes its dot along and a closed window loses it without any hook
 # event. `ws` is the workspace list at the time of writing and is used by the
-# bar only when `win` is empty. `bg` holds the ids of the background tasks
+# bar only when `win` is empty. `open` lists the prompts waiting for the user
+# (see Rules); a record written before it existed keeps its prompt in `tool`,
+# read as one main-thread prompt. `bg` holds the ids of the background tasks
 # (subagents and shells) the last Stop reported running; only Stop sets it,
 # every other write keeps it.
 #
@@ -111,11 +128,25 @@ fingerprint() {
   [ -n "$j" ] || return 0
   printf '%s\n' "$j" | sha1sum | cut -c1-16
 }
-# true when the hook fired from inside a subagent.
-is_sub() { [ -n "$(field agent_id)" ]; }
-# Helper-side view of the guard inputs, for the jq filters below.
-IS_SUB=false
-is_sub && IS_SUB=true
+# The caller: the agent_id of the subagent the hook fired in, "" for the main
+# thread ($me in the jq filters below).
+ME=$(field agent_id)
+is_sub() { [ -n "$ME" ]; }
+
+# Prompts Claude Code submits by itself: a background task handing back (it
+# stopped: completed, failed or stopped from /tasks), or a message from
+# another session. Neither is the user answering anything.
+HANDBACK_PREFIXES=('<task-notification>' 'Another Claude session sent a message:')
+is_handback() {
+  local prompt p
+  prompt=$(field prompt)
+  for p in "${HANDBACK_PREFIXES[@]}"; do
+    [[ $prompt == "$p"* ]] && return 0
+  done
+  return 1
+}
+# The task ids a hand-back names ($handed in the jq filters below).
+HANDED='[]'
 
 # Walk up the process tree from $1, matching each ancestor against the
 # Hyprland client list. Depth varies (bash -> claude -> bash -> foot), so walk
@@ -294,18 +325,26 @@ mutate() {
   fi
 }
 
+# The part of a record an event decides, as a jq expression over the stored
+# record $r: the new "open" list (open-expr $1, evaluated with $open bound to
+# the stored list), the state ("input" while that list is non-empty, else
+# $st) and "bg" ($bg, or the stored list when $bg is null). A record from
+# before "open" existed holds its prompt in "tool": one main-thread prompt.
+core() {
+  printf '(($r.open // (if $r != null and $r.state == "input" then [{by: "", tool: ($r.tool // ""), at: ($r.at // 0)}] else [] end)) as $open | (%s)) as $o
+    | {state: (if ($o | length) > 0 then "input" else $st end), open: $o, bg: ($bg // $r.bg // [])}' "$1"
+}
 # The stored record of session $1, read once without the lock, as one line
-# of five fields separated by the unit separator (0x1f, which `read` never
-# collapses the way it does whitespace): state, tool, at, the value tool-expr
-# $3 would give for the "tool" field (evaluated against that record as $r and
-# $2 as $fp), and whether the "bg" field stays as it is with $4 (a new list,
-# or null to keep it). Prints nothing when there is no record or the file is
-# unreadable.
+# of two fields separated by the unit separator (0x1f, which `read` never
+# collapses the way it does whitespace): whether core $2 (with $3 as $st, $4
+# as $fp, $5 as $bg) is what the record already holds, and its at. Prints
+# nothing when there is no record or the file is unreadable.
 US=$'\x1f'
 current() {
-  jq -r --arg sid "$1" --arg fp "$2" --argjson bg "$4" \
+  jq -r --arg sid "$1" --arg st "$3" --arg fp "$4" --argjson bg "$5" \
+    --arg me "$ME" --argjson handed "$HANDED" --argjson at "$NOW" \
     "(.sessions[\$sid] // null) as \$r | select(\$r != null)
-     | [\$r.state, (\$r.tool // \"\"), (\$r.at // 0), ($3), (\$bg == null or \$bg == (\$r.bg // []))]
+     | [(($2) == {state: \$r.state, open: (\$r.open // []), bg: (\$r.bg // [])}), (\$r.at // 0)]
      | map(tostring) | join(\"\\u001f\")" \
     "$FILE" 2>/dev/null
 }
@@ -313,25 +352,28 @@ current() {
 # its timestamp anyway (keeps the TTL prune away from a live session).
 REFRESH=3600
 
-# Record $1 for this session: set_state <state> <tool-expr> [guard] [bg]
-#   tool-expr  jq expression for the new "tool" field: $fp, "", or ($r.tool // "")
-#   guard      jq boolean over $r (the stored record or null), $at (now), $fp,
-#              $sub; the record is written only when it holds. Default true.
+# Record this event for the session: set_state <state> [open-expr] [guard] [bg]
+#   state      what the record says when no prompt is open
+#   open-expr  jq expression for the new "open" list over $open (the stored
+#              list), $me, $fp, $at (now), $bg, $handed. Default: $open.
+#   guard      jq boolean over $r (the stored record or null), $at, $fp; the
+#              record is written only when it holds. Default true.
 #   bg         JSON array for the new "bg" field (only Stop passes one);
 #              default null keeps the stored list.
 # Always written when the guard holds, even when its workspace is focused:
 # the dot is a status light, not only an alert.
 set_state() {
-  local state=$1 toolexpr=${2:-'""'} guard=${3:-true} bg=${4:-null} sid wsjson winjson fp
-  local cur_state cur_tool cur_at new_tool same_bg
+  local state=$1 openexpr=${2:-'$open'} guard=${3:-true} bg=${4:-null} sid wsjson winjson fp c
+  local same cur_at
   sid=$(field session_id)
   [ -n "$sid" ] || return 0
   fp=$(fingerprint)
+  c=$(core "$openexpr")
 
   # Fast path (see header): nothing to do when the record already says this.
   # Whether the guard would hold or not, the outcome is the same record.
-  IFS=$US read -r cur_state cur_tool cur_at new_tool same_bg < <(current "$sid" "$fp" "$toolexpr" "$bg")
-  if [ "$cur_state" = "$state" ] && [ "$cur_tool" = "$new_tool" ] && [ "$same_bg" = true ] &&
+  IFS=$US read -r same cur_at < <(current "$sid" "$c" "$state" "$fp" "$bg")
+  if [ "$same" = true ] &&
     [ "${cur_at:-0}" -eq "${cur_at:-0}" ] 2>/dev/null && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
     return 0
   fi
@@ -344,17 +386,26 @@ set_state() {
 
   mutate "(.sessions[\$sid] // null) as \$r
     | if ($guard) then
-        .sessions[\$sid] = {state: \$st, at: \$at, pid: \$pid, ws: \$wss, win: \$wins, tool: ($toolexpr),
-                            bg: (\$bg // \$r.bg // [])}
+        ($c) as \$c
+        | .sessions[\$sid] = {state: \$c.state, at: \$at, pid: \$pid, ws: \$wss, win: \$wins,
+                              open: \$c.open, bg: \$c.bg}
       else . end" \
-    --arg sid "$sid" --arg st "$state" --arg fp "$fp" --argjson sub "$IS_SUB" \
+    --arg sid "$sid" --arg st "$state" --arg fp "$fp" --arg me "$ME" --argjson handed "$HANDED" \
     --argjson wss "$wsjson" --argjson wins "$winjson" \
     --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}" --argjson bg "$bg"
 }
 
-# jq fragments shared by the guards.
+# jq fragments shared by the events.
 NOT_FRESH='(($r | not) or (($at - ($r.at // 0)) >= 2))'
-STORED_INPUT='($r != null and $r.state == "input")'
+# Open-exprs: the caller's dialog for this tool opens (one entry per owner
+# and fingerprint; a repeat keeps the first);
+ASKS='$open + [{by: $me, tool: $fp, at: $at}] | unique_by([.by, .tool])'
+# the caller starts a tool: its prompts opened >= 2 s ago were resolved;
+MOVES_ON='$open | map(select(.by != $me or ($at - .at) < 2))'
+# the caller's tool finished: its prompt for this fp (or without fp) closes;
+FINISHED='$open | map(select(.by != $me or (.tool != "" and .tool != $fp)))'
+# the main thread's prompts close.
+MAIN_DONE='$open | map(select(.by != ""))'
 
 # Forget every entry of the calling session.
 clear_session() {
@@ -386,42 +437,47 @@ running)
     tool=$(field tool_name)
     if ! is_sub && { [ "$tool" = AskUserQuestion ] || [ "$tool" = ExitPlanMode ]; }; then
       # Claude's own question / plan approval: a prompt is open from now on.
-      set_state input '$fp'
+      set_state input "($MOVES_ON) as \$open | $ASKS"
     else
-      set_state running '""' "($STORED_INPUT | not) or ((\$sub | not) and $NOT_FRESH)"
+      set_state running "$MOVES_ON"
     fi
     ;;
   PostToolUse | PostToolUseFailure)
-    if is_sub; then
-      set_state running '""' "$STORED_INPUT | not"
-    else
-      set_state running '""' "($STORED_INPUT and (\$r.tool // \"\") != \"\" and \$r.tool != \$fp) | not"
-    fi
+    set_state running "$FINISHED"
     ;;
   *)
-    # UserPromptSubmit and anything else wired to "running".
-    set_state running
+    # UserPromptSubmit and anything else wired to "running". A hand-back
+    # names the tasks that stopped; their dialogs went with them.
+    if is_handback; then
+      HANDED=$(jq -c '[.prompt // "" | tostring | scan("<task-id>([^<]*)</task-id>")[0]]' <<<"$payload" 2>/dev/null)
+      [ -n "$HANDED" ] || HANDED='[]'
+      set_state running '$open | map(select(.by | IN($handed[]) | not))'
+    else
+      set_state running '[]'
+    fi
     ;;
   esac
   ;;
 input)
   ntype=$(field notification_type)
   if [ "$(field hook_event_name)" = PermissionRequest ] || [ -z "$ntype" ]; then
-    # The immediate signal; a newer prompt always replaces the fingerprint
-    # (queued dialogs are answered in request order).
-    set_state input '$fp'
+    # The immediate signal: the caller's dialog for this tool is opening.
+    set_state input "$ASKS"
   elif [ "$ntype" = idle_prompt ]; then
-    # 60 s of silence after a turn that ended without Stop (Esc, plain deny).
-    # Background tasks still running (bg) keep the session working.
-    set_state done '""' "$NOT_FRESH and \$r != null and (\$r.state == \"running\" or \$r.state == \"input\")
+    # 60 s of silence after a turn that ended without Stop (Esc, plain deny):
+    # the main thread's prompt is gone. Background tasks still running (bg)
+    # keep the session working; an agent's prompt stays open.
+    set_state done "$MAIN_DONE" "$NOT_FRESH and \$r != null and (\$r.state == \"running\" or \$r.state == \"input\")
       and ((\$r.bg // []) | length) == 0"
   elif grep -qw -- "$ntype" <<<"$WANTED_NOTIFICATIONS"; then
     # Belt and braces: settings.json already carries a matcher, but filtering
     # here too means a matcher that changes shape cannot start false-alerting.
     # These notifications are sent >= 6 s after the dialog opened and are
     # fire-and-forget, so one landing on a fresh record is late news about a
-    # prompt that was just answered.
-    set_state input '($r.tool // "")' "$NOT_FRESH"
+    # prompt that was just answered. They name neither owner nor tool, so
+    # they add a prompt only when none is open (an elicitation dialog has no
+    # PermissionRequest).
+    set_state input 'if ($open | length) > 0 then $open else [{by: "", tool: "", at: $at}] end' "$NOT_FRESH"
   fi
   ;;
 done)
@@ -432,17 +488,22 @@ done)
   # background_tasks lists running subagents and background shells. While
   # any runs the session is working. Each that ends on its own hands back a
   # turn whose Stop carries the new list (a shell stopped from /tasks does
-  # not; it stays listed in bg until the next Stop).
+  # not; it stays listed in bg until the next Stop). The main thread's
+  # prompts ended with its turn; an agent's prompt stays open while that
+  # agent is listed.
   bg=$(jq -c '[.background_tasks[]? | objects | select(.status == "running") | .id | tostring] | unique' \
     <<<"$payload" 2>/dev/null)
-  if [ -z "$bg" ] || [ "$bg" = '[]' ]; then
-    set_state done '""' true '[]'
+  [ -n "$bg" ] || bg='[]'
+  listed='$open | map(select(.by != "" and (.by | IN($bg[]))))'
+  if [ "$bg" = '[]' ]; then
+    set_state done "$listed" true '[]'
   else
-    set_state running '""' true "$bg"
+    set_state running "$listed" true "$bg"
   fi
   ;;
 error)
-  set_state error
+  # A failed turn ends the main thread's prompts, not an agent's.
+  set_state error "$MAIN_DONE"
   ;;
 clear)
   if [ "${1:-}" = "--sid" ] && [ -n "${2:-}" ] && [ "${3:-}" = "--at" ] && [ -n "${4:-}" ]; then

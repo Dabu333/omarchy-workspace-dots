@@ -39,7 +39,9 @@ QA=$(jq -c '.tool_input += {answers: {"Which?": "Red"}, annotations: {}}' <<<"$Q
 ev() { jq -c --arg e "$1" '. + {hook_event_name: $e}' <<<"${2:-{\}}"; }          # ev <event> [json]
 sub() { jq -c '. + {agent_id: "agent-1"}' <<<"$1"; }                            # mark as subagent
 
-expect() { # expect <state> [tool] <what>
+# words in jq's sort order, space separated (the order of `open` is not part of the contract)
+sorted() { jq -rn --arg w "$1" '$w | split(" ") | map(select(. != "")) | sort | join(" ")'; }
+expect() { # expect <state> [tools] <what>   tools: fingerprints of the open prompts, any order
   local state=$1 tool="" what
   if [ $# -eq 3 ]; then tool=$2; what=$3; else what=$2; fi
   local rec
@@ -47,9 +49,17 @@ expect() { # expect <state> [tool] <what>
   [ -n "$rec" ] || fail "$what: no record"
   [ "$(jq -r .state <<<"$rec")" = "$state" ] || fail "$what: expected state $state, got $rec"
   if [ $# -eq 3 ]; then
-    [ "$(jq -r .tool <<<"$rec")" = "$tool" ] || fail "$what: expected tool '$tool', got $rec"
+    [ "$(jq -r '[.open[]?.tool] | sort | join(" ")' <<<"$rec")" = "$(sorted "$tool")" ] ||
+      fail "$what: expected open prompts '$tool', got $rec"
   fi
   ok "$what -> $state${tool:+/$tool}"
+}
+expect_open() { # expect_open "<by>:<fp> ..." <what>   the open prompts and who asked ("" = main thread)
+  local rec
+  rec=$(record "$S")
+  [ "$(jq -r '[.open[]? | "\(.by):\(.tool)"] | sort | join(" ")' <<<"$rec")" = "$(sorted "$1")" ] ||
+    fail "$2: expected open prompts '$1', got $rec"
+  ok "$2 -> open [$1]"
 }
 expect_gone() { no_record "$S" || fail "$1: record should be gone: $(record "$S")"; ok "$1 -> gone"; }
 reset() { rm -f "$WSDOTS_STATE"; }
@@ -213,20 +223,141 @@ hook running "$(ev UserPromptSubmit)"
 hook done "$(ev Stop '{"background_tasks":"garbage"}')"
 expect done "" "Stop with a malformed background_tasks"
 
+# 9c. prompts of background subagents. Every open prompt is an entry of
+# `open` (by: the agent_id that asked, "" for the main thread; tool: fp; at:
+# when it opened); the record is input while any is open. An entry closes
+# only on its owner's own signals: its PostToolUse/PostToolUseFailure with
+# that fingerprint (approved), its next PreToolUse >= 2 s after it asked
+# (denied: no hook fires), its hand-back, a Stop that no longer lists it
+# running; a prompt the user typed closes all. A hand-back prompt is not the
+# user. A main-thread dialog is shown before an agent's that is already open
+# (captured with Claude Code 2.1.284), so prompts close in any order.
+as() { jq -c --arg a "$1" '. + {agent_id: $a, agent_type: "general-purpose"}' <<<"$2"; }   # as <agent_id> <json>
+handback() { jq -nc --arg id "$1" '{prompt: ("<task-notification>\n<task-id>" + $id + "</task-id>\n<status>completed</status>\n</task-notification>")}'; }
+A1='{"id":"agent-1","type":"subagent","status":"running","description":"B","agent_type":"general-purpose"}'
+A2='{"id":"agent-2","type":"subagent","status":"running","description":"A","agent_type":"general-purpose"}'
+FX=$(fp "$X") FY=$(fp "$Y")
+reset
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop "$(stop_bg "$A1" "$A2")")"
+hook running "$(as agent-1 "$(ev PreToolUse "$X")")"
+hook input "$(as agent-1 "$(ev PermissionRequest "$X")")"
+expect input "$FX" "agent-1 asks for X"
+expect_open "agent-1:$FX" "the prompt is agent-1's"
+hook running "$(as agent-1 "$(ev PreToolUse "$Y")")"
+expect input "agent-1's sibling PreToolUse within 2 s"
+hook running "$(as agent-2 "$(ev PostToolUse "$Z")")"
+hook running "$(ev UserPromptSubmit "$(handback agent-2)")"
+expect input "agent-2 hands back while agent-1 waits"
+age "$S" 5
+hook input "$(ev Notification '{"notification_type":"permission_prompt"}')"
+expect_open "agent-1:$FX" "aged 5 s, the permission_prompt keeps agent-1's prompt"
+hook done "$(ev Stop "$(stop_bg "$A1")")"
+expect input "the hand-back turn ends while agent-1 waits"
+expect_bg '["agent-1"]' "that Stop still stores the new list"
+m1=$(file_mtime "$WSDOTS_STATE")
+hook running "$(as helper-1 "$(ev PreToolUse "$Z")")"
+hook running "$(as agent-3 "$(ev PostToolUse "$X")")"
+hook running "$(ev PostToolUse "$Z")"
+expect input "$FX" "an internal helper agent, another agent finishing the same X, the main thread"
+[ "$(file_mtime "$WSDOTS_STATE")" = "$m1" ] || fail "other owners' events rewrote the file"
+ok "other owners' events leave the file untouched"
+hook running "$(as agent-1 "$(ev PostToolUse "$X")")"
+expect running "" "agent-1's approved X finishes"
+
+# denied: agent-1 carries on with another tool
+hook input "$(as agent-1 "$(ev PermissionRequest "$X")")"
+age "$S" 5
+hook running "$(ev PreToolUse "$Z")"
+hook running "$(as agent-2 "$(ev PreToolUse "$Z")")"
+expect input "$FX" "PreToolUse of the main thread or another agent"
+hook running "$(as agent-1 "$(ev PreToolUse "$Z")")"
+expect running "" "agent-1's next PreToolUse >= 2 s after it asked (deny)"
+
+# a main-thread dialog is shown before agent-1's and answered first
+hook input "$(as agent-1 "$(ev PermissionRequest "$X")")"
+hook running "$(ev PreToolUse "$Y")"
+hook input "$(ev PermissionRequest "$Y")"
+expect_open ":$FY agent-1:$FX" "the main thread asks while agent-1 waits"
+hook running "$(ev PostToolUse "$Y")"
+expect input "$FX" "the main thread's Y approved; agent-1's dialog is on screen now"
+hook done "$(ev Stop "$(stop_bg "$A1")")"
+expect input "$FX" "the main turn ends while agent-1 waits"
+hook running "$(as agent-1 "$(ev PostToolUse "$X")")"
+expect running "" "agent-1's X approved"
+
+# two agents, answered in the other order; the same tool from two owners
+hook input "$(as agent-1 "$(ev PermissionRequest "$X")")"
+hook input "$(as agent-2 "$(ev PermissionRequest "$Y")")"
+hook running "$(as agent-2 "$(ev PostToolUse "$Y")")"
+expect_open "agent-1:$FX" "agent-2 answered before agent-1"
+hook input "$(ev PermissionRequest "$X")"
+expect_open ":$FX agent-1:$FX" "the main thread asks for the same X: a second prompt"
+hook running "$(ev PostToolUse "$X")"
+expect_open "agent-1:$FX" "the main thread's X finishes, agent-1's stays"
+hook running "$(as agent-1 "$(ev PostToolUseFailure "$X")")"
+expect running "" "agent-1's approved X fails: closed as well"
+
+# the owner gone: its own hand-back, or a Stop that no longer lists it
+hook input "$(as agent-1 "$(ev PermissionRequest "$X")")"
+hook running "$(ev UserPromptSubmit "$(handback agent-1)")"
+expect running "" "agent-1's own hand-back (it ended or was stopped)"
+hook input "$(as agent-2 "$(ev PermissionRequest "$Y")")"
+hook done "$(ev Stop "$(stop_bg "$A1")")"
+expect running "" "a Stop that lists agent-1 but not agent-2"
+expect_bg '["agent-1"]' "  and stores the new list"
+
+# hand-backs that are not the user; a prompt the user typed
+hook input "$(as agent-1 "$(ev PermissionRequest "$X")")"
+hook running "$(ev UserPromptSubmit '{"prompt":"Another Claude session sent a message: <agent-message from=\"s2\">hi</agent-message>"}')"
+expect input "$FX" "a message from another session"
+hook input "$(ev PermissionRequest "$Y")"
+hook running "$(ev UserPromptSubmit '{"prompt":"carry on"}')"
+expect running "" "a prompt the user typed closes every prompt"
+
+# no background list: idle_prompt closes only the main thread's prompt (Esc)
+reset
+hook input "$(as agent-1 "$(ev PermissionRequest "$X")")"
+hook input "$(ev PermissionRequest "$Y")"
+age "$S" 70
+hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
+expect input "$FX" "idle_prompt keeps agent-1's prompt"
+hook running "$(ev PostCompact '{"trigger":"auto"}')"
+expect input "$FX" "an auto-compact keeps it"
+hook error "$(ev StopFailure '{"error":"rate_limit"}')"
+expect input "$FX" "a failed main turn keeps it (yellow outranks red)"
+
+# a record written before `open` existed: its tool is one main-thread prompt
+reset
+mkdir -p "$(dirname "$WSDOTS_STATE")"
+jq -nc --arg s "$S" --arg fp "$FX" --argjson at "$(date +%s)" \
+  '{sessions: {($s): {state: "input", at: $at, pid: null, ws: [2], win: ["abc"], tool: $fp, bg: []}}}' >"$WSDOTS_STATE"
+hook running "$(as agent-1 "$(ev PostToolUse "$X")")"
+expect_open ":$FX" "an old input record, a subagent's PostToolUse(X)"
+hook running "$(ev PostToolUse "$X")"
+expect running "" "an old input record, the main thread's PostToolUse(X)"
+
 # 10. PostCompact
 hook running "$(ev PostCompact '{"trigger":"auto"}')"
 expect running "" "PostCompact auto"
 hook running "$(ev PostCompact '{"trigger":"manual"}')"
 expect_gone "PostCompact manual"
 
-# 11. a newer PermissionRequest replaces the fingerprint
+# 11. a second PermissionRequest opens a second prompt; each closes on its
+# own, in whichever order the dialogs are answered
 hook input "$(ev PermissionRequest "$X")"
 hook input "$(ev PermissionRequest "$Y")"
-expect input "$(fp "$Y")" "second PermissionRequest(Y) wins"
+expect input "$(fp "$X") $(fp "$Y")" "second PermissionRequest(Y): both open"
 hook running "$(ev PostToolUse "$X")"
 expect input "$(fp "$Y")" "PostToolUse(X) keeps input for Y"
 hook running "$(ev PostToolUse "$Y")"
 expect running "" "PostToolUse(Y) clears"
+hook input "$(ev PermissionRequest "$X")"
+hook input "$(ev PermissionRequest "$Y")"
+hook running "$(ev PostToolUse "$Y")"
+expect input "$(fp "$X")" "Y answered first keeps input for X"
+hook running "$(ev PostToolUse "$X")"
+expect running "" "then X clears"
 hook clear "$(ev SessionEnd)"
 expect_gone "SessionEnd"
 

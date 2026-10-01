@@ -186,8 +186,11 @@ scratch_state_cleanup() { [ -n "${XDG_STATE_HOME:-}" ] && rm -rf "$XDG_STATE_HOM
 
 # Modification time with nanoseconds, so two writes in one second differ.
 file_mtime() { stat -c %.9Y "$1" 2>/dev/null || echo 0; }
-# Rewrite the "at" of record $1 to $2 seconds ago (simulates an old record).
+# Move record $1, and every prompt open in it, $2 seconds into the past
+# (simulates an old record).
 age() {
   local tmp
-  tmp=$(mktemp) && jq --arg s "$1" --argjson d "$2" '.sessions[$s].at -= $d' "$WSDOTS_STATE" >"$tmp" && mv "$tmp" "$WSDOTS_STATE"
+  tmp=$(mktemp) && jq --arg s "$1" --argjson d "$2" \
+    '.sessions[$s] |= (.at -= $d | if .open then .open |= map(.at -= $d) else . end)' \
+    "$WSDOTS_STATE" >"$tmp" && mv "$tmp" "$WSDOTS_STATE"
 }

@@ -53,8 +53,10 @@ emit() {
 # tool round trips, a permission prompt that is answered, one more round
 # trip and Stop. The last turn ends as $2 asks: done (Stop), error
 # (StopFailure) or input (the prompt stays open while a subagent works).
-# Record changes per turn: 4, so 12 compositor queries per session (the two
-# subagent events of the "input" ending query too but write nothing).
+# Record changes per turn: 4, so 12 compositor queries per session; the
+# "input" ending's last turn changes the record twice (prompt, permission
+# prompt): the subagent's events and the repeated PermissionRequest leave
+# the open prompt as it is and stop at the fast path. 12 + 10 + 12 = 34.
 session() {
   local sid=$1 ending=$2 turn
   for turn in 1 2 3; do
@@ -115,17 +117,17 @@ echo "baseline: 3 sessions x 30 events in ${WALL} ms ($(hyprctl_calls) composito
 ok "reader: $(cat "$READS") reads, none torn"
 
 # 2. final states
-final=$(jq -c '.sessions | to_entries | map({key, state: .value.state, tool: .value.tool, win: .value.win}) | sort_by(.key)' "$WSDOTS_STATE")
+final=$(jq -c '.sessions | to_entries | map({key, state: .value.state, open: [.value.open[]? | {by, tool}], win: .value.win}) | sort_by(.key)' "$WSDOTS_STATE")
 want=$(jq -c --arg fp "$FPX" -n '[
-  {key: "stress-a", state: "done", tool: "", win: ["abc"]},
-  {key: "stress-b", state: "input", tool: $fp, win: ["abc"]},
-  {key: "stress-c", state: "error", tool: "", win: ["abc"]}]')
+  {key: "stress-a", state: "done", open: [], win: ["abc"]},
+  {key: "stress-b", state: "input", open: [{by: "", tool: $fp}], win: ["abc"]},
+  {key: "stress-c", state: "error", open: [], win: ["abc"]}]')
 [ "$final" = "$want" ] || fail "final records: $final (wanted $want)"
 ok "final records: a done, b input, c error, all on one window"
 
 # 3. fast path: only record changes reached the compositor
 calls=$(hyprctl_calls)
-[ "$calls" = 36 ] || fail "$calls compositor queries for 90 events (expected 36: only the events that change a record)"
+[ "$calls" = 34 ] || fail "$calls compositor queries for 90 events (expected 34: only the events that change a record)"
 ok "compositor asked $calls times for 90 events"
 
 # 4. housekeeping

@@ -97,19 +97,35 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 ## 4. Known traps (each cost a session — do not rediscover them)
 
 - **`PreToolUse` fires before the permission dialog.** It is not an approval
-  signal. The approval signal is the main thread's `PostToolUse` /
-  `PostToolUseFailure` whose fingerprint (`sha1(tool_name, tool_input)`)
-  matches the stored prompt; `PermissionRequest` carries no `tool_use_id`,
-  hence the fingerprint. `AskUserQuestion`'s `PostToolUse` carries the
-  user's answers inside `tool_input` (`answers`, `annotations`); the
-  fingerprint drops those two keys for that tool, otherwise yellow stays on
-  after every answer. A `PreToolUse` within 2 s of the yellow write is a
-  sibling of the same batch (siblings start before the dialog) and must keep
-  yellow; one later than 2 s means the dialog was resolved. Keep both rules.
-- **Events with `agent_id` (subagents) never turn yellow into white.**
+  signal. The approval signal is the `PostToolUse` / `PostToolUseFailure` of
+  the thread or agent that asked, whose fingerprint
+  (`sha1(tool_name, tool_input)`) matches its open prompt; `PermissionRequest`
+  carries no `tool_use_id`, hence the fingerprint. `AskUserQuestion`'s
+  `PostToolUse` carries the user's answers inside `tool_input` (`answers`,
+  `annotations`); the fingerprint drops those two keys for that tool,
+  otherwise yellow stays on after every answer. A `PreToolUse` of the same
+  thread or agent within 2 s of its prompt opening is a sibling of the same
+  batch (siblings start before the dialog) and must keep yellow; one later
+  than 2 s means that dialog was resolved (a deny fires no hook, for an agent
+  too). Keep both rules.
+- **Prompts are a list with owners, not one slot.** The record's `open` holds
+  one `{by, tool, at}` per waiting dialog; `by` is the `agent_id` of the
+  `PermissionRequest` (`""` = main thread). Claude Code shows a main-thread
+  dialog before an agent's that is already open (captured with 2.1.284), so
+  dialogs are not answered in request order: a single "newest prompt wins"
+  slot goes white after the main dialog is answered while the agent's is on
+  screen. An entry closes only on its owner's own `PostToolUse` /
+  `PostToolUseFailure` (same fingerprint) or next `PreToolUse` (≥ 2 s), its
+  hand-back, a `Stop` that does not list the owner as running (main-thread
+  entries always end with `Stop`), or a prompt the user typed (closes all).
+  A `UserPromptSubmit` whose prompt starts with `<task-notification>` or
+  `Another Claude session sent a message:` is not the user: it closes only
+  the entries of the `<task-id>`s it names (a task notification fires each
+  time that agent stops). Events of anyone else never close an entry.
 - **`Stop` does not fire on Esc or a plain deny.** `idle_prompt` (60 s of
   silence, in the `Notification` matcher and in the helper) is the only
-  correction: it turns a running/input record into done. It is guarded: a
+  correction: it closes the main thread's prompts and turns a running/input
+  record into done (an agent's prompt stays open). It is guarded: a
   record younger than 2 s is left alone, done/error are never touched, and
   neither is a record whose `bg` is non-empty (next trap). Every other
   `Notification` type is guarded the same way (they are sent ≥ 6 s after the
@@ -117,11 +133,12 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   answer).
 - **`Stop` is not "finished" while background tasks run.** Its payload
   carries `background_tasks`: `[{id, type: "subagent"|"shell", status:
-  "running", …}]`, or `[]`. Non-empty → the helper writes `running` and keeps
-  the ids in `bg`; Claude Code sends `idle_prompt` 60 s after that `Stop` even
-  while agents work, so `idle_prompt` must ignore such a record. Only `Stop`
-  sets `bg`; every other write carries it over, and the fast path compares it
-  too, or a `Stop` that changes only `bg` is skipped. A task that ends on its
+  "running", …}]`, or `[]`. Non-empty → the helper writes `running` (`input`
+  while a listed agent's prompt is open) and keeps the ids in `bg`; Claude
+  Code sends `idle_prompt` 60 s after that `Stop` even while agents work, so
+  `idle_prompt` must ignore such a record. Only `Stop` sets `bg`; every other
+  write carries it over, and the fast path compares state, `open` and `bg`,
+  or a `Stop` that changes only `bg` is skipped. A task that ends on its
   own hands back a turn (`UserPromptSubmit` whose prompt starts with
   `<task-notification>`), and that turn's `Stop` brings the new list. An
   agent stopped from `/tasks` does the same (`<status>killed</status>`, and
