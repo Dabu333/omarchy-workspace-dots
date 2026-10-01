@@ -18,6 +18,10 @@ WSDOTS_THEME="$HOME/.local/state/omarchy/current/theme"
 WSDOTS_RUN="${XDG_RUNTIME_DIR:-/tmp}/wsdots-test"
 WSDOTS_APP_ID=wsdots-test
 WSDOTS_TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The helper records the windows of the herdr server that HERDR_SOCKET_PATH
+# names in place of the window a process tree outside herdr leads to. Run
+# from a herdr pane, a test would pass it on to its scratch windows.
+unset HERDR_SOCKET_PATH
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 ok()   { printf 'ok: %s\n' "$*"; }
@@ -110,6 +114,10 @@ move_window() { # move_window <addr> <ws>
   hyprctl dispatch "hl.dsp.window.move({ window = \"address:$1\", workspace = \"$2\", follow = false })" >/dev/null
 }
 close_window() { hyprctl dispatch "hl.dsp.window.close({ window = \"address:$1\" })" >/dev/null; }
+# Start a command whose window opens directly on workspace $1, silently: it
+# never shows on the user's screen and the focus stays. Hyprland starts it
+# with its own environment. exec_on <ws> <command without double quotes>
+exec_on() { hyprctl dispatch "hl.dsp.exec_cmd(\"$2\", { workspace = \"$1 silent\" })" >/dev/null; }
 
 # --- scratch window ---------------------------------------------------------
 
@@ -181,6 +189,23 @@ scratch_cleanup() {
   local sid
   for sid in "$@"; do helper_here "$sid" clear; done
   rm -f "$WSDOTS_RUN/queue" "$WSDOTS_RUN/done"
+}
+
+# --- claude -----------------------------------------------------------------
+
+# An interactive claude in a fresh directory shows the trust dialog; the flag
+# lives in ~/.claude.json. Set it for directory $1 only, and remove it again.
+claude_trust() {
+  local cj="$HOME/.claude.json" tmp
+  tmp=$(mktemp)
+  jq --arg p "$1" '.projects[$p] = ((.projects[$p] // {}) + {hasTrustDialogAccepted: true})' "$cj" >"$tmp" && cat "$tmp" >"$cj"
+  rm -f "$tmp"
+}
+claude_untrust() {
+  local cj="$HOME/.claude.json" tmp
+  tmp=$(mktemp)
+  [ -f "$cj" ] && jq --arg p "$1" 'del(.projects[$p])' "$cj" >"$tmp" && cat "$tmp" >"$cj"
+  rm -f "$tmp"
 }
 
 # --- scratch state dir (unit tests) -----------------------------------------

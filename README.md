@@ -16,9 +16,9 @@ white. For yellow, green and red the workspace number takes the same colour;
 a merely running session leaves the number alone.
 
 v1.1 built and verified on **Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell
-0.3.1 / Claude Code 2.1.284**, terminal `foot` without a multiplexer; with the
-`herdr` multiplexer last verified on Omarchy 4.0.2 / Claude Code 2.1.258.
-v1.0 was built on Omarchy 4.0.0.alpha / Claude Code 2.1.241.
+0.3.1 / Claude Code 2.1.284**, terminal `foot`, with and without the `herdr`
+multiplexer (herdr 0.8.2). v1.0 was built on Omarchy 4.0.0.alpha / Claude Code
+2.1.241.
 
 ---
 
@@ -250,13 +250,17 @@ address, and the bar looks the workspace up live from then on. Two traps:
    recorded and the pill lights while any of them shows that workspace.
 2. **Terminal multiplexers.** With [`herdr`](https://herdr.dev) (`foot -e herdr`)
    every pane is a child of `herdr server`, whose parent is *whichever window
-   first launched it*. The tree walk therefore always landed on that first
-   workspace — every finished session showed up under workspace 2. The helper
-   detects the server (an ancestor named `herdr` with `server` in its
-   cmdline, or the listener on `$HERDR_SOCKET_PATH`), finds the **attached
-   clients** via `ss -xp` (peer inodes of the server's unix sockets), and walks
-   each client up to *its* terminal window. A pane shown in several windows
-   records every one of them and alerts wherever they are.
+   first launched it* (`systemd --user` once that window has closed). The
+   tree walk therefore always landed on that first workspace — every
+   finished session showed up under workspace 2. The helper detects the
+   server (an ancestor named `herdr` with `server` in its cmdline, or the
+   listener on `$HERDR_SOCKET_PATH`), finds the **attached clients** via
+   `ss -xp` (peer inodes of the server's unix sockets), and walks each client
+   up to *its* terminal window. Every window attached to the server is
+   recorded and lights its pill: each herdr window has a view of its own, but
+   herdr does not say which window shows which pane, and switching panes
+   inside herdr fires no hook. `tests/herdr.sh` checks this with a real
+   session.
 
    tmux/zellij daemonise their server (parent = init), so the tree walk finds
    nothing and no dot appears; the same socket-peer trick would work for them
@@ -338,6 +342,11 @@ address, and the bar looks the workspace up live from then on. Two traps:
   above 10 has no pill to light.
 - **tmux/zellij** are not resolved (see above); a terminal process with
   windows on **different** workspaces is ambiguous and gets no dot.
+- **Several herdr windows on one herdr server** all light up for a session
+  in any of them, whichever herdr workspace or tab each one shows.
+- **A terminal started from a herdr pane** inherits `$HERDR_SOCKET_PATH`; a
+  session in it lights the pills of that herdr server's windows instead of
+  its own.
 - **Headless `claude -p`** never opens a permission dialog, so it never
   shows yellow; white and green work.
 - **Same-second finish twice.** The acknowledgement deletes "the done/error
@@ -395,15 +404,19 @@ tests the checkout's helper instead of the installed one. None of them needs
 | `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 20 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots of the focused monitor's bar | running bar, `grim`, `magick`, `foot`; two of the workspaces 1–5 that no monitor shows and whose pills show no dot; any number of monitors | 15 s |
 | `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s; every monitor ends on the workspace it showed) | as above, one such workspace, plus `claude` and the installed helper | 40 s |
+| `tests/herdr.sh` | real bar: an interactive Claude session in a `herdr` pane (a herdr session of its own, `wsdots-herdr`) lights the pill of every window attached to herdr's server, not only the window that started it; once that window has closed, the other one alone; `/exit` clears the dot (both windows open directly on workspaces off screen) | as `tests/move.sh`, plus `herdr`, `claude` and the installed helper | 30 s |
 | `tests/hooks.sh` | a real interactive Claude session in a pseudo-terminal: batch with a slow approval, deny with a message, Esc, `/exit` | `claude`, `python3`, a terminal in the shell's ancestry | 45 s |
 | `tests/capture.sh <scenario>` | records a new trace for `tests/replay.sh` from a real interactive Claude session in a pseudo-terminal (seven scenarios); asserts nothing about the helper; costs one short sonnet session | `claude`, `python3` | 20 s – 3 min |
 
 `tests/hooks.sh` has one timing assertion (300 ms) that fails on a heavily
-loaded machine; check `uptime` first. `tests/bar-dots.sh` is the screenshot
-reader the bar tests share; it reads the bar of the monitor that had the
-focus when it was calibrated (`tests/bar-dots.sh 3` prints the dot state of
-pill 3). A failing `tests/replay.sh` names the trace; `tests/fixtures/README.md`
-describes each scenario and which commit made it pass.
+loaded machine; check `uptime` first. `tests/hooks.sh` and `tests/herdr.sh`
+mark their scratch directory as trusted in `~/.claude.json` while they run
+(an interactive session there would ask first) and remove that entry at the
+end. `tests/bar-dots.sh` is the screenshot reader the bar tests share; it
+reads the bar of the monitor that had the focus when it was calibrated
+(`tests/bar-dots.sh 3` prints the dot state of pill 3). A failing
+`tests/replay.sh` names the trace; `tests/fixtures/README.md` describes each
+scenario and which commit made it pass.
 
 ## Versions
 

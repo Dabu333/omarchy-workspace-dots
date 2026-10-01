@@ -32,7 +32,7 @@ ten hook events in `hooks/claude-hooks.json` (`UserPromptSubmit`,
 `Notification`, `Stop`, `StopFailure`, `PostCompact`, `SessionEnd`; check
 with `grep -c PostToolUseFailure "$(readlink -f "$(command -v claude)")"` if
 in doubt). Verified on Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell 0.3.1 /
-Claude Code 2.1.284.
+Claude Code 2.1.284, with and without herdr 0.8.2.
 
 ## 2. Install
 
@@ -85,6 +85,10 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    ```bash
    tests/move.sh && tests/multi.sh
    ```
+   If the user runs `herdr`, also `tests/herdr.sh`: a herdr session of its
+   own in two windows that open directly on workspaces off screen, and one
+   short interactive Claude session (sonnet) in it, prompted through herdr's
+   CLI. It needs the same two free pills as `tests/move.sh`.
    Without `grim`/`magick`, seed a record from the user's terminal instead
    and look at the bar (`grim -g "$(hyprctl -j monitors | jq -r '.[] | select(.focused) | "\(.x),\(.y) 600x44"')" -s 3 /tmp/bar.png`, or ask):
    ```bash
@@ -186,7 +190,12 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **Multiplexers.** If the ancestry shows `herdr server` (or the claude env has
   `HERDR_ENV=1`), the plain tree walk resolves to the workspace of the window
   that *first* started the server — wrong for every other window. The shipped
-  helper handles herdr via `ss -xp` socket peers. tmux/zellij are **not**
+  helper handles herdr via `ss -xp` socket peers and records every window
+  attached to the server: herdr 0.8.2 gives each window a view of its own but
+  does not say which one shows the pane (`tests/herdr.sh` checks this with a
+  real session). A process outside herdr that inherited `HERDR_SOCKET_PATH`
+  (a terminal started from a herdr pane) is recorded on the herdr windows
+  instead of its own; `tests/lib.sh` unsets it. tmux/zellij are **not**
   handled (server is reparented to init); if the user runs those, extend
   `herdr_client_windows` with the same peer-inode approach against the
   tmux/zellij server pid and tell the user it is new, untested code.

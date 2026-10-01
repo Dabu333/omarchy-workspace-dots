@@ -46,28 +46,16 @@ POLLER=""; DRV=""
 cleanup() {
   [ -n "$DRV" ] && kill -0 "$DRV" 2>/dev/null && { echo quit >"$FIFO"; sleep 1; kill "$DRV" 2>/dev/null; }
   [ -n "$POLLER" ] && kill "$POLLER" 2>/dev/null
-  untrust
+  claude_untrust "$PROJ"
   rm -rf "$PROJ" "$SINK" "$RLOG" "$PLOG" "$FIFO"
   scratch_state_cleanup
 }
 trap cleanup EXIT
 
 # --- scratch project --------------------------------------------------------
-# A fresh directory would show the trust dialog; the flag lives in
-# ~/.claude.json. Set it for the scratch path only and remove it on exit.
-CJ="$HOME/.claude.json"
-trust() {
-  local tmp; tmp=$(mktemp)
-  jq --arg p "$PROJ" '.projects[$p] = ((.projects[$p] // {}) + {hasTrustDialogAccepted: true})' "$CJ" >"$tmp" && cat "$tmp" >"$CJ"
-  rm -f "$tmp"
-}
-untrust() {
-  local tmp; tmp=$(mktemp)
-  [ -f "$CJ" ] && jq --arg p "$PROJ" 'del(.projects[$p])' "$CJ" >"$tmp" && cat "$tmp" >"$CJ"
-  rm -f "$tmp"
-}
+# Trusted for the session's lifetime only (claude_trust, removed on exit).
 rm -rf "$PROJ"; mkdir -p "$PROJ/.claude/hooks" "$PROJ/ask" "$PROJ/free"
-trust
+claude_trust "$PROJ"
 A="$PROJ/ask/a.txt"; B="$PROJ/free/b.txt"
 echo "x marks the spot" >"$A"
 echo "x marks the spot" >"$B"
