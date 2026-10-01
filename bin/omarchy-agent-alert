@@ -34,10 +34,13 @@
 #   PermissionRequest                    -> input, tool = fp (always overwritten)
 #   Notification (only when not fresh)   -> wanted types: input, tool kept;
 #                                           idle_prompt: running/input -> done
+#                                           unless bg is non-empty
 #   PostToolUse / PostToolUseFailure     -> sub: running unless stored input;
 #                                           main: keep when stored input has a
 #                                           different non-empty fp, else running
-#   Stop                                 -> done (ignored with stop_hook_active)
+#   Stop                                 -> done; running while background
+#                                           tasks run, bg = their ids (ignored
+#                                           with stop_hook_active)
 #   StopFailure                          -> error
 #   PostCompact                          -> manual: clear; auto: running
 #   SessionEnd                           -> clear
@@ -45,22 +48,26 @@
 # Every guard is evaluated inside the locked read-modify-write against the
 # file as it is at that moment, so racing hook processes cannot apply a
 # stale decision. Before that, set_state takes one unlocked look at the
-# stored record (current()): when it already holds the state and prompt
-# fingerprint the event would write, the event changes nothing and the
-# helper exits without asking the compositor or touching the file (the
-# common case: PreToolUse/PostToolUse pairs of a running turn). Only the
+# stored record (current()): when it already holds the state, prompt
+# fingerprint and background list the event would write, the event changes
+# nothing and the helper exits without asking the compositor or touching the
+# file (the common case: PreToolUse/PostToolUse pairs of a running turn,
+# including those of background subagents). Only the
 # timestamp would differ, and that is refreshed at least hourly so the TTL
 # below cannot expire a live, silent session. A stale look can only ever
 # skip an event whose record a racing writer is replacing anyway; the write
 # path itself never trusts it.
 #
 # One record per session, keyed by session id:
-#   {"state","at","pid","ws":[..],"win":["5621ad8e6510",..],"tool":"<fp>|"}
+#   {"state","at","pid","ws":[..],"win":["5621ad8e6510",..],"tool":"<fp>|",
+#    "bg":["<task id>",..]}
 # `win` holds the terminal window address(es) in Quickshell's format
 # (lower-case hex, no 0x). The bar maps them to workspaces live, so a moved
 # window takes its dot along and a closed window loses it without any hook
 # event. `ws` is the workspace list at the time of writing and is used by the
-# bar only when `win` is empty.
+# bar only when `win` is empty. `bg` holds the ids of the background tasks
+# (subagents and shells) the last Stop reported running; only Stop sets it,
+# every other write keeps it.
 #
 # A failing hook must never disturb a session, so every path exits 0.
 
@@ -79,7 +86,9 @@ NOW=$(date +%s)
 # quota_auto_resume_* variants) must not light the bar.
 # idle_prompt is handled separately: 60 s of silence after an interrupted
 # turn (Esc, plain deny — neither fires Stop) is the only signal that the
-# turn is over, so it corrects running/input to done.
+# turn is over, so it corrects running/input to done. Claude Code also sends
+# it 60 s after a Stop that left background tasks running; while those run
+# (bg), it is ignored.
 WANTED_NOTIFICATIONS="permission_prompt agent_needs_input elicitation_dialog elicitation_url_dialog"
 
 command -v jq >/dev/null 2>&1 || exit 0
@@ -286,39 +295,43 @@ mutate() {
 }
 
 # The stored record of session $1, read once without the lock, as one line
-# of four fields separated by the unit separator (0x1f, which `read` never
-# collapses the way it does whitespace): state, tool, at, and the value
-# tool-expr $3 would give for the "tool" field (evaluated against that record
-# as $r and $2 as $fp). Prints nothing when there is no record or the file is
+# of five fields separated by the unit separator (0x1f, which `read` never
+# collapses the way it does whitespace): state, tool, at, the value tool-expr
+# $3 would give for the "tool" field (evaluated against that record as $r and
+# $2 as $fp), and whether the "bg" field stays as it is with $4 (a new list,
+# or null to keep it). Prints nothing when there is no record or the file is
 # unreadable.
 US=$'\x1f'
 current() {
-  jq -r --arg sid "$1" --arg fp "$2" \
+  jq -r --arg sid "$1" --arg fp "$2" --argjson bg "$4" \
     "(.sessions[\$sid] // null) as \$r | select(\$r != null)
-     | [\$r.state, (\$r.tool // \"\"), (\$r.at // 0), ($3)] | map(tostring) | join(\"\\u001f\")" \
+     | [\$r.state, (\$r.tool // \"\"), (\$r.at // 0), ($3), (\$bg == null or \$bg == (\$r.bg // []))]
+     | map(tostring) | join(\"\\u001f\")" \
     "$FILE" 2>/dev/null
 }
 # How long a record may sit unchanged before an identical event refreshes
 # its timestamp anyway (keeps the TTL prune away from a live session).
 REFRESH=3600
 
-# Record $1 for this session: set_state <state> <tool-expr> [guard]
+# Record $1 for this session: set_state <state> <tool-expr> [guard] [bg]
 #   tool-expr  jq expression for the new "tool" field: $fp, "", or ($r.tool // "")
 #   guard      jq boolean over $r (the stored record or null), $at (now), $fp,
 #              $sub; the record is written only when it holds. Default true.
+#   bg         JSON array for the new "bg" field (only Stop passes one);
+#              default null keeps the stored list.
 # Always written when the guard holds, even when its workspace is focused:
 # the dot is a status light, not only an alert.
 set_state() {
-  local state=$1 toolexpr=${2:-'""'} guard=${3:-true} sid wsjson winjson fp
-  local cur_state cur_tool cur_at new_tool
+  local state=$1 toolexpr=${2:-'""'} guard=${3:-true} bg=${4:-null} sid wsjson winjson fp
+  local cur_state cur_tool cur_at new_tool same_bg
   sid=$(field session_id)
   [ -n "$sid" ] || return 0
   fp=$(fingerprint)
 
   # Fast path (see header): nothing to do when the record already says this.
   # Whether the guard would hold or not, the outcome is the same record.
-  IFS=$US read -r cur_state cur_tool cur_at new_tool < <(current "$sid" "$fp" "$toolexpr")
-  if [ "$cur_state" = "$state" ] && [ "$cur_tool" = "$new_tool" ] &&
+  IFS=$US read -r cur_state cur_tool cur_at new_tool same_bg < <(current "$sid" "$fp" "$toolexpr" "$bg")
+  if [ "$cur_state" = "$state" ] && [ "$cur_tool" = "$new_tool" ] && [ "$same_bg" = true ] &&
     [ "${cur_at:-0}" -eq "${cur_at:-0}" ] 2>/dev/null && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
     return 0
   fi
@@ -331,11 +344,12 @@ set_state() {
 
   mutate "(.sessions[\$sid] // null) as \$r
     | if ($guard) then
-        .sessions[\$sid] = {state: \$st, at: \$at, pid: \$pid, ws: \$wss, win: \$wins, tool: ($toolexpr)}
+        .sessions[\$sid] = {state: \$st, at: \$at, pid: \$pid, ws: \$wss, win: \$wins, tool: ($toolexpr),
+                            bg: (\$bg // \$r.bg // [])}
       else . end" \
     --arg sid "$sid" --arg st "$state" --arg fp "$fp" --argjson sub "$IS_SUB" \
     --argjson wss "$wsjson" --argjson wins "$winjson" \
-    --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}"
+    --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}" --argjson bg "$bg"
 }
 
 # jq fragments shared by the guards.
@@ -398,7 +412,9 @@ input)
     set_state input '$fp'
   elif [ "$ntype" = idle_prompt ]; then
     # 60 s of silence after a turn that ended without Stop (Esc, plain deny).
-    set_state done '""' "$NOT_FRESH and \$r != null and (\$r.state == \"running\" or \$r.state == \"input\")"
+    # Background tasks still running (bg) keep the session working.
+    set_state done '""' "$NOT_FRESH and \$r != null and (\$r.state == \"running\" or \$r.state == \"input\")
+      and ((\$r.bg // []) | length) == 0"
   elif grep -qw -- "$ntype" <<<"$WANTED_NOTIFICATIONS"; then
     # Belt and braces: settings.json already carries a matcher, but filtering
     # here too means a matcher that changes shape cannot start false-alerting.
@@ -412,7 +428,18 @@ done)
   # Stop fires on the auto-compact boundary too. That continuation is not a
   # finished turn, and nothing would clear the badge it left behind.
   [ "$(field stop_hook_active)" = "true" ] && exit 0
-  set_state done
+  # The turn is over, but what it started in the background may still run:
+  # background_tasks lists running subagents and background shells. While
+  # any runs the session is working. Each that ends on its own hands back a
+  # turn whose Stop carries the new list (a shell stopped from /tasks does
+  # not; it stays listed in bg until the next Stop).
+  bg=$(jq -c '[.background_tasks[]? | objects | select(.status == "running") | .id | tostring] | unique' \
+    <<<"$payload" 2>/dev/null)
+  if [ -z "$bg" ] || [ "$bg" = '[]' ]; then
+    set_state done '""' true '[]'
+  else
+    set_state running '""' true "$bg"
+  fi
   ;;
 error)
   set_state error

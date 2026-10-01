@@ -110,10 +110,24 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **`Stop` does not fire on Esc or a plain deny.** `idle_prompt` (60 s of
   silence, in the `Notification` matcher and in the helper) is the only
   correction: it turns a running/input record into done. It is guarded: a
-  record younger than 2 s is left alone, and done/error are never touched.
-  Every other `Notification` type is guarded the same way (they are sent
-  ≥ 6 s after the dialog opened and are fire-and-forget, so a late one can
-  land after the answer).
+  record younger than 2 s is left alone, done/error are never touched, and
+  neither is a record whose `bg` is non-empty (next trap). Every other
+  `Notification` type is guarded the same way (they are sent ≥ 6 s after the
+  dialog opened and are fire-and-forget, so a late one can land after the
+  answer).
+- **`Stop` is not "finished" while background tasks run.** Its payload
+  carries `background_tasks`: `[{id, type: "subagent"|"shell", status:
+  "running", …}]`, or `[]`. Non-empty → the helper writes `running` and keeps
+  the ids in `bg`; Claude Code sends `idle_prompt` 60 s after that `Stop` even
+  while agents work, so `idle_prompt` must ignore such a record. Only `Stop`
+  sets `bg`; every other write carries it over, and the fast path compares it
+  too, or a `Stop` that changes only `bg` is skipped. A task that ends on its
+  own hands back a turn (`UserPromptSubmit` whose prompt starts with
+  `<task-notification>`), and that turn's `Stop` brings the new list. An
+  agent stopped from `/tasks` does the same (`<status>killed</status>`, and
+  no `SubagentStop`). A shell stopped from `/tasks` fires nothing at all.
+  Background shells count as work by the owner's choice; to exclude them,
+  filter `type == "subagent"` in the `done` branch.
 - **`clear --sid S --at T` removes exactly one done/error record.** The
   widget calls it once the workspace showing S left the screen; a
   `running`/`input` of another session on that workspace, and S finishing

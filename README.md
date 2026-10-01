@@ -6,9 +6,9 @@ workspace too.
 
 | Dot | Meaning | Colour | Pulse | Goes away when |
 |---|---|---|---|---|
-| **white** | Claude is **working** | bar `foreground` (theme text colour) | slow (700 ms) | the next state change (done / input / error / session end) |
+| **white** | Claude is **working** — on its turn, or on background subagents and shells that turn started | bar `foreground` (theme text colour) | slow (700 ms) | the next state change (done / input / error / session end). A turn that ends while its background work still runs stays white until the last of it has reported back |
 | **yellow** | Claude **needs you** — permission prompt, question, plan approval, elicitation | theme `colors.toml` `yellow` (fallback `#e0af68`) | fast (350 ms) | Claude actually gets your answer. **Approve** → white as soon as the approved tool finishes (at once for quick tools; a long command stays yellow until it ends). **Deny and tell Claude what to do** → white on its next tool call, green if it only replies. **Plain deny or Esc** → yellow until you type the next prompt (→ white) or Claude has sat idle for 60 s (→ green). **Never** by just visiting the workspace |
-| **green** | Claude **finished** its turn | theme `colors.toml` `green` (fallback `#9ece6a`) | none | its workspace has been on screen and then **leaves** it |
+| **green** | Claude **finished** its turn, and nothing it started in the background still runs | theme `colors.toml` `green` (fallback `#9ece6a`) | none | its workspace has been on screen and then **leaves** it |
 | **red** | the turn **failed** (API error, rate limit, network, crash) | `bar.urgent` | none | same as green |
 
 Tool failures are not errors here — Claude handles those itself and stays
@@ -38,6 +38,10 @@ The bar maps those addresses to workspaces live:
   another monitor acknowledges nothing; a special workspace (scratchpad)
   covers a monitor without replacing its workspace, so toggling it neither
   acknowledges nor swallows anything.
+- **Background work counts as working.** A session whose turn ended while
+  background subagents or shells it started still run stays white, so
+  leaving its workspace acknowledges nothing. It turns green once the last
+  of them has reported back and Claude's reply to that has ended.
 - **The dot follows a moved window.** Move the terminal to another workspace
   (keyboard, mouse, dispatcher) and the dot moves with it, with no hook event
   in between.
@@ -109,14 +113,16 @@ window and Hyprland workspace the calling session lives in**, and keeps one
 record per session in `~/.local/state/omarchy/agent-alerts.json`:
 
 ```json
-{ "sessions": { "<session_id>": { "state": "input", "at": 1787593564, "pid": 181345, "ws": [5], "win": ["5621ad8e6510"], "tool": "3f2a9c1d8e7b6a50" } } }
+{ "sessions": { "<session_id>": { "state": "input", "at": 1787593564, "pid": 181345, "ws": [5], "win": ["5621ad8e6510"], "tool": "3f2a9c1d8e7b6a50", "bg": [] } } }
 ```
 
 `win` is the terminal window address as Quickshell reports it (lower-case
 hex, no `0x`); `ws` is the workspace at the time of writing and is used only
 when `win` is empty. `tool` is a fingerprint of the tool call whose prompt is
 open (`sha1(tool_name, tool_input)`, 16 hex chars; for `AskUserQuestion`,
-`tool_input` minus `answers` and `annotations`), empty otherwise.
+`tool_input` minus `answers` and `annotations`), empty otherwise. `bg` holds
+the ids of the background subagents and shells that the last `Stop`
+reported still running, empty otherwise; only `Stop` changes it.
 
 Subcommands: `running`, `input`, `done`, `error`, `clear`, and
 `clear --sid S --at T` (the bar's acknowledgement: deletes session S only if
@@ -167,8 +173,8 @@ runs → `PostToolUse` or `PostToolUseFailure`. On a deny nothing else fires.
 | `PostToolUse` | `running` | the tool finished. When the stored prompt has this tool's fingerprint, or none, this is the **approval signal**: yellow → white |
 | `PostToolUseFailure` | `running` | same, for an approved tool that then failed |
 | `PermissionRequest` | `input` | the permission dialog is about to open: the immediate yellow. Stores the tool fingerprint (no stdout → normal prompting continues) |
-| `Notification` (matcher `permission_prompt\|agent_needs_input\|elicitation_dialog\|elicitation_url_dialog\|idle_prompt`) | `input` | the 6 s-late backup for prompts and the only signal for elicitation dialogs; `idle_prompt` (60 s of silence) turns a white/yellow record **green**, because Esc and a plain deny end a turn without `Stop`. Every notification is ignored when the record changed less than 2 s ago (late news about a prompt that was just answered) |
-| `Stop` | `done` | turn finished (ignored with `stop_hook_active`, the auto-compact boundary) |
+| `Notification` (matcher `permission_prompt\|agent_needs_input\|elicitation_dialog\|elicitation_url_dialog\|idle_prompt`) | `input` | the 6 s-late backup for prompts and the only signal for elicitation dialogs; `idle_prompt` (60 s of silence) turns a white/yellow record **green**, because Esc and a plain deny end a turn without `Stop`; it is ignored while background tasks run (`bg` non-empty), since Claude Code sends it 60 s after `Stop` even then. Every notification is ignored when the record changed less than 2 s ago (late news about a prompt that was just answered) |
+| `Stop` | `done` | turn finished (ignored with `stop_hook_active`, the auto-compact boundary). Its `background_tasks` lists the subagents and background shells still running; while any runs the helper writes `running` instead and keeps their ids in `bg`. Each that ends on its own, and an agent you stop from `/tasks`, hands a turn back to Claude, and that turn's `Stop` brings the new list |
 | `StopFailure` | `error` | turn failed |
 | `PostCompact` | `running` | after an **auto**-compact the agent carries on; the helper reads `trigger` and turns a **manual** `/compact` into `clear` |
 | `SessionEnd` | `clear` | session gone — `/exit`, and closing the terminal (SIGHUP) |
@@ -297,6 +303,16 @@ address, and the bar looks the workspace up live from then on. Two traps:
 - **`idle_prompt` is a 60 s guess.** After an Esc the dot turns green only
   when Claude Code reports idleness; the threshold is Claude Code's, not
   ours.
+- **Background shells count as work.** A dev server started with
+  `run_in_background`, or a `Monitor`, keeps the dot white for as long as it
+  runs; no turn in that time shows green.
+- **A background shell stopped from `/tasks`** fires no hook. The dot stays
+  white until your next turn ends or the session ends. A shell that ends on
+  its own, and an agent stopped from `/tasks`, hand a turn back to Claude and
+  release the white within seconds.
+- **Background tasks need `background_tasks` in the `Stop` payload**
+  (verified on Claude Code 2.1.284). Without it the dot turns green at the
+  end of the turn while background agents still work, as before.
 
 ## Troubleshooting
 
@@ -324,7 +340,7 @@ tests the checkout's helper instead of the installed one. None of them needs
 | Script | What it checks | Needs | Time |
 |---|---|---|---|
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
-| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
+| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, compact, acknowledgement, prune, fast path) | any terminal | 10 s |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 5 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots | running bar, `grim`, `magick`, `foot`; two free workspaces | 15 s |
 | `tests/multi.sh` | real bar: most pressing state wins, three headless `claude -p` sessions in one window, per-session acknowledgement (moves your focus away and back for ~1 s) | as above plus `claude` and the installed helper | 40 s |

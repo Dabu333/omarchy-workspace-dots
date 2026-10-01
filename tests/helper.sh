@@ -166,6 +166,53 @@ expect done "" "Stop"
 hook error "$(ev StopFailure '{"error":"rate_limit"}')"
 expect error "" "StopFailure"
 
+# 9b. background tasks: Stop lists what the turn left running
+# (background_tasks; subagents and shells both count). While anything runs
+# the session is working: white, kept through other writes, and idle_prompt
+# (sent 60 s after that Stop even while they run) must not turn it green
+BA='{"id":"a1","type":"subagent","status":"running","description":"Agent A","agent_type":"general-purpose"}'
+BB='{"id":"a2","type":"subagent","status":"running","description":"Agent B","agent_type":"general-purpose"}'
+BS='{"id":"b1","type":"shell","status":"running","description":"Wait 300 seconds","command":"sleep 300","agent_type":null}'
+stop_bg() { jq -nc '{stop_hook_active: false, background_tasks: $ARGS.positional}' --jsonargs "$@"; }   # stop_bg [task...]
+expect_bg() { # expect_bg <json> <what>
+  local rec
+  rec=$(record "$S")
+  [ "$(jq -c .bg <<<"$rec")" = "$1" ] || fail "$2: expected bg $1, got $rec"
+  ok "$2 -> bg $1"
+}
+reset
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop "$(stop_bg "$BA" "$BB")")"
+expect running "" "Stop while two background subagents run"
+expect_bg '["a1","a2"]' "Stop on a running record stores the ids (past the fast path)"
+age "$S" 60
+hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
+expect running "" "idle_prompt while they run"
+"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+expect running "" "the bar's acknowledgement while they run"
+hook input "$(ev PermissionRequest "$X")"
+hook running "$(ev UserPromptSubmit '{"prompt":"<task-notification>\n<task-id>a1</task-id>"}')"
+expect_bg '["a1","a2"]' "writes other than Stop keep the ids"
+hook done "$(ev Stop "$(stop_bg "$BB")")"
+expect running "" "A's hand-back turn ends while B runs"
+expect_bg '["a2"]' "the hand-back Stop replaces the ids"
+age "$S" 60
+hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
+expect running "" "idle_prompt while B runs"
+hook running "$(ev UserPromptSubmit '{"prompt":"<task-notification>\n<task-id>a2</task-id>"}')"
+hook done "$(ev Stop "$(stop_bg)")"
+expect done "" "the last hand-back turn ends"
+expect_bg '[]' "nothing runs"
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop "$(stop_bg "$BS")")"
+expect running "" "Stop while a background shell runs"
+expect_bg '["b1"]' "a shell counts"
+hook done "$(ev Stop "$(stop_bg "$(jq -c '.status = "completed"' <<<"$BA")")")"
+expect done "" "Stop listing only a task that no longer runs"
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop '{"background_tasks":"garbage"}')"
+expect done "" "Stop with a malformed background_tasks"
+
 # 10. PostCompact
 hook running "$(ev PostCompact '{"trigger":"auto"}')"
 expect running "" "PostCompact auto"
