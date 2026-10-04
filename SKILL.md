@@ -241,6 +241,14 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   from the helper: herdr plays the same two sounds itself.
   `AGENT_ALERT_SOUND=off` mutes the helper; `tests/lib.sh` exports it, so no
   test rings on the user's machine.
+- **Never test the players with `paplay --volume=0`.** WirePlumber keeps one
+  volume per program (`Output/Audio:application.name:paplay` in
+  `~/.local/state/wireplumber/stream-properties`) and gives it to every later
+  `paplay` stream: from then on the helper's sounds and herdr's play at 0 %,
+  and `paplay` still exits 0. v1.2.0's build did this; the owner's check by
+  ear found it. A silent test goes through `AGENT_ALERT_PLAYER`
+  (`tests/helper.sh`); `pactl list sink-inputs` while a sound plays shows the
+  volume it plays at. Repair: README, Troubleshooting, the row after "No sound".
 - **The helper runs on every `PreToolUse`/`PostToolUse`.** Its fast path
   answers an unchanged record from one unlocked `jq` read; every guard is
   re-evaluated inside the `flock -w 1` write. Keep hooks synchronous — an
