@@ -623,4 +623,24 @@ printf '{}' | "$WSDOTS_HELPER" bogus || fail "unknown subcommand exited non-zero
 [ -z "$(ls "$(dirname "$WSDOTS_STATE")"/.agent-alerts.* 2>/dev/null)" ] || fail "temp files left behind"
 ok "garbage, unknown subcommand, empty stdin all exit 0; no temp files"
 
+# 16. a prompt starts few programs: a hook's time is almost all process
+# starts (SKILL.md, "Every process start counts"). Logging wrappers in front
+# of PATH count what the helper starts for a PermissionRequest that turns a
+# running record yellow; the client-map seam keeps hyprctl out of it.
+reset
+hook running "$(ev UserPromptSubmit)"
+CW=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-count.XXXXXX")
+for c in awk cat cmp cut date flock grep jq mkdir mktemp mv rm sha1sum sort ss tr; do
+  real=$(command -v "$c") || continue
+  printf '#!/bin/sh\necho %s >>"%s/log"\nexec "%s" "$@"\n' "$c" "$CW" "$real" >"$CW/$c"
+  chmod +x "$CW/$c"
+done
+jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev PermissionRequest "$X")" | PATH="$CW:$PATH" "$WSDOTS_HELPER" input
+n=$(wc -l <"$CW/log")
+used=$(sort "$CW/log" | uniq -c | awk '{ printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1 }')
+rm -rf "$CW"
+state_is input || fail "the counted PermissionRequest did not turn the record yellow: $(record "$S")"
+[ "$n" -le 9 ] || fail "a PermissionRequest started $n programs ($used); at most 9 expected"
+ok "a PermissionRequest starts $n programs ($used)"
+
 echo "PASS: tests/helper.sh"

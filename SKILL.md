@@ -262,8 +262,9 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   its 300 ms assertion under load. Now one `jq` reads every field (`P_*`),
   the walk uses `read`/`mapfile`, and the `ws`/`win` arrays are built in
   bash: 11 programs, 86 ms. Do not add a process per field or per ancestor;
-  count with logging wrappers in front of `PATH`, time with
-  `$EPOCHREALTIME` around a crafted PermissionRequest. `NOW` stays
+  `tests/helper.sh` case 16 counts them with logging wrappers in front of
+  `PATH` and fails above 9 (its client-map seam leaves out `hyprctl` and its
+  `jq`); time with `$EPOCHREALTIME` around a crafted PermissionRequest. `NOW` stays
   `$(date +%s)`, not `$EPOCHSECONDS`: `tests/replay.sh` hands each event's
   second in through a `date` shim.
 - `omarchy plugin clone` derives the id from `$USER` → `<user>.workspaces`;
