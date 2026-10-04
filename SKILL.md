@@ -230,7 +230,10 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **The Quickshell FileView watches the state directory** — keep the flock
   file out of it (it is in `$XDG_RUNTIME_DIR`). Write to a temporary file
   and `mv` it into place, and skip the `mv` when the JSON is unchanged, so
-  the widget is not woken.
+  the widget is not woken. The temporary file is created under `umask 077`:
+  the state file stays mode 600, as `install.sh` writes it and §3 checks
+  (a plain redirection under the usual umask 022 made it 644 in c856903;
+  `tests/helper.sh` case 17).
 - **Sound: one per state change, played detached.** After the locked write,
   `set_state` compares the session's state before and after it
   (`MUTATE_BEFORE`/`MUTATE_AFTER`, set only when the file was replaced) and
@@ -261,12 +264,24 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   programs and took 243 ms (median, load ~4), so `tests/hooks.sh` failed
   its 300 ms assertion under load. Now one `jq` reads every field (`P_*`),
   the walk uses `read`/`mapfile`, and the `ws`/`win` arrays are built in
-  bash: 11 programs, 86 ms. Do not add a process per field or per ancestor;
-  `tests/helper.sh` case 16 counts them with logging wrappers in front of
-  `PATH` and fails above 9 (its client-map seam leaves out `hyprctl` and its
-  `jq`); time with `$EPOCHREALTIME` around a crafted PermissionRequest. `NOW` stays
-  `$(date +%s)`, not `$EPOCHSECONDS`: `tests/replay.sh` hands each event's
-  second in through a `date` shim.
+  bash: 11 programs up to the write, 86 ms (a change that rings starts `jq`
+  and `setsid` after it). Do not add a process per field or per ancestor;
+  `tests/helper.sh` case 16 counts the starts of the programs on its list
+  (all that this path calls today; a new one must join the list) with
+  logging wrappers in front of `PATH` and fails above 9 (its client-map seam
+  leaves out `hyprctl` and its `jq`); time with `$EPOCHREALTIME` around a
+  crafted PermissionRequest. `NOW` stays `$(date +%s)`, not
+  `$EPOCHSECONDS`: `tests/replay.sh` hands each event's second in through a
+  `date` shim.
+- **No pattern removal across the payload.** `${var#*x}` and `${var%%x*}`
+  try the pattern at every position, so their time grows with the square of
+  the text before `x`: with `x` 200 KB in, 65 s and 2.9 s (bash 5.3, load
+  ~9; `[[ $var == *x* ]]` took 8 ms). c856903 split the payload's fields
+  with `${fields#*$US}`: a 100 KB Write took 17 s, past the hooks' 10 s, and
+  its yellow was never written. `mapfile -d` splits in one pass (a 724 KB
+  Write in 830 ms at load ~10, `tests/helper.sh` case 17). `timeout`'s
+  SIGTERM does not cut such an operation short either: bash holds it back
+  until the operation ends.
 - `omarchy plugin clone` derives the id from `$USER` → `<user>.workspaces`;
   `moduleName: "omarchy.workspaces"` inside the QML stays as-is (`clonedFrom`
   routes IPC).

@@ -519,12 +519,16 @@ else
   note "(no python3, ss or setsid; herdr's socket skipped)"
 fi
 
-# 13. a dead pid is pruned on the next write
+# 13. a dead pid is pruned on the next write; a record that is not an object
+# is neither pruned nor allowed to reset the file (c856903 lost every record)
 mkdir -p "$(dirname "$WSDOTS_STATE")"
-echo '{"sessions":{"dead":{"state":"running","at":'"$(date +%s)"',"pid":4194304,"ws":[1],"win":[],"tool":""}}}' >"$WSDOTS_STATE"
+echo '{"sessions":{"dead":{"state":"running","at":'"$(date +%s)"',"pid":4194304,"ws":[1],"win":[],"tool":""},"junk":5,"live":{"state":"done","at":'"$(date +%s)"',"pid":null,"ws":[1],"win":[],"tool":""}}}' >"$WSDOTS_STATE"
 hook running "$(ev UserPromptSubmit)"
 [ -z "$(record dead)" ] || fail "dead pid not pruned"
-ok "dead pid pruned on the next write"
+[ "$(jq -c '.sessions.junk' "$WSDOTS_STATE")" = 5 ] || fail "the record that is not an object is gone: $(jq -c . "$WSDOTS_STATE")"
+has_record live || fail "a record that is not an object cost the live one its record: $(jq -c . "$WSDOTS_STATE")"
+state_is running || fail "no write next to a record that is not an object: $(jq -c . "$WSDOTS_STATE")"
+ok "dead pid pruned on the next write; a record that is not an object and the live one stay"
 
 # 14. real window resolution (no seam), when this shell sits in a Hyprland window
 reset
@@ -625,8 +629,10 @@ ok "garbage, unknown subcommand, empty stdin all exit 0; no temp files"
 
 # 16. a prompt starts few programs: a hook's time is almost all process
 # starts (SKILL.md, "Every process start counts"). Logging wrappers in front
-# of PATH count what the helper starts for a PermissionRequest that turns a
-# running record yellow; the client-map seam keeps hyprctl out of it.
+# of PATH count the starts of the programs in the list below, which are all
+# that a PermissionRequest turning a running record yellow calls with the
+# sound off and the client-map seam (no hyprctl); a program the helper
+# starts that is not on the list goes uncounted, so add new ones to it.
 reset
 hook running "$(ev UserPromptSubmit)"
 CW=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-count.XXXXXX")
@@ -642,5 +648,31 @@ rm -rf "$CW"
 state_is input || fail "the counted PermissionRequest did not turn the record yellow: $(record "$S")"
 [ "$n" -le 9 ] || fail "a PermissionRequest started $n programs ($used); at most 9 expected"
 ok "a PermissionRequest starts $n programs ($used)"
+
+# 17. a large payload, under the usual umask. Splitting the payload's fields
+# with ${fields#*$US} grew with the square of the payload: a 100 KB Write
+# took 17 s, past the hooks' 10 s timeout, and yellow was never written
+# (c856903). The helper runs under the hooks' 10 s, killed with SIGKILL
+# (bash holds a SIGTERM back until such a string operation ends), so such a
+# helper fails here after 10 s; the 3 s limit is generous for load. The
+# state file keeps mode 600, as install.sh writes it.
+reset
+umask 022
+hook running "$(ev UserPromptSubmit)"
+BIG=$(jq -nc --rawfile c <(yes 'lorem ipsum dolor sit amet, äöü' | head -c 786432) \
+  '{tool_name: "Write", tool_input: {file_path: "/tmp/wsdots-big.txt", content: $c}, tool_use_id: "toolu_big"}')
+kb=$(( ${#BIG} / 1024 ))
+t0=$EPOCHREALTIME
+jq -c --arg s "$S" '. + {session_id: $s, hook_event_name: "PermissionRequest"}' <<<"$BIG" |
+  timeout -s KILL 10 "$WSDOTS_HELPER" input
+rc=$?
+ms=$(( (${EPOCHREALTIME/./} - ${t0/./}) / 1000 ))
+[ "$rc" -eq 0 ] || fail "a PermissionRequest for a Write of $kb KB: the helper exited $rc after $ms ms (137: killed after 10 s, the hooks' timeout)"
+expect input "$(fp "$BIG")" "a PermissionRequest for a Write of $kb KB"
+[ "$ms" -lt 3000 ] || fail "the $kb KB PermissionRequest took $ms ms; under 3000 expected"
+ok "  in $ms ms"
+[ "$(stat -c %a "$WSDOTS_STATE")" = 600 ] ||
+  fail "the state file is mode $(stat -c %a "$WSDOTS_STATE") after a write under umask 022; 600 expected"
+ok "the state file stays mode 600"
 
 echo "PASS: tests/helper.sh"

@@ -129,13 +129,16 @@ payload=""
 [ -t 0 ] || payload=$(cat)
 [ -n "$payload" ] || payload='{}'
 
-# The payload fields the events read, from one jq run: a hook's time goes
-# almost entirely into starting processes, so the helper starts as few as it
-# can. jq joins the fields with the unit separator US (0x1f) and removes it
-# from the strings (a bash variable cannot hold the NUL that would be the
-# natural separator); bash splits them with string operations, which stay
-# fast for a large payload, where `read` from a pipe goes byte by byte. Each
-# string field is `.[key] // "" | tostring`. Besides them:
+# The payload fields the events read, from one jq run (a hand-back's task ids
+# take a second, see UserPromptSubmit): a hook's time goes almost entirely
+# into starting processes, so the helper starts as few as it can. jq joins
+# the fields with the unit separator US (0x1f) and removes it from the
+# strings (a bash variable cannot hold the NUL that would be the natural
+# separator); mapfile splits them in one pass. Never a pattern removal such
+# as ${fields#*"$US"} on them: bash tries the pattern at every position, so
+# its time grows with the square of the text it skips, and a 100 KB Write
+# took 17 s, past the hooks' 10 s timeout. Each string field is
+# `.[key] // "" | tostring`. Besides them:
 #   P_PROMPT_HEAD  the prompt's first 64 characters, enough for every prefix
 #                  in HANDBACK_PREFIXES
 #   P_CALL         the fingerprint's input (see header) as compact JSON,
@@ -154,12 +157,11 @@ fields=$(jq -c -j 'def f($k): .[$k] // "" | tostring | gsub("\u001f"; "");
                     then .tool_input | del(.answers, .annotations) else .tool_input end)]) // ""), "\u001f",
   ([.background_tasks[]? | objects | select(.status == "running") | .id | tostring] | unique)' \
   <<<"$payload" 2>/dev/null)
-P=()
-fields+=$US
-while [ -n "$fields" ]; do
-  P+=("${fields%%"$US"*}")
-  fields=${fields#*"$US"}
-done
+# bash reads a here-string of up to 64 KiB from a pipe, byte by byte (about
+# 80 ms at the worst), a larger one from a temporary file; the newline it adds
+# ends up in the last field (P_BG).
+mapfile -t -d "$US" P <<<"$fields"
+P[-1]=${P[-1]%$'\n'}
 P_SID=${P[0]-} P_EVENT=${P[1]-} P_AGENT_TYPE=${P[3]-} P_NTYPE=${P[4]-} P_TRIGGER=${P[5]-}
 P_TOOL=${P[6]-} P_STOP_ACTIVE=${P[7]-} P_PROMPT_HEAD=${P[8]-} P_CALL=${P[9]-} P_BG=${P[10]:-[]}
 
@@ -391,12 +393,13 @@ mutate() {
 
   # One jq tells whether the file holds state documents only ("ok" per
   # document, "bad" for anything else) and lists each record's "sid pid at"
-  # for the pruning below. Anything else, unparseable trailing bytes
-  # included, starts afresh.
+  # for the pruning below; a record that is not an object is neither listed
+  # nor dropped, and costs the others nothing. Anything else, unparseable
+  # trailing bytes included, starts afresh.
   local raw="" cur listing
   [ -f "$FILE" ] && { raw=$(<"$FILE"); } 2>/dev/null
   if listing=$(jq -r 'if type == "object" and (.sessions | type == "object")
-      then "ok", (.sessions | to_entries[]
+      then "ok", (.sessions | to_entries[] | select(.value | type == "object")
         | [.key, (.value.pid // null | tostring), (.value.at // 0 | tostring)] | @tsv)
       else "bad" end' <<<"$raw" 2>/dev/null) &&
     [ "${listing%%$'\n'*}" = ok ] && [[ $'\n'$listing$'\n' != *$'\n'bad$'\n'* ]]; then
@@ -432,8 +435,10 @@ mutate() {
   # (inode, mtime) alone so the widget is not woken for nothing.
   [ "$after" != "$raw" ] || return 0
   # The lock makes this process the only writer, so its pid names the
-  # temporary file.
+  # temporary file. Mode 600, as install.sh writes the state file: the
+  # redirection would otherwise take the caller's umask, usually 022.
   tmp="$STATE_DIR/.agent-alerts.$$"
+  umask 077
   if printf '%s\n' "$after" 2>/dev/null >"$tmp" && mv -f "$tmp" "$FILE" 2>/dev/null; then
     MUTATE_BEFORE=$cur
     MUTATE_AFTER=$after
