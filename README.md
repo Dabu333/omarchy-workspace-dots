@@ -16,11 +16,11 @@ white. For yellow, green and red the workspace number takes the same colour;
 a merely running session leaves the number alone. Green, red and yellow also
 play a sound (see Sound).
 
-v1.2.0 built on **Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell 0.3.1 /
-Claude Code 2.1.288**, terminal `foot`. v1.1.1 was built and verified on the
-same stack with Claude Code 2.1.284, with and without the `herdr` multiplexer
-(herdr 0.8.2); v1.1 on Omarchy 4.0.2 / Claude Code 2.1.258, v1.0 on Omarchy
-4.0.0.alpha / Claude Code 2.1.241.
+v1.2.0 built and verified on **Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell
+0.3.1 / Claude Code 2.1.288**, terminal `foot`, with and without the `herdr`
+multiplexer (herdr 0.8.2). v1.1.1 was built and verified on the same stack
+with Claude Code 2.1.284; v1.1 on Omarchy 4.0.2 / Claude Code 2.1.258, v1.0
+on Omarchy 4.0.0.alpha / Claude Code 2.1.241.
 
 ---
 
@@ -451,7 +451,7 @@ tests the checkout's helper instead of the installed one. None of them needs
 | Script | What it checks | Needs | Time |
 |---|---|---|---|
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
-| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path, which state changes ring which sound, silence in herdr, a detached player that holds neither the hook nor the lock, at most 9 programs started for a permission prompt, a 724 KB Write payload in under 3 s, the state file's mode 600) | any terminal; `python3` for the herdr case (skipped without) | 28 s ¹ |
+| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path, which state changes ring which sound, silence in herdr, a detached player that holds neither the hook nor the lock, at most 9 programs started for a permission prompt, a 724 KB Write payload in under 3 s, the state file's mode 600) | any terminal; `python3` for the herdr case (skipped without) | 29 s ¹ |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 1 s |
 | `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 25 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots of the focused monitor's bar (the window opens directly on a workspace off screen) | running bar, `grim`, `magick`, `foot`; two of the workspaces 1–5 that no monitor shows and whose pills show no dot; any number of monitors | 8 s |

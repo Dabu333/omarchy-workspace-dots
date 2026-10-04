@@ -32,8 +32,8 @@ ten hook events in `hooks/claude-hooks.json` (`UserPromptSubmit`,
 `Notification`, `Stop`, `StopFailure`, `PostCompact`, `SessionEnd`; check
 with `grep -c PostToolUseFailure "$(readlink -f "$(command -v claude)")"` if
 in doubt). Verified on Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell 0.3.1 /
-Claude Code 2.1.284, with and without herdr 0.8.2 (v1.1.1); v1.2.0 built on
-the same stack with Claude Code 2.1.288.
+Claude Code 2.1.288, with and without herdr 0.8.2 (v1.2.0); v1.1.1 on the
+same stack with Claude Code 2.1.284.
 
 ## 2. Install
 
