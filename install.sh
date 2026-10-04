@@ -57,6 +57,10 @@ say "Installing /usr/local/bin/omarchy-agent-alert (root-owned; sudo)"
 sudo install -o root -g root -m 755 "$here/bin/omarchy-agent-alert" /usr/local/bin/omarchy-agent-alert
 # Older installs put a user-writable copy in ~/.local/bin; remove it and its backups.
 rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
+# herdr's two sounds, which the helper plays; root-owned like the helper.
+sounds=/usr/local/share/omarchy-workspace-dots/sounds
+say "Installing $sounds (root-owned; sudo)"
+sudo install -D -o root -g root -m 644 -t "$sounds" "$here/assets/sounds/done.mp3" "$here/assets/sounds/request.mp3"
 
 # --- 2. bar plugin ----------------------------------------------------------
 if [ ! -d "$plugin_dir" ]; then
@@ -122,8 +126,9 @@ omarchy restart shell >/dev/null 2>&1 || true
 
 cat <<DONE
 
-Installed Omarchy Workspace Dots v1.1.1.
+Installed Omarchy Workspace Dots v1.2.0.
   helper : /usr/local/bin/omarchy-agent-alert (root-owned)
+  sounds : $sounds (root-owned)
   plugin : $plugin_dir  (id $plugin_id)
   hooks  : $settings   (backup $settings.bak.$ts)
   state  : $state   (reset; live sessions repopulate it on their next event)

@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "Omarchy Workspace Dots" v1.1.1 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "Omarchy Workspace Dots" v1.2.0 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # Omarchy Workspace Dots — agent instructions
@@ -32,7 +32,8 @@ ten hook events in `hooks/claude-hooks.json` (`UserPromptSubmit`,
 `Notification`, `Stop`, `StopFailure`, `PostCompact`, `SessionEnd`; check
 with `grep -c PostToolUseFailure "$(readlink -f "$(command -v claude)")"` if
 in doubt). Verified on Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell 0.3.1 /
-Claude Code 2.1.284, with and without herdr 0.8.2.
+Claude Code 2.1.284, with and without herdr 0.8.2 (v1.1.1); v1.2.0 built on
+the same stack with Claude Code 2.1.288.
 
 ## 2. Install
 
@@ -47,7 +48,8 @@ updates). Do not try `curl … | bash` or an SSH clone — the raw URL 404s and
 there is usually no SSH key.
 
 If the user wants it done by hand, follow README "Install (A → Z)" exactly;
-the three pieces are `bin/omarchy-agent-alert`, `plugin/Workspaces.qml`
+the four pieces are `bin/omarchy-agent-alert`, `assets/sounds/*.mp3` (into
+`/usr/local/share/omarchy-workspace-dots/sounds/`), `plugin/Workspaces.qml`
 (into the `omarchy plugin clone omarchy.workspaces` directory), and
 `hooks/claude-hooks.json` merged into `~/.claude/settings.json`.
 
@@ -227,6 +229,18 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **The Quickshell FileView watches the state directory** — keep the flock
   file out of it (it is in `$XDG_RUNTIME_DIR`). Write with `mktemp` + `mv`
   and skip the `mv` when the JSON is unchanged, so the widget is not woken.
+- **Sound: one per state change, played detached.** After the locked write,
+  `set_state` compares the session's state before and after it
+  (`MUTATE_BEFORE`/`MUTATE_AFTER`, set only when the file was replaced) and
+  plays herdr's `done.mp3` on a change into done or error and
+  `request.mp3` on a change into input. The player starts with
+  `setsid -f … </dev/null >/dev/null 2>&1 9>&-`: holding fd 9 it would keep
+  the flock for the whole sound and every other session's write would time
+  out, holding stdout it would keep the hook from returning
+  (`tests/helper.sh` case 14b). A session in herdr (`IN_HERDR`) gets no sound
+  from the helper: herdr plays the same two sounds itself.
+  `AGENT_ALERT_SOUND=off` mutes the helper; `tests/lib.sh` exports it, so no
+  test rings on the user's machine.
 - **The helper runs on every `PreToolUse`/`PostToolUse`.** Its fast path
   answers an unchanged record from one unlocked `jq` read; every guard is
   re-evaluated inside the `flock -w 1` write. Keep hooks synchronous — an
@@ -237,8 +251,8 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 
 ## 5. Rollback
 
-`./uninstall.sh` (hooks first, then helper, plugin, state file, temp files,
-lock), or: `omarchy plugin disable <user>.workspaces`,
+`./uninstall.sh` (hooks first, then helper and sounds, plugin, state file,
+temp files, lock), or: `omarchy plugin disable <user>.workspaces`,
 `omarchy plugin enable omarchy.workspaces left`, delete the `hooks` entries
 containing `omarchy-agent-alert` from `~/.claude/settings.json`. To fall back
 to v1.0: `git checkout v1.0 && rm -f ~/.local/state/omarchy/agent-alerts.json && ./install.sh`

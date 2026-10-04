@@ -20,6 +20,10 @@ WSDOTS_THEME="$HOME/.local/state/omarchy/current/theme"
 WSDOTS_RUN="${XDG_RUNTIME_DIR:-/tmp}/wsdots-test"
 WSDOTS_APP_ID=wsdots-test
 WSDOTS_TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# No test rings: neither the helper under test nor the installed one, which
+# the hooks of the real sessions some tests start call. tests/helper.sh turns
+# the sound on for its own sound cases only.
+export AGENT_ALERT_SOUND=off
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 ok()   { printf 'ok: %s\n' "$*"; }
@@ -149,9 +153,10 @@ scratch_open() {
   done"
   # Hyprland starts the window with its own environment (exec_on), so the
   # loop's script first takes the test's working directory (a relative
-  # WSDOTS_HELPER), PATH (claude) and XDG_STATE_HOME (the state file).
+  # WSDOTS_HELPER), PATH (claude), AGENT_ALERT_SOUND (silent) and
+  # XDG_STATE_HOME (the state file).
   {
-    printf 'cd %q || exit 1\nexport PATH=%q\n' "$PWD" "$PATH"
+    printf 'cd %q || exit 1\nexport PATH=%q AGENT_ALERT_SOUND=off\n' "$PWD" "$PATH"
     if [ -n "${XDG_STATE_HOME:-}" ]; then printf 'export XDG_STATE_HOME=%q\n' "$XDG_STATE_HOME"; else echo 'unset XDG_STATE_HOME'; fi
     printf '%s\n' "$loop"
   } >"$WSDOTS_RUN/scratch.sh"

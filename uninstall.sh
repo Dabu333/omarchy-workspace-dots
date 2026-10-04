@@ -32,9 +32,10 @@ if [ -f "$settings" ]; then
   mv -f "$tmp" "$target"
 fi
 
-# --- 2. helper (root-owned, so sudo) and old user-writable copies -----------
-say "Removing /usr/local/bin/omarchy-agent-alert (sudo)"
+# --- 2. helper and sounds (root-owned, so sudo), old user-writable copies ----
+say "Removing /usr/local/bin/omarchy-agent-alert and /usr/local/share/omarchy-workspace-dots (sudo)"
 sudo rm -f /usr/local/bin/omarchy-agent-alert
+sudo rm -rf /usr/local/share/omarchy-workspace-dots
 rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
 
 # --- 3. bar plugin: back to the stock workspaces widget ---------------------

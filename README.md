@@ -13,12 +13,14 @@ workspace too.
 
 Tool failures are not errors here — Claude handles those itself and stays
 white. For yellow, green and red the workspace number takes the same colour;
-a merely running session leaves the number alone.
+a merely running session leaves the number alone. Green, red and yellow also
+play a sound (see Sound).
 
-v1.1.1 built and verified on **Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell
-0.3.1 / Claude Code 2.1.284**, terminal `foot`, with and without the `herdr`
-multiplexer (herdr 0.8.2). v1.1 was built on Omarchy 4.0.2 / Claude Code
-2.1.258, v1.0 on Omarchy 4.0.0.alpha / Claude Code 2.1.241.
+v1.2.0 built on **Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell 0.3.1 /
+Claude Code 2.1.288**, terminal `foot`. v1.1.1 was built and verified on the
+same stack with Claude Code 2.1.284, with and without the `herdr` multiplexer
+(herdr 0.8.2); v1.1 on Omarchy 4.0.2 / Claude Code 2.1.258, v1.0 on Omarchy
+4.0.0.alpha / Claude Code 2.1.241.
 
 ---
 
@@ -51,6 +53,42 @@ The bar maps those addresses to workspaces live:
   a record that matches no window, so it shows nowhere and is pruned on the
   next write by any session.
 
+## Sound
+
+When a session's dot turns green, red or yellow, the helper plays one of
+herdr's two notification sounds:
+
+| The dot turns | Sound |
+|---|---|
+| **green** (finished) or **red** (failed) | `done.mp3` |
+| **yellow** (needs you) | `request.mp3` |
+
+- **One sound per change.** Only a change of the session's state into
+  finished, failed or waiting rings. A second prompt while the dot is already
+  yellow, a repeated finish, a dot turning white and a session ending are
+  silent. A background agent's prompt turns the dot yellow, so it rings
+  `request.mp3`; the 60 s `idle_prompt` correction after Esc turns it green
+  and rings `done.mp3`.
+- **Also on screen.** It rings even when you are looking at the session's
+  workspace.
+- **Not in herdr.** For a session in a herdr pane the helper plays nothing:
+  herdr plays the same two sounds itself, but only for a herdr workspace in
+  the background, so a session in the herdr workspace you are looking at
+  plays no sound at all.
+- **Detached.** The hook returns at once; the sound plays in its own
+  process with the first of herdr's players that plays it: `paplay`,
+  `pw-play`, `ffplay`, `mpg123`, `mpv` (15 s limit each, as in herdr). The
+  files live in `/usr/local/share/omarchy-workspace-dots/sounds/`; without
+  them, or without any of the players, there is no sound and nothing else
+  changes.
+- **To mute,** set `AGENT_ALERT_SOUND=off` for Claude Code's hooks, in
+  `~/.claude/settings.json`: `"env": { "AGENT_ALERT_SOUND": "off" }`.
+  Sessions started after the change are muted.
+
+The sounds are herdr's (<https://github.com/herdrdev/herdr>, tag `v0.8.2`,
+`assets/sounds/`), unchanged, under the Apache License 2.0; see
+`assets/sounds/LICENSE`.
+
 ---
 
 ## Install (A → Z)
@@ -67,7 +105,8 @@ running because `omarchy plugin clone` talks to it:
 D=~/.local/share/omarchy-workspace-dots; command -v gh >/dev/null || omarchy pkg add github-cli; gh auth status -h github.com >/dev/null 2>&1 || gh auth login -h github.com -p https -w; if [ -d "$D/.git" ]; then git -C "$D" pull --ff-only; else git clone -c credential.helper='!gh auth git-credential' https://github.com/Dabu333/omarchy-workspace-dots.git "$D"; fi && "$D/install.sh"
 ```
 
-Expect **one `sudo` password prompt** (the helper is installed root-owned).
+Expect **one `sudo` password prompt** (the helper and the sounds are
+installed root-owned).
 **The same line is the update command**: when the clone already exists it
 fast-forwards it and re-runs the idempotent installer.
 
@@ -100,7 +139,7 @@ That is the whole thing. `install.sh` is idempotent and backs up every file it
 touches as `<file>.bak.<epoch>`. Its preflight installs `jq` / `util-linux` /
 `iproute2` if missing, warns (does not fail) when Claude Code is older than
 2.1.241 or when an Omarchy update changed the stock `Workspaces.qml` this
-plugin is based on. It ends with `Installed Omarchy Workspace Dots v1.1.1.` and
+plugin is based on. It ends with `Installed Omarchy Workspace Dots v1.2.0.` and
 the paths it wrote. What it does, step by step — and what you would do by
 hand:
 
@@ -108,10 +147,11 @@ hand:
 
 A bash script Claude Code's hooks call. It is installed **root-owned** so that
 nothing running as your user (an agent included) can rewrite a script that
-executes inside every Claude Code tool call; that is the one `sudo` in the
-installer. It receives the hook payload on stdin, works out **which terminal
-window and Hyprland workspace the calling session lives in**, and keeps one
-record per session in `~/.local/state/omarchy/agent-alerts.json`:
+executes inside every Claude Code tool call; it and its sounds are the
+installer's `sudo` steps (one password prompt). It receives the hook payload
+on stdin, works out **which terminal window and Hyprland workspace the
+calling session lives in**, and keeps one record per session in
+`~/.local/state/omarchy/agent-alerts.json`:
 
 ```json
 { "sessions": { "<session_id>": { "state": "input", "at": 1787593564, "pid": 181345, "ws": [5], "win": ["5621ad8e6510"],
@@ -142,8 +182,12 @@ timestamp is refreshed at most hourly). Only a real change costs a
 `hyprctl -j clients`, a locked read-modify-write and, under `herdr`, one
 `ss -xp`.
 
+A change into `done`, `error` or `input` also plays a sound (see Sound),
+from `/usr/local/share/omarchy-workspace-dots/sounds/`, root-owned as well.
+
 ```bash
 sudo install -o root -g root -m 755 bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert
+sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/sounds assets/sounds/done.mp3 assets/sounds/request.mp3
 ```
 
 ### 2. The bar widget — a clone of the built-in workspaces plugin
@@ -380,6 +424,7 @@ address, and the bar looks the workspace up live from then on. Two traps:
 | Entry has `"win": []` or the dot is on the wrong workspace | The window was not resolved; you are probably in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
 | Yellow never turns white after approval | Check the approved tool has finished; then `jq '.sessions[].open' ~/.local/state/omarchy/agent-alerts.json` — an entry that never clears means `PostToolUse` / `PostToolUseFailure` are not hooked (`/hooks`, or re-run `./install.sh`). |
 | White comes back about 2 s after green and stays until the next turn ends | The installed helper predates the prompt-suggestion rule: `cmp bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert`, then `./install.sh`. In a `claude --agent` session see "Known limits". |
+| No sound | `echo $AGENT_ALERT_SOUND` in the session's environment (`off` mutes); `ls /usr/local/share/omarchy-workspace-dots/sounds` (missing → `./install.sh`); `paplay /usr/local/share/omarchy-workspace-dots/sounds/done.mp3` plays it by hand. A session in herdr gets herdr's sound, not ours (see Sound). |
 | Yellow/green look wrong | The theme's `colors.toml` lacks `yellow`/`green` → the Tokyo Night fallbacks are used. Add the keys to a custom theme overlay. |
 | Running dot hard to see | It uses the bar `foreground` (theme text colour), so it is as visible as the workspace numbers themselves. |
 | Widget warnings | Only in `/run/user/1000/quickshell/by-pid/<pid>/log.log` (`qs list --all` prints the pid), never journalctl. |
@@ -399,7 +444,7 @@ tests the checkout's helper instead of the installed one. None of them needs
 | Script | What it checks | Needs | Time |
 |---|---|---|---|
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
-| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path) | any terminal; `python3` for the herdr case (skipped without) | 8 s |
+| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path, which state changes ring which sound, silence in herdr, a detached player that holds neither the hook nor the lock) | any terminal; `python3` for the herdr case (skipped without) | 42 s ¹ |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 1 s |
 | `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 25 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots of the focused monitor's bar (the window opens directly on a workspace off screen) | running bar, `grim`, `magick`, `foot`; two of the workspaces 1–5 that no monitor shows and whose pills show no dot; any number of monitors | 8 s |
@@ -408,8 +453,12 @@ tests the checkout's helper instead of the installed one. None of them needs
 | `tests/hooks.sh` | a real interactive Claude session in a pseudo-terminal: batch with a slow approval, deny with a message, Esc, `/exit` | `claude`, `python3`, a terminal in the shell's ancestry | 45 s |
 | `tests/capture.sh <scenario>` | records a new trace for `tests/replay.sh` from a real interactive Claude session in a pseudo-terminal (seven scenarios); asserts nothing about the helper; costs one short sonnet session | `claude`, `python3` | 20 s – 3 min |
 
+¹ Measured at load ~4, where v1.1.1's `tests/helper.sh` took 25 s (8 s at
+load ~2). About 11 s of the difference is the sound cases' fixed waiting.
+
 `tests/hooks.sh` has one timing assertion (300 ms) that fails on a heavily
-loaded machine; check `uptime` first. `tests/hooks.sh` and `tests/herdr.sh`
+loaded machine; check `uptime` first. `tests/helper.sh` has one too: the
+hook must return within 1 s while its sound plays (223 ms at load ~4). `tests/hooks.sh` and `tests/herdr.sh`
 mark their scratch directory as trusted in `~/.claude.json` while they run
 (an interactive session there would ask first) and remove that entry at the
 end. `tests/bar-dots.sh` is the screenshot reader the bar tests share; it
@@ -423,12 +472,14 @@ scenario and which commit made it pass.
 
 ## Versions
 
-- **v1.1.1** (this): yellow turns white as soon as a question is answered;
-  white while background subagents or shells still run, green once the last
-  has reported back; yellow until every open prompt is answered, a
-  background agent's included; green stays green when Claude Code's prompt
-  suggestion tries a tool; a terminal started from a herdr pane lights its
-  own pill. Tests: `tests/replay.sh` replays 14 hook traces of real
+- **v1.2.0** (this): green, red and yellow play herdr's sounds (see Sound),
+  except for sessions in herdr, which plays its own.
+- **v1.1.1** — GitHub release "Version 1.1.1": yellow turns white as soon
+  as a question is answered; white while background subagents or shells
+  still run, green once the last has reported back; yellow until every open
+  prompt is answered, a background agent's included; green stays green when
+  Claude Code's prompt suggestion tries a tool; a terminal started from a
+  herdr pane lights its own pill. Tests: `tests/replay.sh` replays 14 hook traces of real
   sessions and `tests/capture.sh` records more; `tests/herdr.sh` runs a
   real session in herdr; the bar tests run on any number of monitors and
   open their windows directly on workspaces off screen.
@@ -450,8 +501,9 @@ git -C ~/.local/share/omarchy-workspace-dots checkout v1.0 && rm -f ~/.local/sta
 `./uninstall.sh` (after the one-line install:
 `~/.local/share/omarchy-workspace-dots/uninstall.sh`) — strips the hooks
 first (settings backed up, written through a symlink onto the real file),
-removes the helper (one `sudo`), disables the clone and re-enables
-`omarchy.workspaces`, removes the state file, its temp files and the lock.
+removes the helper and the sounds (one `sudo` password prompt), disables
+the clone and re-enables `omarchy.workspaces`, removes the state file, its
+temp files and the lock.
 The clone directory itself and the `gh` login are left alone.
 
 ## For AI assistants

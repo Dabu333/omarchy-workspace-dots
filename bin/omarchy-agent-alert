@@ -93,6 +93,14 @@
 # (subagents and shells) the last Stop reported running; only Stop sets it,
 # every other write keeps it.
 #
+# Sound: herdr's two sounds, one per change of a record's state into done,
+# error or input (the old state is the record before the locked write, "none"
+# when there was none). Green and red play done.mp3, yellow request.mp3. A
+# second prompt (input -> input), a repeated done, any change to running, a
+# clear, and every event the fast path skips are silent. The sound plays even
+# when the session's workspace is on screen. A session in a herdr pane gets
+# none from the helper: herdr plays its own. AGENT_ALERT_SOUND=off mutes it.
+#
 # A failing hook must never disturb a session, so every path exits 0.
 
 trap 'exit 0' EXIT
@@ -237,10 +245,12 @@ herdr_client_windows() {
 }
 
 # Sets RESOLVED_WS (one or more workspace ids, newline separated),
-# RESOLVED_WIN (window addresses, newline separated) and RESOLVED_PID.
+# RESOLVED_WIN (window addresses, newline separated), RESOLVED_PID, and
+# IN_HERDR (1 when the session runs in a herdr pane).
 RESOLVED_WS=""
 RESOLVED_WIN=""
 RESOLVED_PID=""
+IN_HERDR=""
 CLIENT_MAP=""
 resolve() {
   local ws win server walked
@@ -260,6 +270,7 @@ resolve() {
   win=$WALK_WIN
 
   server=$HERDR_SERVER_PID
+  IN_HERDR=""
   # Neither a herdr server nor a window on the way up (walk_up returned 1):
   # look the server up by the socket herdr names in its panes' environment.
   # Not once the walk met a window: every process started from a herdr pane
@@ -270,6 +281,8 @@ resolve() {
       grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
   fi
   if [ -n "$server" ]; then
+    # herdr plays its own sound for its panes (see sound_on).
+    IN_HERDR=1
     local pairs
     pairs=$(herdr_client_windows "$server")
     if [ -n "$pairs" ]; then
@@ -288,10 +301,15 @@ resolve() {
 # Read-modify-write under flock, pruning dead and expired entries first, then
 # applying $1 as a jq filter. Written with mktemp + mv: FileView follows the
 # inode swap via its parent-directory watch, and truncate-in-place would leave
-# a window where the widget reads torn JSON.
+# a window where the widget reads torn JSON. When the file was replaced,
+# MUTATE_BEFORE and MUTATE_AFTER hold the document before and after.
+MUTATE_BEFORE=""
+MUTATE_AFTER=""
 mutate() {
   local filter=$1
   shift
+  MUTATE_BEFORE=""
+  MUTATE_AFTER=""
 
   mkdir -p "$STATE_DIR" 2>/dev/null || return 0
   exec 9>"$LOCK" 2>/dev/null || return 0
@@ -333,11 +351,41 @@ mutate() {
     if cmp -s "$tmp" "$FILE" 2>/dev/null; then
       rm -f "$tmp"
     else
-      mv -f "$tmp" "$FILE" 2>/dev/null || rm -f "$tmp"
+      local after
+      after=$(cat "$tmp" 2>/dev/null)
+      if mv -f "$tmp" "$FILE" 2>/dev/null; then
+        MUTATE_BEFORE=$cur
+        MUTATE_AFTER=$after
+      else
+        rm -f "$tmp"
+      fi
     fi
   else
     rm -f "$tmp"
   fi
+}
+
+# Whether this session gets a sound at all: not when muted, not in herdr.
+sound_on() { [ "$IN_HERDR" != 1 ] && [ "${AGENT_ALERT_SOUND:-}" != off ]; }
+# Play sound $1 (done | request), detached, so the hook returns at once.
+# The players and their arguments are herdr's (src/sound.rs), each with
+# herdr's 15 s limit; the first that plays the file wins.
+# Test seams: AGENT_ALERT_SOUND_DIR holds the sounds, AGENT_ALERT_PLAYER
+# names one program to play them instead.
+SOUND_DIR="${AGENT_ALERT_SOUND_DIR:-/usr/local/share/omarchy-workspace-dots/sounds}"
+# shellcheck disable=SC2016 # $1 is the file, expanded by the player's bash
+PLAYERS='timeout 15 paplay "$1" ||
+  timeout 15 pw-play "$1" ||
+  timeout 15 ffplay -nodisp -autoexit -loglevel quiet "$1" ||
+  timeout 15 mpg123 -q "$1" ||
+  timeout 15 mpv --no-video --really-quiet "$1"'
+chime() {
+  local file="$SOUND_DIR/$1.mp3" play=(bash -c "$PLAYERS" _)
+  [ -f "$file" ] || return 0
+  [ -z "${AGENT_ALERT_PLAYER:-}" ] || play=("$AGENT_ALERT_PLAYER")
+  # The player must not inherit fd 9: it would hold the lock for as long as
+  # the sound plays and keep every other session from writing.
+  setsid -f "${play[@]}" "$file" </dev/null >/dev/null 2>&1 9>&-
 }
 
 # The part of a record an event decides, as a jq expression over the stored
@@ -408,6 +456,16 @@ set_state() {
     --arg sid "$sid" --arg st "$state" --arg fp "$fp" --arg me "$ME" --argjson handed "$HANDED" \
     --argjson wss "$wsjson" --argjson wins "$winjson" \
     --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}" --argjson bg "$bg"
+
+  # The sound (see header): only when the write changed the state into
+  # done, error or input.
+  [ -n "$MUTATE_AFTER" ] && sound_on || return 0
+  case $(jq -rn --arg sid "$sid" --argjson b "$MUTATE_BEFORE" --argjson a "$MUTATE_AFTER" \
+    '($b.sessions[$sid].state // "none") as $old | ($a.sessions[$sid].state // "none")
+     | select(. != $old)' 2>/dev/null) in
+  done | error) chime done ;;
+  input) chime request ;;
+  esac
 }
 
 # jq fragments shared by the events.

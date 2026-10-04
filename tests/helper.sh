@@ -6,7 +6,9 @@
 # (lines "pid ws addr"): the map lists this shell, which the helper reaches
 # by walking up its own process tree, so the test runs from any terminal.
 # "Not fresh" records are produced by ageing the stored timestamp, never by
-# sleeping. Exit 0 when every assertion holds, 1 with the first failure.
+# sleeping. Sound goes to a fake player (AGENT_ALERT_PLAYER) that logs the
+# file it was handed; the speakers stay silent. Exit 0 when every assertion
+# holds, 1 with the first failure.
 #
 #   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/helper.sh   # test the repo copy
 set -u
@@ -34,6 +36,30 @@ hook() {
   [ "$rc" -eq 0 ] || fail "helper exited $rc for '$sub' $json"
 }
 fp() { printf '%s\n' "$(jq -c '[.tool_name, .tool_input]' <<<"$1")" | sha1sum | cut -c1-16; }
+
+# Sound (cases 12b and 14b). lib.sh mutes the helper; `loud <command...>` runs
+# a command with the sound on, the repo's sounds and the fake player, which
+# logs the name of the file it was handed (after $SND_SLEEP seconds).
+SOUNDS="$(cd "$WSDOTS_TESTS_DIR/.." && pwd)/assets/sounds"
+SND_LOG="$XDG_STATE_HOME/player.log"
+SND_PLAYER="$XDG_STATE_HOME/player"
+cat >"$SND_PLAYER" <<PLAYER
+#!/bin/bash
+sleep "\${SND_SLEEP:-0}"
+printf '%s\n' "\${1##*/}" >>'$SND_LOG'
+PLAYER
+chmod +x "$SND_PLAYER"
+loud() { AGENT_ALERT_SOUND='' AGENT_ALERT_PLAYER=$SND_PLAYER AGENT_ALERT_SOUND_DIR=$SOUNDS "$@"; }
+heard() { # heard <file>|"" <what>: the one file the player was handed since the last call, or none
+  local got
+  [ -z "$1" ] || wait_for 5 "$2" test -s "$SND_LOG" || true
+  sleep 0.3 # time for a player that should not have run to show up
+  got=$(paste -sd' ' "$SND_LOG" 2>/dev/null)
+  : >"$SND_LOG"
+  [ "$got" = "$1" ] || fail "$2: expected the player to get '${1:-nothing}', got '${got:-nothing}'"
+  ok "$2 -> ${1:-silent}"
+}
+state_is() { [ "$(jq -r .state <<<"$(record "$S")")" = "$1" ]; }
 
 # Tool payloads. X is the prompted tool, Y a sibling, Q a question. QA is Q
 # answered: Claude Code adds answers and annotations to tool_input before the
@@ -468,6 +494,8 @@ if command -v python3 >/dev/null 2>&1 && command -v ss >/dev/null 2>&1 && comman
   [ "$(jq -c '[.ws, .win]' <<<"$(record "$S")")" = '[[2],["abc"]]' ] ||
     fail "an inherited HERDR_SOCKET_PATH should not outrank the window the walk found: $(record "$S")"
   ok "inherited HERDR_SOCKET_PATH, the walk finds a window -> ws [2], win [abc]"
+  HERDR_SOCKET_PATH=$HSOCK AGENT_ALERT_CLIENT_MAP="$$ 2 abc"$'\n'"$HCLI 7 hhh" loud hook input "$(ev PermissionRequest "$X")"
+  heard request.mp3 "  a prompt there rings: the session is not in herdr"
   reset
   HERDR_SOCKET_PATH=$HSOCK AGENT_ALERT_CLIENT_MAP="$$ 2 a"$'\n'"$$ 3 b"$'\n'"$HCLI 7 hhh" hook running "$(ev UserPromptSubmit)"
   expect_gone "inherited HERDR_SOCKET_PATH, the walk finds windows on two workspaces"
@@ -481,6 +509,11 @@ if command -v python3 >/dev/null 2>&1 && command -v ss >/dev/null 2>&1 && comman
   [ "$(jq -c '[.ws, .win]' <<<"$(record "$S")")" = '[[7],["hhh"]]' ] ||
     fail "HERDR_SOCKET_PATH, no window on the way up: expected the herdr client's window, got $(record "$S")"
   ok "HERDR_SOCKET_PATH, no window on the way up -> the herdr client's window: ws [7], win [hhh]"
+  # In herdr, herdr plays its own sound; the helper plays none.
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev PermissionRequest "$X")" >"$HD/payload"
+  HERDR_SOCKET_PATH=$HSOCK AGENT_ALERT_CLIENT_MAP="$HCLI 7 hhh" loud setsid -f "$WSDOTS_HELPER" input <"$HD/payload"
+  wait_for 5 "detached helper" state_is input || fail "HERDR_SOCKET_PATH, a prompt: not input within 5 s: $(record "$S")"
+  heard "" "  a prompt of that herdr session (running -> input)"
   reset
 else
   note "(no python3, ss or setsid; herdr's socket skipped)"
@@ -508,6 +541,79 @@ if command -v hyprctl >/dev/null 2>&1 && hyprctl -j clients >/dev/null 2>&1; the
 else
   note "(no hyprctl; real resolve skipped)"
 fi
+
+# 14b. sound: one per change of the record's state into done, error or input.
+# Green and red play done.mp3, yellow request.mp3 (herdr's two sounds), also
+# when the session's workspace is on screen. Under herdr: case 12b.
+reset
+loud hook running "$(ev UserPromptSubmit)"
+heard "" "UserPromptSubmit (none -> running)"
+loud hook done "$(ev Stop)"
+heard done.mp3 "Stop (running -> done)"
+loud hook done "$(ev Stop)"
+heard "" "Stop again (done -> done, fast path)"
+age "$S" 3700
+loud hook done "$(ev Stop)"
+heard "" "Stop an hour later (done -> done, written)"
+loud hook running "$(ev UserPromptSubmit)"
+loud hook input "$(ev PermissionRequest "$X")"
+heard request.mp3 "PermissionRequest (running -> input)"
+loud hook input "$(ev PermissionRequest "$Y")"
+heard "" "a second prompt (input -> input)"
+loud hook running "$(ev PostToolUse "$X")"
+loud hook running "$(ev PostToolUse "$Y")"
+heard "" "both answered (input -> running)"
+loud hook error "$(ev StopFailure '{"error":"rate_limit"}')"
+heard done.mp3 "StopFailure (running -> error)"
+loud hook input "$(ev PermissionRequest "$X")"
+heard request.mp3 "a prompt after a failed turn (error -> input)"
+loud hook done "$(ev Stop)"
+heard done.mp3 "Stop closes it (input -> done)"
+loud hook running "$(ev PreToolUse "$Q")"
+heard request.mp3 "AskUserQuestion (done -> input)"
+loud hook running "$(ev PostToolUse "$QA")"
+age "$S" 70
+loud hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
+heard done.mp3 "idle_prompt after Esc (running -> done)"
+loud hook running "$(ev UserPromptSubmit)"
+loud hook input "$(as agent-1 "$(ev PermissionRequest "$X")")"
+heard request.mp3 "a background agent's prompt (running -> input)"
+loud hook done "$(ev Stop "$(stop_bg "$A1")")"
+heard "" "the turn ends while agent-1 waits (input -> input)"
+loud hook running "$(as agent-1 "$(ev PostToolUse "$X")")"
+heard "" "agent-1 approved (input -> running)"
+loud hook running "$(ev UserPromptSubmit "$(handback agent-1)")"
+loud hook done "$(ev Stop "$(stop_bg)")"
+heard done.mp3 "the last hand-back turn ends (running -> done)"
+loud hook clear "$(ev SessionEnd)"
+heard "" "SessionEnd (done -> none)"
+loud hook done "$(ev Stop)"
+heard done.mp3 "Stop with no record (none -> done)"
+# off, or the sound file missing: silent
+reset
+hook running "$(ev UserPromptSubmit)"
+AGENT_ALERT_PLAYER=$SND_PLAYER AGENT_ALERT_SOUND_DIR=$SOUNDS hook done "$(ev Stop)"
+expect done "" "AGENT_ALERT_SOUND=off"
+heard "" "  silent"
+hook running "$(ev UserPromptSubmit)"
+AGENT_ALERT_SOUND='' AGENT_ALERT_PLAYER=$SND_PLAYER AGENT_ALERT_SOUND_DIR="$XDG_STATE_HOME/no-sounds" hook done "$(ev Stop)"
+expect done "" "no sound file"
+heard "" "  silent"
+# Detached: the hook returns at once, and its pipes and the lock are free
+# while the sound plays (here: a player that takes 3 s). The command
+# substitution waits for stdout to close, as Claude Code does.
+hook running "$(ev UserPromptSubmit)"
+t0=$(date +%s%N)
+out=$(SND_SLEEP=3 loud hook done "$(ev Stop)" 2>&1) || fail "the hook failed: $out"
+ms=$((($(date +%s%N) - t0) / 1000000))
+[ "$ms" -lt 1000 ] || fail "the hook took $ms ms while its 3 s sound played"
+ok "the hook returns in $ms ms while a 3 s sound plays"
+t0=$(date +%s%N)
+S=unit-test-2 hook running "$(ev UserPromptSubmit)"
+ms=$((($(date +%s%N) - t0) / 1000000))
+has_record unit-test-2 || fail "another session could not write while the sound played: the player holds the lock"
+ok "another session writes in $ms ms meanwhile (the lock is free)"
+heard done.mp3 "  and the sound plays"
 
 # 15. every path exits 0
 reset
