@@ -72,9 +72,15 @@ herdr's two notification sounds:
 - **Also on screen.** It rings even when you are looking at the session's
   workspace.
 - **Not in herdr.** For a session in a herdr pane the helper plays nothing:
-  herdr plays the same two sounds itself, but only for a herdr workspace in
-  the background, so a session in the herdr workspace you are looking at
-  plays no sound at all.
+  herdr plays the same two sounds itself (by default). `request.mp3` rings
+  whenever a pane starts waiting for you. `done.mp3` rings when a pane
+  finishes, except for a pane in the herdr tab you are looking at while
+  herdr's window has the focus: so for a pane in another herdr workspace or
+  tab and, once another window has the focus, for every pane. With no herdr
+  window open herdr rings for none; with several, the one you used last
+  counts (herdr 0.8.2, `src/app/actions.rs`,
+  `notification_sound_for_state_change_with_agent_labels` and
+  `active_tab_suppresses_notifications`).
 - **Detached.** The hook returns at once; the sound plays in its own
   process with the first of herdr's players that plays it: `paplay`,
   `pw-play`, `ffplay`, `mpg123`, `mpv` (15 s limit each, as in herdr). The
