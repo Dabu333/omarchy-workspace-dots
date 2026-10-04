@@ -107,8 +107,9 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    finishes; turn ends → green; leave N → gone; move the terminal to another
    workspace → the dot follows. `tests/hooks.sh` drives the same lifecycle
    (batch with a slow approval, deny with a message, Esc, `/exit`) in a
-   pseudo-terminal without touching focus; it takes ~45 s and its 300 ms
-   assertion is unreliable under load.
+   pseudo-terminal without touching focus; it takes ~45 s, and its 300 ms
+   assertion held at load 5 (the helper writes a prompt's yellow in under
+   100 ms; see the trap "Every process start counts").
 
 ## 4. Known traps (each cost a session — do not rediscover them)
 
@@ -227,8 +228,9 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **Test entries need a live `pid` or `pid: null`**; a dead pid is reaped on
   the next write.
 - **The Quickshell FileView watches the state directory** — keep the flock
-  file out of it (it is in `$XDG_RUNTIME_DIR`). Write with `mktemp` + `mv`
-  and skip the `mv` when the JSON is unchanged, so the widget is not woken.
+  file out of it (it is in `$XDG_RUNTIME_DIR`). Write to a temporary file
+  and `mv` it into place, and skip the `mv` when the JSON is unchanged, so
+  the widget is not woken.
 - **Sound: one per state change, played detached.** After the locked write,
   `set_state` compares the session's state before and after it
   (`MUTATE_BEFORE`/`MUTATE_AFTER`, set only when the file was replaced) and
@@ -253,6 +255,17 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   answers an unchanged record from one unlocked `jq` read; every guard is
   re-evaluated inside the `flock -w 1` write. Keep hooks synchronous — an
   `async` hook would race `Stop`.
+- **Every process start counts.** A hook's time goes almost entirely into
+  starting processes. With one `jq` per payload field and `cat` + two `awk`
+  per ancestor in the process-tree walk, a PermissionRequest started 46
+  programs and took 243 ms (median, load ~4), so `tests/hooks.sh` failed
+  its 300 ms assertion under load. Now one `jq` reads every field (`P_*`),
+  the walk uses `read`/`mapfile`, and the `ws`/`win` arrays are built in
+  bash: 11 programs, 86 ms. Do not add a process per field or per ancestor;
+  count with logging wrappers in front of `PATH`, time with
+  `$EPOCHREALTIME` around a crafted PermissionRequest. `NOW` stays
+  `$(date +%s)`, not `$EPOCHSECONDS`: `tests/replay.sh` hands each event's
+  second in through a `date` shim.
 - `omarchy plugin clone` derives the id from `$USER` → `<user>.workspaces`;
   `moduleName: "omarchy.workspaces"` inside the QML stays as-is (`clonedFrom`
   routes IPC).

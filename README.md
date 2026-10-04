@@ -369,7 +369,7 @@ address, and the bar looks the workspace up live from then on. Two traps:
 - **Nothing is written that is already there.** The fast path skips the
   compositor and the file when the record would not change; a write that
   produces identical JSON leaves the file's inode and mtime alone.
-- **Atomic writes** (`mktemp` + `mv`) under `flock -w 1`; the lock lives in
+- **Atomic writes** (a temporary file, then `mv`) under `flock -w 1`; the lock lives in
   `$XDG_RUNTIME_DIR` so Quickshell's directory watch is not woken by it.
 - **Theme-aware.** Yellow/green are re-read from `colors.toml` on file change
   and on the shell's own theme-switch signal; white comes from the bar
@@ -445,7 +445,7 @@ tests the checkout's helper instead of the installed one. None of them needs
 | Script | What it checks | Needs | Time |
 |---|---|---|---|
 | `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude` | `jq`, `flock` | 2 s |
-| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path, which state changes ring which sound, silence in herdr, a detached player that holds neither the hook nor the lock) | any terminal; `python3` for the herdr case (skipped without) | 42 s ¹ |
+| `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path, which state changes ring which sound, silence in herdr, a detached player that holds neither the hook nor the lock) | any terminal; `python3` for the herdr case (skipped without) | 28 s ¹ |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 1 s |
 | `tests/replay.sh` | the helper replays 14 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284) and must hold four invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white | any terminal | 25 s |
 | `tests/move.sh` | real bar: a dot follows a moved scratch window and vanishes with a closed one, read from screenshots of the focused monitor's bar (the window opens directly on a workspace off screen) | running bar, `grim`, `magick`, `foot`; two of the workspaces 1–5 that no monitor shows and whose pills show no dot; any number of monitors | 8 s |
@@ -454,12 +454,12 @@ tests the checkout's helper instead of the installed one. None of them needs
 | `tests/hooks.sh` | a real interactive Claude session in a pseudo-terminal: batch with a slow approval, deny with a message, Esc, `/exit` | `claude`, `python3`, a terminal in the shell's ancestry | 45 s |
 | `tests/capture.sh <scenario>` | records a new trace for `tests/replay.sh` from a real interactive Claude session in a pseudo-terminal (seven scenarios); asserts nothing about the helper; costs one short sonnet session | `claude`, `python3` | 20 s – 3 min |
 
-¹ Measured at load ~4, where v1.1.1's `tests/helper.sh` took 25 s (8 s at
-load ~2). About 11 s of the difference is the sound cases' fixed waiting.
+¹ Measured at load ~4; about 11 s of it is the sound cases' fixed waiting.
 
-`tests/hooks.sh` has one timing assertion (300 ms) that fails on a heavily
-loaded machine; check `uptime` first. `tests/helper.sh` has one too: the
-hook must return within 1 s while its sound plays (223 ms at load ~4). `tests/hooks.sh` and `tests/herdr.sh`
+`tests/hooks.sh` has one timing assertion: the record is yellow 300 ms
+after the PermissionRequest. The helper writes it in 86 ms (median of 30 at
+load ~4), and the test passed at load 5. `tests/helper.sh` has one too: the
+hook must return within 1 s while its sound plays (86 ms at load ~4). `tests/hooks.sh` and `tests/herdr.sh`
 mark their scratch directory as trusted in `~/.claude.json` while they run
 (an interactive session there would ask first) and remove that entry at the
 end. `tests/bar-dots.sh` is the screenshot reader the bar tests share; it
@@ -474,7 +474,9 @@ scenario and which commit made it pass.
 ## Versions
 
 - **v1.2.0** (this): green, red and yellow play herdr's sounds (see Sound),
-  except for sessions in herdr, which plays its own.
+  except for sessions in herdr, which plays its own. A permission prompt's
+  yellow is written in 86 ms instead of 243 ms (median at load ~4): the
+  helper starts 11 programs for it instead of 46.
 - **v1.1.1** — GitHub release "Version 1.1.1": yellow turns white as soon
   as a question is answered; white while background subagents or shells
   still run, green once the last has reported back; yellow until every open

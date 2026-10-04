@@ -111,7 +111,7 @@ FILE="$STATE_DIR/agent-alerts.json"
 # that directory, and lock churn there would wake it for nothing.
 LOCK="${XDG_RUNTIME_DIR:-/tmp}/omarchy-agent-alert.lock"
 TTL=43200 # 12h; nothing legitimately waits that long
-NOW=$(date +%s)
+NOW=$(date +%s) # not $EPOCHSECONDS: tests/replay.sh hands NOW in through a date shim
 
 # notification_type values that mean "a human is being waited on". Everything
 # else Claude Code emits here (auth_success, push_notification, the ten
@@ -129,36 +129,55 @@ payload=""
 [ -t 0 ] || payload=$(cat)
 [ -n "$payload" ] || payload='{}'
 
-field() { jq -r --arg k "$1" '.[$k] // "" | tostring' <<<"$payload" 2>/dev/null; }
-
-# Fingerprint of the tool call this payload describes (see header).
-# Empty when the payload names no tool.
-fingerprint() {
-  local j
-  # AskUserQuestion's PostToolUse carries the user's answers inside tool_input
-  # (answers, annotations); hash the question as it was asked.
-  j=$(jq -c 'select(.tool_name != null)
+# The payload fields the events read, from one jq run: a hook's time goes
+# almost entirely into starting processes, so the helper starts as few as it
+# can. jq joins the fields with the unit separator US (0x1f) and removes it
+# from the strings (a bash variable cannot hold the NUL that would be the
+# natural separator); bash splits them with string operations, which stay
+# fast for a large payload, where `read` from a pipe goes byte by byte. Each
+# string field is `.[key] // "" | tostring`. Besides them:
+#   P_PROMPT_HEAD  the prompt's first 64 characters, enough for every prefix
+#                  in HANDBACK_PREFIXES
+#   P_CALL         the fingerprint's input (see header) as compact JSON,
+#                  [tool_name, tool_input]; "" when the payload names no tool.
+#                  AskUserQuestion's PostToolUse carries the user's answers
+#                  inside tool_input (answers, annotations); the question is
+#                  hashed as it was asked.
+#   P_BG           the ids of the running background tasks (Stop), a JSON array
+US=$'\x1f'
+fields=$(jq -c -j 'def f($k): .[$k] // "" | tostring | gsub("\u001f"; "");
+  f("session_id"), "\u001f", f("hook_event_name"), "\u001f", f("agent_id"), "\u001f",
+  f("agent_type"), "\u001f", f("notification_type"), "\u001f", f("trigger"), "\u001f",
+  f("tool_name"), "\u001f", f("stop_hook_active"), "\u001f", (f("prompt") | .[0:64]), "\u001f",
+  ((select(.tool_name != null)
     | [.tool_name, (if .tool_name == "AskUserQuestion" and (.tool_input | type) == "object"
-                    then .tool_input | del(.answers, .annotations) else .tool_input end)]' <<<"$payload" 2>/dev/null)
-  [ -n "$j" ] || return 0
-  printf '%s\n' "$j" | sha1sum | cut -c1-16
-}
+                    then .tool_input | del(.answers, .annotations) else .tool_input end)]) // ""), "\u001f",
+  ([.background_tasks[]? | objects | select(.status == "running") | .id | tostring] | unique)' \
+  <<<"$payload" 2>/dev/null)
+P=()
+fields+=$US
+while [ -n "$fields" ]; do
+  P+=("${fields%%"$US"*}")
+  fields=${fields#*"$US"}
+done
+P_SID=${P[0]-} P_EVENT=${P[1]-} P_AGENT_TYPE=${P[3]-} P_NTYPE=${P[4]-} P_TRIGGER=${P[5]-}
+P_TOOL=${P[6]-} P_STOP_ACTIVE=${P[7]-} P_PROMPT_HEAD=${P[8]-} P_CALL=${P[9]-} P_BG=${P[10]:-[]}
+
 # The caller: the agent_id of the subagent the hook fired in, "" for the main
 # thread ($me in the jq filters below).
-ME=$(field agent_id)
+ME=${P[2]-}
 is_sub() { [ -n "$ME" ]; }
 # One of Claude Code's own agents, e.g. the prompt suggestion (see header).
-is_internal() { is_sub && [ -z "$(field agent_type)" ]; }
+is_internal() { is_sub && [ -z "$P_AGENT_TYPE" ]; }
 
 # Prompts Claude Code submits by itself: a background task handing back (it
 # stopped: completed, failed or stopped from /tasks), or a message from
 # another session. Neither is the user answering anything.
 HANDBACK_PREFIXES=('<task-notification>' 'Another Claude session sent a message:')
 is_handback() {
-  local prompt p
-  prompt=$(field prompt)
+  local p
   for p in "${HANDBACK_PREFIXES[@]}"; do
-    [[ $prompt == "$p"* ]] && return 0
+    [[ $P_PROMPT_HEAD == "$p"* ]] && return 0
   done
   return 1
 }
@@ -177,12 +196,14 @@ HERDR_SERVER_PID=""
 WALK_WS=""
 WALK_WIN=""
 walk_up() {
-  local pid=$1 rows wss ppid comm guard=0
+  local pid=$1 rows ppid comm line ws addr first wins guard=0
+  local -a status
   WALK_WS=""
   WALK_WIN=""
   while [ "${pid:-0}" -gt 1 ] && [ "$guard" -lt 40 ]; do
     guard=$((guard + 1))
-    comm=$(cat "/proc/$pid/comm" 2>/dev/null)
+    comm=""
+    IFS= read -r comm 2>/dev/null <"/proc/$pid/comm"
     [ "$comm" = "claude" ] && [ -z "$RESOLVED_PID" ] && RESOLVED_PID=$pid
     if [ "$comm" = "herdr" ] && [ -z "$HERDR_SERVER_PID" ] &&
       tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qw server; then
@@ -190,25 +211,44 @@ walk_up() {
     fi
 
     # Every window this pid owns: "ws addr" per line.
-    rows=$(awk -v p="$pid" '$1 == p { print $2, $3 }' <<<"$CLIENT_MAP")
+    rows=${CLIENT_ROWS[$pid]-}
     if [ -n "$rows" ]; then
-      wss=$(awk '{ print $1 }' <<<"$rows" | sort -u)
-      case $wss in
-      # Windows on several workspaces (Nautilus does that today, so can a
-      # single-instance terminal). Bail rather than guess which one this
-      # session is sitting in.
-      *$'\n'*) return 2 ;;
-      esac
+      first=""
+      wins=""
+      while read -r ws addr; do
+        [ -n "$first" ] || first=$ws
+        # Windows on several workspaces (Nautilus does that today, so can a
+        # single-instance terminal). Bail rather than guess which one this
+        # session is sitting in.
+        [ "$ws" = "$first" ] || return 2
+        wins+=$addr$'\n'
+      done <<<"${rows%$'\n'}"
       # One workspace, possibly several windows (foot --server, kitty
       # --single-instance): the session is behind one of them; record all.
-      WALK_WS=$wss
-      WALK_WIN=$(awk '{ print $2 }' <<<"$rows" | sort -u)
+      WALK_WS=$first
+      wins=${wins%$'\n'}
+      case $wins in
+      *$'\n'*) WALK_WIN=$(sort -u <<<"$wins") ;;
+      *) WALK_WIN=$wins ;;
+      esac
       return 0
     fi
 
     # PPid from /proc/<pid>/status, never field 4 of /proc/<pid>/stat, whose
-    # comm field can contain spaces and parentheses.
-    ppid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status" 2>/dev/null)
+    # comm field can contain spaces and parentheses. mapfile reads the file
+    # straight through; `read`, line by line, seeks back after each line,
+    # and after a seek the kernel renders the file anew.
+    ppid=""
+    status=()
+    mapfile -t status 2>/dev/null <"/proc/$pid/status"
+    for line in "${status[@]}"; do
+      case $line in
+      PPid:*)
+        ppid=${line//[!0-9]/}
+        break
+        ;;
+      esac
+    done
     [ -n "$ppid" ] || return 1
     pid=$ppid
   done
@@ -252,8 +292,9 @@ RESOLVED_WIN=""
 RESOLVED_PID=""
 IN_HERDR=""
 CLIENT_MAP=""
+declare -A CLIENT_ROWS=()
 resolve() {
-  local ws win server walked
+  local ws win server walked p w a
   # "pid ws addr" per window, addr as Quickshell reports it (lower-case hex,
   # no 0x). AGENT_ALERT_CLIENT_MAP is a test seam for the multi-window cases.
   if [ -n "${AGENT_ALERT_CLIENT_MAP:-}" ]; then
@@ -263,6 +304,11 @@ resolve() {
       jq -r '.[] | "\(.pid) \(.workspace.id) \(.address | ltrimstr("0x") | ascii_downcase)"' 2>/dev/null) || return 1
   fi
   [ -n "$CLIENT_MAP" ] || return 1
+  # The same by pid, for walk_up: "ws addr" lines.
+  CLIENT_ROWS=()
+  while read -r p w a _; do
+    [ -z "$p" ] || CLIENT_ROWS[$p]+="$w $a"$'\n'
+  done <<<"$CLIENT_MAP"
 
   walk_up $$
   walked=$?
@@ -298,11 +344,37 @@ resolve() {
   return 0
 }
 
+# RESOLVED_WS as a JSON array of numbers in WSJSON, RESOLVED_WIN as one of
+# strings in WINJSON. Built in bash for what Hyprland reports, integer
+# workspace ids and alphanumeric addresses; anything else goes through jq,
+# which fails (return 1) on a workspace id that is not a number.
+WSJSON=""
+WINJSON=""
+lists_json() {
+  local w ws="" win="" plain=1
+  for w in $RESOLVED_WS; do
+    [[ $w =~ ^-?(0|[1-9][0-9]*)$ ]] || plain=0
+    ws+=${ws:+,}$w
+  done
+  for w in $RESOLVED_WIN; do
+    [[ $w =~ ^[0-9A-Za-z]+$ ]] || plain=0
+    win+=${win:+,}\"$w\"
+  done
+  if [ "$plain" = 1 ] && [ -n "$ws" ] && [ -n "$win" ]; then
+    WSJSON="[$ws]"
+    WINJSON="[$win]"
+    return 0
+  fi
+  WSJSON=$(printf '%s\n' $RESOLVED_WS | jq -s . 2>/dev/null) || return 1
+  WINJSON=$(printf '%s\n' $RESOLVED_WIN | jq -R . | jq -s . 2>/dev/null) || WINJSON='[]'
+}
+
 # Read-modify-write under flock, pruning dead and expired entries first, then
-# applying $1 as a jq filter. Written with mktemp + mv: FileView follows the
-# inode swap via its parent-directory watch, and truncate-in-place would leave
-# a window where the widget reads torn JSON. When the file was replaced,
-# MUTATE_BEFORE and MUTATE_AFTER hold the document before and after.
+# applying $1 as a jq filter. Written to a temporary file that replaces the
+# state file (mv): FileView follows the inode swap via its parent-directory
+# watch, and truncate-in-place would leave a window where the widget reads
+# torn JSON. When the file was replaced, MUTATE_BEFORE and MUTATE_AFTER hold
+# the document before and after.
 MUTATE_BEFORE=""
 MUTATE_AFTER=""
 mutate() {
@@ -311,20 +383,32 @@ mutate() {
   MUTATE_BEFORE=""
   MUTATE_AFTER=""
 
-  mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+  [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR" 2>/dev/null || return 0
   exec 9>"$LOCK" 2>/dev/null || return 0
   # A hook has 10 s in total; one read-modify-write takes well under 100 ms,
   # so a second of waiting covers several sessions writing at once.
   flock -w 1 9 2>/dev/null || return 0
 
-  local cur
-  cur=$(cat "$FILE" 2>/dev/null)
-  jq -e 'type == "object" and (.sessions | type == "object")' <<<"$cur" >/dev/null 2>&1 ||
+  # One jq tells whether the file holds state documents only ("ok" per
+  # document, "bad" for anything else) and lists each record's "sid pid at"
+  # for the pruning below. Anything else, unparseable trailing bytes
+  # included, starts afresh.
+  local raw="" cur listing
+  [ -f "$FILE" ] && { raw=$(<"$FILE"); } 2>/dev/null
+  if listing=$(jq -r 'if type == "object" and (.sessions | type == "object")
+      then "ok", (.sessions | to_entries[]
+        | [.key, (.value.pid // null | tostring), (.value.at // 0 | tostring)] | @tsv)
+      else "bad" end' <<<"$raw" 2>/dev/null) &&
+    [ "${listing%%$'\n'*}" = ok ] && [[ $'\n'$listing$'\n' != *$'\n'bad$'\n'* ]]; then
+    cur=$raw
+  else
     cur='{"sessions":{}}'
+    listing=""
+  fi
 
   # pid is "null" (never empty) when the session has no claude ancestor, e.g.
   # a test seed: an empty field would collapse under the tab IFS and the
-  # timestamp would be tested as a pid.
+  # timestamp would be tested as a pid. The "ok" lines name no pid and no at.
   local dead=() sid pid at
   while IFS=$'\t' read -r sid pid at; do
     [ -n "$sid" ] || continue
@@ -333,33 +417,26 @@ mutate() {
     elif [ -n "$at" ] && [ "$at" != "null" ] && [ $((NOW - at)) -gt "$TTL" ]; then
       dead+=("$sid")
     fi
-  done < <(jq -r '.sessions | to_entries[]
-    | [.key, (.value.pid // null | tostring), (.value.at // 0 | tostring)] | @tsv' <<<"$cur" 2>/dev/null)
+  done <<<"$listing"
 
   local deadjson='[]'
   if [ ${#dead[@]} -gt 0 ]; then
     deadjson=$(printf '%s\n' "${dead[@]}" | jq -R . | jq -s . 2>/dev/null) || deadjson='[]'
   fi
 
-  local tmp
-  tmp=$(mktemp "$STATE_DIR/.agent-alerts.XXXXXX" 2>/dev/null) || return 0
-  if jq --argjson dead "$deadjson" "$@" \
+  local after tmp
+  after=$(jq --argjson dead "$deadjson" "$@" \
     ".sessions |= with_entries(select(.key as \$k | (\$dead | index(\$k)) | not)) | $filter" \
-    <<<"$cur" >"$tmp" 2>/dev/null; then
-    # A decision to keep the record produces the same JSON; leave the file
-    # (inode, mtime) alone so the widget is not woken for nothing.
-    if cmp -s "$tmp" "$FILE" 2>/dev/null; then
-      rm -f "$tmp"
-    else
-      local after
-      after=$(cat "$tmp" 2>/dev/null)
-      if mv -f "$tmp" "$FILE" 2>/dev/null; then
-        MUTATE_BEFORE=$cur
-        MUTATE_AFTER=$after
-      else
-        rm -f "$tmp"
-      fi
-    fi
+    <<<"$cur" 2>/dev/null) || return 0
+  # A decision to keep the record produces the same JSON; leave the file
+  # (inode, mtime) alone so the widget is not woken for nothing.
+  [ "$after" != "$raw" ] || return 0
+  # The lock makes this process the only writer, so its pid names the
+  # temporary file.
+  tmp="$STATE_DIR/.agent-alerts.$$"
+  if printf '%s\n' "$after" 2>/dev/null >"$tmp" && mv -f "$tmp" "$FILE" 2>/dev/null; then
+    MUTATE_BEFORE=$cur
+    MUTATE_AFTER=$after
   else
     rm -f "$tmp"
   fi
@@ -398,11 +475,10 @@ core() {
     | {state: (if ($o | length) > 0 then "input" else $st end), open: $o, bg: ($bg // $r.bg // [])}' "$1"
 }
 # The stored record of session $1, read once without the lock, as one line
-# of two fields separated by the unit separator (0x1f, which `read` never
-# collapses the way it does whitespace): whether core $2 (with $3 as $st, $4
-# as $fp, $5 as $bg) is what the record already holds, and its at. Prints
-# nothing when there is no record or the file is unreadable.
-US=$'\x1f'
+# of two fields separated by US (which `read` never collapses the way it
+# does whitespace): whether core $2 (with $3 as $st, $4 as $fp, $5 as $bg) is
+# what the record already holds, and its at. Prints nothing when there is no
+# record or the file is unreadable.
 current() {
   jq -r --arg sid "$1" --arg st "$3" --arg fp "$4" --argjson bg "$5" \
     --arg me "$ME" --argjson handed "$HANDED" --argjson at "$NOW" \
@@ -426,11 +502,15 @@ REFRESH=3600
 # Always written when the guard holds, even when its workspace is focused:
 # the dot is a status light, not only an alert.
 set_state() {
-  local state=$1 openexpr=${2:-'$open'} guard=${3:-true} bg=${4:-null} sid wsjson winjson fp c
+  local state=$1 openexpr=${2:-'$open'} guard=${3:-true} bg=${4:-null} sid fp="" c
   local same cur_at
-  sid=$(field session_id)
+  sid=$P_SID
   [ -n "$sid" ] || return 0
-  fp=$(fingerprint)
+  # The fingerprint of the tool call (see header), empty without one.
+  if [ -n "$P_CALL" ]; then
+    fp=$(sha1sum <<<"$P_CALL")
+    fp=${fp:0:16}
+  fi
   c=$(core "$openexpr")
 
   # Fast path (see header): nothing to do when the record already says this.
@@ -444,8 +524,7 @@ set_state() {
   resolve || return 0
   [ -n "$RESOLVED_WS" ] || return 0
 
-  wsjson=$(printf '%s\n' $RESOLVED_WS | jq -s . 2>/dev/null) || return 0
-  winjson=$(printf '%s\n' $RESOLVED_WIN | jq -R . | jq -s . 2>/dev/null) || winjson='[]'
+  lists_json || return 0
 
   mutate "(.sessions[\$sid] // null) as \$r
     | if ($guard) then
@@ -454,7 +533,7 @@ set_state() {
                               open: \$c.open, bg: \$c.bg}
       else . end" \
     --arg sid "$sid" --arg st "$state" --arg fp "$fp" --arg me "$ME" --argjson handed "$HANDED" \
-    --argjson wss "$wsjson" --argjson wins "$winjson" \
+    --argjson wss "$WSJSON" --argjson wins "$WINJSON" \
     --argjson at "$NOW" --argjson pid "${RESOLVED_PID:-null}" --argjson bg "$bg"
 
   # The sound (see header): only when the write changed the state into
@@ -485,7 +564,7 @@ MAIN_DONE='$open | map(select(.by != ""))'
 # Forget every entry of the calling session.
 clear_session() {
   local sid
-  sid=$(field session_id)
+  sid=$P_SID
   [ -n "$sid" ] || return 0
   # `.value.sid` matches the v1.0 "<sid>@<ws>" records that an upgrade may
   # leave behind.
@@ -497,7 +576,7 @@ shift 2>/dev/null
 
 case "$cmd" in
 running)
-  event=$(field hook_event_name)
+  event=$P_EVENT
   # Claude Code's own agents only act on a session that is at work already.
   tool_guard=true
   is_internal && tool_guard=$BUSY
@@ -505,14 +584,14 @@ running)
   PostCompact)
     # After an auto-compact the agent carries on with the turn; after a
     # manual /compact it sits at the prompt with nothing pending: a clear.
-    if [ "$(field trigger)" != "auto" ]; then
+    if [ "$P_TRIGGER" != "auto" ]; then
       clear_session
       exit 0
     fi
     set_state running
     ;;
   PreToolUse)
-    tool=$(field tool_name)
+    tool=$P_TOOL
     if ! is_sub && { [ "$tool" = AskUserQuestion ] || [ "$tool" = ExitPlanMode ]; }; then
       # Claude's own question / plan approval: a prompt is open from now on.
       set_state input "($MOVES_ON) as \$open | $ASKS"
@@ -537,8 +616,8 @@ running)
   esac
   ;;
 input)
-  ntype=$(field notification_type)
-  if [ "$(field hook_event_name)" = PermissionRequest ] || [ -z "$ntype" ]; then
+  ntype=$P_NTYPE
+  if [ "$P_EVENT" = PermissionRequest ] || [ -z "$ntype" ]; then
     # The immediate signal: the caller's dialog for this tool is opening.
     set_state input "$ASKS"
   elif [ "$ntype" = idle_prompt ]; then
@@ -560,7 +639,7 @@ input)
 done)
   # Stop fires on the auto-compact boundary too. That continuation is not a
   # finished turn, and nothing would clear the badge it left behind.
-  [ "$(field stop_hook_active)" = "true" ] && exit 0
+  [ "$P_STOP_ACTIVE" = "true" ] && exit 0
   # The turn is over, but what it started in the background may still run:
   # background_tasks lists running subagents and background shells. While
   # any runs the session is working. Each that ends on its own hands back a
@@ -568,9 +647,7 @@ done)
   # not; it stays listed in bg until the next Stop). The main thread's
   # prompts ended with its turn; an agent's prompt stays open while that
   # agent is listed.
-  bg=$(jq -c '[.background_tasks[]? | objects | select(.status == "running") | .id | tostring] | unique' \
-    <<<"$payload" 2>/dev/null)
-  [ -n "$bg" ] || bg='[]'
+  bg=$P_BG
   listed='$open | map(select(.by != "" and (.by | IN($bg[]))))'
   if [ "$bg" = '[]' ]; then
     set_state done "$listed" true '[]'
