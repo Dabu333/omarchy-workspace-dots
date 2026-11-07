@@ -1,0 +1,164 @@
+#!/bin/bash
+# omarchy-workspace-dots-sync: build the bar's workspace widget from the
+# installed Omarchy stock widget plus the Workspace Dots patch.
+#
+#   omarchy-workspace-dots-sync            rebuild if the stock widget or our files changed
+#   omarchy-workspace-dots-sync --force    rebuild even if nothing changed
+#   omarchy-workspace-dots-sync --check    only say whether the patch applies (exit 0 / 3)
+#   omarchy-workspace-dots-sync --no-restart   do not restart the shell afterwards
+#
+# Upstream owns the workspace widget. The plugin folder
+# ~/.config/omarchy/plugins/$USER.workspaces therefore holds no hand-kept copy
+# of it, only what this script generates:
+#
+#   Workspaces.qml        the *installed* stock widget + plugin/workspaces-dots.patch
+#   AgentAlerts.js        the dot logic
+#   AgentAlertState.qml   state file, colours, pulses, acknowledging
+#   AgentDot.qml          the dot
+#
+# It runs after every `omarchy update` (post-update hook) and at every login
+# (post-boot hook, for updates made with plain pacman). When nothing changed
+# it compares one checksum and exits.
+#
+# The user never gets a broken bar: if the patch does not apply to the stock
+# widget, or the patched widget logs a QML error once the shell restarted,
+# the stock widget goes in unchanged (no dots) and a notification says so.
+#
+# Exit: 0 dots installed or unchanged, 3 stock widget installed instead
+# (or, with --check, the patch does not apply), 1 error.
+#
+# Environment (for tests; the defaults are the installed system):
+#   WSDOTS_SHARE   our files (plugin/*)   default /usr/local/share/omarchy-workspace-dots
+#   WSDOTS_STOCK   the stock widget       default $OMARCHY_PATH/shell/plugins/bar/widgets/Workspaces.qml
+#   WSDOTS_SETTLE  seconds the restarted shell gets before its log is read (default 2)
+set -uo pipefail
+
+omarchy_path=${OMARCHY_PATH:-/usr/share/omarchy}
+share=${WSDOTS_SHARE:-/usr/local/share/omarchy-workspace-dots}
+stock=${WSDOTS_STOCK:-$omarchy_path/shell/plugins/bar/widgets/Workspaces.qml}
+plugin_id="${USER:-$(id -un)}.workspaces"
+plugin_dir="$HOME/.config/omarchy/plugins/$plugin_id"
+stamp="$plugin_dir/.dots-sync"
+parts=(AgentAlerts.js AgentAlertState.qml AgentDot.qml)
+patch_file="$share/plugin/workspaces-dots.patch"
+
+force=0 restart=1 check_only=0
+for arg in "$@"; do
+  case $arg in
+  --force) force=1 ;;
+  --no-restart) restart=0 ;;
+  --check) check_only=1 ;;
+  -h | --help) sed -n '2,/^set -uo/{/^set -uo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
+  *) echo "omarchy-workspace-dots-sync: unknown option '$arg'" >&2; exit 1 ;;
+  esac
+done
+
+say() { printf 'omarchy-workspace-dots-sync: %s\n' "$*" >&2; }
+
+notify() { # notify <title> <body>
+  say "$1: $2"
+  command -v notify-send >/dev/null 2>&1 &&
+    notify-send -u critical -a "Workspace Dots" "$1" "$2" >/dev/null 2>&1
+  return 0
+}
+
+# Write the patched stock widget to $1. Fails when the patch does not apply
+# exactly (no fuzz: an anchor line that changed upstream is a refusal, not a
+# guess) or the result lacks either insertion.
+build() {
+  local out=$1 work
+  work=$(mktemp -d) || return 1
+  if (cd "$work" && patch --silent --fuzz=0 --forward --no-backup-if-mismatch \
+        -o patched.qml "$stock" <"$patch_file") >/dev/null 2>&1 &&
+     grep -q 'AgentAlertState {' "$work/patched.qml" && grep -q 'AgentDot {' "$work/patched.qml"; then
+    mv -f "$work/patched.qml" "$out"
+    rm -rf "$work"
+    return 0
+  fi
+  rm -rf "$work"
+  return 1
+}
+
+# Lines the running Omarchy shell logged about our plugin folder that are
+# errors. Two warnings every plugin gets are not.
+shell_errors() {
+  command -v quickshell >/dev/null 2>&1 || return 0
+  quickshell log --no-color -p "$omarchy_path/shell" -n 2>/dev/null |
+    grep -F "/plugins/$plugin_id/" |
+    grep -v -e 'is outside of the config folder' -e 'Handler was registered but will not be used'
+}
+
+restart_shell() {
+  omarchy restart shell >/dev/null 2>&1 || true
+  # `omarchy plugin list` asks the running shell, so it answers once the new
+  # one is up; then give it a moment to create the bar widgets.
+  local i
+  for i in $(seq 1 50); do omarchy plugin list >/dev/null 2>&1 && break; sleep 0.2; done
+  sleep "${WSDOTS_SETTLE:-2}"
+}
+
+# Install file $1 as $plugin_dir/$2 without a moment of a half-written file.
+put() {
+  install -m 644 "$1" "$plugin_dir/.$2.new" && mv -f "$plugin_dir/.$2.new" "$plugin_dir/$2"
+}
+
+fall_back_to_stock() { # fall_back_to_stock <key> <why>
+  put "$stock" Workspaces.qml || { say "cannot write $plugin_dir"; exit 1; }
+  printf '%s stock\n' "$1" >"$stamp"
+  [ $restart = 1 ] && restart_shell
+  notify "Workspace dots are off" "$2 The bar shows Omarchy's own workspace widget, without dots. Update omarchy-workspace-dots, or see 'omarchy-workspace-dots-sync --check'."
+  exit 3
+}
+
+# --- preconditions ----------------------------------------------------------
+[ -f "$stock" ] || { notify "Workspace dots are off" "Omarchy no longer has its workspace widget at $stock."; exit 1; }
+for f in "${parts[@]}" workspaces-dots.patch; do
+  [ -f "$share/plugin/$f" ] || { say "missing $share/plugin/$f; run install.sh again"; exit 1; }
+done
+
+if [ $check_only = 1 ]; then
+  tmp=$(mktemp)
+  if build "$tmp"; then rm -f "$tmp"; say "the patch applies to $stock"; exit 0; fi
+  rm -f "$tmp"
+  say "the patch does NOT apply to $stock. What upstream changed around our two anchors:"
+  patch --fuzz=0 --dry-run -o /dev/null "$stock" <"$patch_file" >&2
+  exit 3
+fi
+
+if [ ! -d "$plugin_dir" ]; then
+  say "$plugin_dir does not exist (Workspace Dots not installed); nothing to do"
+  exit 0
+fi
+
+# One checksum over everything the result is made of.
+key=$(cat "$stock" "$patch_file" "${parts[@]/#/$share/plugin/}" | sha256sum | cut -d' ' -f1)
+read -r old_key old_mode 2>/dev/null <"$stamp" || old_key="" old_mode=""
+if [ $force = 0 ] && [ "$old_key" = "$key" ] && [ -f "$plugin_dir/Workspaces.qml" ]; then
+  [ "$old_mode" = dots ] && exit 0
+  # Still on the stock widget for this very stock version: remind, no rebuild.
+  notify "Workspace dots are off" "The dots patch does not fit this Omarchy's workspace widget. Update omarchy-workspace-dots, or see 'omarchy-workspace-dots-sync --check'."
+  exit 3
+fi
+
+# --- build and install ------------------------------------------------------
+built=$(mktemp)
+trap 'rm -f "$built"' EXIT
+if ! build "$built"; then
+  fall_back_to_stock "$key" "Omarchy changed its workspace widget where the dots hook in."
+fi
+
+for f in "${parts[@]}"; do put "$share/plugin/$f" "$f" || { say "cannot write $plugin_dir"; exit 1; }; done
+put "$built" Workspaces.qml || { say "cannot write $plugin_dir"; exit 1; }
+printf '%s dots\n' "$key" >"$stamp"
+say "built $plugin_dir/Workspaces.qml from $stock + workspaces-dots.patch"
+
+if [ $restart = 1 ]; then
+  restart_shell
+  errors=$(shell_errors)
+  if [ -n "$errors" ]; then
+    say "the patched widget logged errors:"
+    printf '%s\n' "$errors" >&2
+    fall_back_to_stock "$key" "The patched workspace widget failed to load: $(head -1 <<<"$errors" | cut -c1-160)"
+  fi
+fi
+exit 0

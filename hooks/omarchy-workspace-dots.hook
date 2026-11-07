@@ -1,0 +1,8 @@
+#!/bin/bash
+# Omarchy Workspace Dots: rebuild the bar's workspace widget when an Omarchy
+# update changed the stock one. install.sh puts this file in
+# ~/.config/omarchy/hooks/post-update.d/ (runs at the end of `omarchy update`)
+# and post-boot.d/ (runs at login, which catches a plain `pacman -Syu`). When
+# nothing changed it costs one checksum. See omarchy-workspace-dots-sync.
+command -v omarchy-workspace-dots-sync >/dev/null 2>&1 || exit 0
+exec omarchy-workspace-dots-sync
