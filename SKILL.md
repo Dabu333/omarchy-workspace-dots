@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "Omarchy Workspace Dots" v1.2.0 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "Omarchy Workspace Dots" v1.3.0 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # Omarchy Workspace Dots — agent instructions
@@ -31,9 +31,10 @@ ten hook events in `hooks/claude-hooks.json` (`UserPromptSubmit`,
 `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`,
 `Notification`, `Stop`, `StopFailure`, `PostCompact`, `SessionEnd`; check
 with `grep -c PostToolUseFailure "$(readlink -f "$(command -v claude)")"` if
-in doubt). Verified on Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell 0.3.1 /
-Claude Code 2.1.288, with and without herdr 0.8.2 (v1.2.0); v1.1.1 on the
-same stack with Claude Code 2.1.284.
+in doubt), `patch`. Verified on Omarchy 4.5.0-3 / Hyprland 0.56.2 /
+Quickshell 0.3.2 / Claude Code 2.1.319 with two monitors (v1.3.0); v1.2.0 on
+Omarchy 4.0.4 / Quickshell 0.3.1 / Claude Code 2.1.288, with and without
+herdr 0.8.2 — v1.2.0 does not work on Omarchy 4.5 (issue #12).
 
 ## 2. Install
 
@@ -48,10 +49,18 @@ updates). Do not try `curl … | bash` or an SSH clone — the raw URL 404s and
 there is usually no SSH key.
 
 If the user wants it done by hand, follow README "Install (A → Z)" exactly;
-the four pieces are `bin/omarchy-agent-alert`, `assets/sounds/*.mp3` (into
-`/usr/local/share/omarchy-workspace-dots/sounds/`), `plugin/Workspaces.qml`
-(into the `omarchy plugin clone omarchy.workspaces` directory), and
-`hooks/claude-hooks.json` merged into `~/.claude/settings.json`.
+the pieces are `bin/omarchy-agent-alert`, `assets/sounds/*.mp3` (into
+`/usr/local/share/omarchy-workspace-dots/sounds/`), the bar widget, and
+`hooks/claude-hooks.json` merged into `~/.claude/settings.json`. The bar
+widget is **generated**, never copied: `bin/omarchy-workspace-dots-sync`
+applies `plugin/workspaces-dots.patch` to the installed stock
+`Workspaces.qml` and puts `plugin/AgentAlerts.js`, `AgentAlertState.qml`,
+`AgentDot.qml` beside it in the `omarchy plugin clone omarchy.workspaces`
+directory; `hooks/omarchy-workspace-dots.hook` in
+`~/.config/omarchy/hooks/{post-update,post-boot}.d/` reruns it after every
+update. Never edit the generated `Workspaces.qml` in the plugin folder: the
+next sync overwrites it. A change to the dots goes into `plugin/`; a change
+to which pills exist belongs to upstream.
 
 Never hand-edit `~/.config/omarchy/shell.json`; `omarchy plugin clone/enable`
 own it. Back up before touching `~/.claude/settings.json` (no git here).
@@ -64,8 +73,10 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    mode 600.
 2. Run the scripts that need no bar and no focus, from the checkout:
    ```bash
-   tests/install.sh && tests/helper.sh && tests/stress.sh && tests/replay.sh
+   node --test tests/agent-alerts.test.js && tests/sync.sh && tests/install.sh && tests/helper.sh && tests/stress.sh && tests/replay.sh
    ```
+   `tests/sync.sh` (a) checks that the patch fits the stock widget installed
+   on this machine; red there means Omarchy moved an anchor line.
    They use scratch directories and fakes; the real state file, settings and
    system are never touched. Each ends with an `ok:` list and exit 0.
    `tests/replay.sh` replays hook traces of real sessions
@@ -79,14 +90,17 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    `tests/multi.sh` additionally launches three headless `claude -p` sessions
    and, in its last part, switches the user's focus away and back for about a
    second — say so before running it; every monitor ends on the workspace it
-   showed. Any number of monitors, anywhere in the layout, works. They need
-   pills among 1–5 whose workspace no monitor shows and that show no dot
+   showed. Any number of monitors, anywhere in the layout, works. Since
+   Omarchy 4.5 each monitor's bar shows its own block (ws 1–10, 11–20, …,
+   labelled 1–10); the tests take Hyprland's ids. They need pills among the
+   first five of the focused monitor's block whose workspace no monitor shows and that show no dot
    (`tests/move.sh` two, `tests/multi.sh` one). A dot of the user's own
    sessions blocks its pill: white while that session works, green until
    the user has looked at its workspace.
    ```bash
-   tests/move.sh && tests/multi.sh
+   tests/blocks.sh && tests/move.sh && tests/multi.sh
    ```
+   `tests/blocks.sh` checks every monitor's bar against its own block.
    If the user runs `herdr`, also `tests/herdr.sh`: a herdr session of its
    own in two windows that open directly on workspaces off screen, and one
    short interactive Claude session (sonnet) in it, prompted through herdr's
@@ -282,14 +296,22 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   Write in 830 ms at load ~10, `tests/helper.sh` case 17). `timeout`'s
   SIGTERM does not cut such an operation short either: bash holds it back
   until the operation ends.
+- **A copy of the stock widget breaks silently.** Up to v1.2.0 the plugin
+  was a full copy of Omarchy 4.0.1's `Workspaces.qml` with the dots woven in.
+  Omarchy 4.5 gave every monitor its own block of ten workspaces; the copy
+  still showed pills 1–5, marked nothing and lit no dot, with no error in the
+  shell log, and the installer's sha check never ran because `omarchy update`
+  does not run our installer (issue #12). Hence the patch, the sync after
+  every update, and the fallback to the stock widget. Do not go back to a
+  copy, and do not overlay dots on the stock widget's children by index.
 - `omarchy plugin clone` derives the id from `$USER` → `<user>.workspaces`;
   `moduleName: "omarchy.workspaces"` inside the QML stays as-is (`clonedFrom`
   routes IPC).
 
 ## 5. Rollback
 
-`./uninstall.sh` (hooks first, then helper and sounds, plugin, state file,
-temp files, lock), or: `omarchy plugin disable <user>.workspaces`,
+`./uninstall.sh` (hooks first, then helper, sync and sounds, plugin and its
+two Omarchy hooks, state file, temp files, lock), or: `omarchy plugin disable <user>.workspaces`,
 `omarchy plugin enable omarchy.workspaces left`, delete the `hooks` entries
 containing `omarchy-agent-alert` from `~/.claude/settings.json`. To fall back
 to v1.0: `git checkout v1.0 && rm -f ~/.local/state/omarchy/agent-alerts.json && ./install.sh`

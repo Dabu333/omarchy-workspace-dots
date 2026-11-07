@@ -33,16 +33,18 @@ if [ -f "$settings" ]; then
 fi
 
 # --- 2. helper and sounds (root-owned, so sudo), old user-writable copies ----
-say "Removing /usr/local/bin/omarchy-agent-alert and /usr/local/share/omarchy-workspace-dots (sudo)"
-sudo rm -f /usr/local/bin/omarchy-agent-alert
+say "Removing /usr/local/bin/omarchy-agent-alert, omarchy-workspace-dots-sync and /usr/local/share/omarchy-workspace-dots (sudo)"
+sudo rm -f /usr/local/bin/omarchy-agent-alert /usr/local/bin/omarchy-workspace-dots-sync
 sudo rm -rf /usr/local/share/omarchy-workspace-dots
 rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
 
-# --- 3. bar plugin: back to the stock workspaces widget ---------------------
+# --- 3. bar plugin and its Omarchy hooks: back to the stock widget ----------
 say "Restoring the built-in omarchy.workspaces widget"
 omarchy plugin disable "$plugin_id" 2>/dev/null || true
 omarchy plugin enable omarchy.workspaces left 2>/dev/null || true
 rm -rf "$HOME/.config/omarchy/plugins/$plugin_id"
+rm -f "$HOME/.config/omarchy/hooks/post-update.d/omarchy-workspace-dots.hook" \
+      "$HOME/.config/omarchy/hooks/post-boot.d/omarchy-workspace-dots.hook"
 
 # --- 4. state file, its temp files, the lock ---------------------------------
 say "Removing $state_dir/agent-alerts.json"
