@@ -207,15 +207,18 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **Multiplexers.** If the ancestry shows `herdr server` (or the claude env has
   `HERDR_ENV=1`), the plain tree walk resolves to the workspace of the window
   that *first* started the server — wrong for every other window. The shipped
-  helper handles herdr via `ss -xp` socket peers and records every window
+  helper handles herdr in `lib/herdr.sh` (sourced only when a `herdr`
+  ancestor or `HERDR_SOCKET_PATH` exists; such a session is resolved on
+  every write, all others once per claude process) via `ss -xp` socket
+  peers and records every window
   attached to the server: herdr 0.8.2 gives each window a view of its own but
   does not say which one shows the pane (`tests/herdr.sh` checks this with a
   real session). `HERDR_SOCKET_PATH` is asked only when the walk meets
   neither a herdr server nor a window: every process started from a herdr
   pane inherits it, and a session in a terminal started there belongs to
   that terminal (`tests/helper.sh` case 12b). tmux/zellij are **not**
-  handled (server is reparented to init); if the user runs those, extend
-  `herdr_client_windows` with the same peer-inode approach against the
+  handled (server is reparented to init); if the user runs those, write a
+  module like `lib/herdr.sh` with the same peer-inode approach against the
   tmux/zellij server pid and tell the user it is new, untested code.
 - **pid ↔ workspace is not 1:1** (Nautilus owns windows on several
   workspaces). Keep the "bail on ambiguity" branch; several windows of one

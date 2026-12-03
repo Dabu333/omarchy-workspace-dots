@@ -85,8 +85,8 @@ herdr's two notification sounds:
   `notification_sound_for_state_change_with_agent_labels` and
   `active_tab_suppresses_notifications`).
 - **Detached.** The hook returns at once; the sound plays in its own
-  process with the first of herdr's players that plays it: `paplay`,
-  `pw-play`, `ffplay`, `mpg123`, `mpv` (15 s limit each, as in herdr). The
+  process with the first player of a fallback list that plays it: `paplay`,
+  `pw-play`, `ffplay`, `mpg123`, `mpv` (15 s limit each). The
   files live in `/usr/local/share/omarchy-workspace-dots/sounds/`; without
   them, or without any of the players, there is no sound and nothing else
   changes.
@@ -193,9 +193,14 @@ one under `herdr`) also asks `hyprctl -j clients`, and under `herdr` one
 
 A change into `done`, `error` or `input` also plays a sound (see Sound),
 from `/usr/local/share/omarchy-workspace-dots/sounds/`, root-owned as well.
+Everything that knows herdr is in `lib/herdr.sh`, installed root-owned as
+`/usr/local/share/omarchy-workspace-dots/herdr.sh`; the helper reads it only
+for a session that may run in herdr (a `herdr` ancestor, or
+`$HERDR_SOCKET_PATH` set).
 
 ```bash
 sudo install -o root -g root -m 755 bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert
+sudo install -D -o root -g root -m 644 lib/herdr.sh /usr/local/share/omarchy-workspace-dots/herdr.sh
 sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/sounds assets/sounds/done.mp3 assets/sounds/request.mp3
 ```
 

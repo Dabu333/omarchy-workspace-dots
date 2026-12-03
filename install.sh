@@ -81,6 +81,8 @@ fi
 # Claude Code hook executes (hardening ticket 06). Needs sudo once per install.
 say "Installing /usr/local/bin/omarchy-agent-alert (root-owned; sudo)"
 sudo install -o root -g root -m 755 "$here/bin/omarchy-agent-alert" /usr/local/bin/omarchy-agent-alert
+# Its herdr support, sourced only for sessions that may run in herdr.
+sudo install -D -o root -g root -m 644 "$here/lib/herdr.sh" /usr/local/share/omarchy-workspace-dots/herdr.sh
 # Older installs put a user-writable copy in ~/.local/bin; remove it and its backups.
 rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
 # herdr's two sounds, which the helper plays; root-owned like the helper.
@@ -187,7 +189,7 @@ esac
 cat <<DONE
 
 Installed Omarchy Workspace Dots v1.3.0.
-  helper : /usr/local/bin/omarchy-agent-alert (root-owned)
+  helper : /usr/local/bin/omarchy-agent-alert, herdr support in /usr/local/share/omarchy-workspace-dots/herdr.sh (root-owned)
   sounds : $sounds (root-owned)
   plugin : $plugin_dir  (id $plugin_id; built from the stock widget + workspaces-dots.patch)
   sync   : /usr/local/bin/omarchy-workspace-dots-sync, run by $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook

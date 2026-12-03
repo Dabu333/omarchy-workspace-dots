@@ -280,34 +280,14 @@ walk_up() {
   return 1
 }
 
-# herdr is a client/server multiplexer: every pane is a child of "herdr
-# server", which itself is a child of whichever terminal first launched it.
-# The tree walk therefore always lands on that first terminal's workspace.
-# The windows that actually show the pane are the attached herdr *clients*;
-# find them through their unix-socket connections to the server and walk
-# each one up to its terminal window. Prints "ws addr" pairs, one per line.
-herdr_client_windows() {
-  local server=$1 ss_out inodes peers pid ws
-  command -v ss >/dev/null 2>&1 || return 1
-  ss_out=$(ss -xpH 2>/dev/null) || return 1
-  # ss -x columns: Netid State Recv-Q Send-Q LocalPath LocalInode PeerPath PeerInode users:(...)
-  inodes=$(awk -v s="pid=$server," '$9 ~ s { print $6 }' <<<"$ss_out")
-  [ -n "$inodes" ] || return 1
-  peers=$(awk -v s="pid=$server," -v inodes="$inodes" '
-    BEGIN { n = split(inodes, a, "\n"); for (i = 1; i <= n; i++) want[a[i]] = 1 }
-    ($8 in want) && $9 !~ s {
-      while (match($9, /pid=[0-9]+/)) {
-        print substr($9, RSTART + 4, RLENGTH - 4)
-        $9 = substr($9, RSTART + RLENGTH)
-      }
-    }' <<<"$ss_out" | sort -u)
-  [ -n "$peers" ] || return 1
-  for pid in $peers; do
-    [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "herdr" ] || continue
-    walk_up "$pid" && [ -n "$WALK_WS" ] || continue
-    for w in $WALK_WIN; do echo "$WALK_WS $w"; done
-  done | sort -u
-}
+# herdr support lives in its own file, sourced only when herdr may be
+# involved (MAYBE_HERDR, see set_state): next to this script in a checkout
+# (lib/herdr.sh), in the root-owned share folder once installed.
+case $0 in
+/usr/local/bin/*) HERDR_LIB=/usr/local/share/omarchy-workspace-dots/herdr.sh ;;
+*) HERDR_LIB=${0%/*}/../lib/herdr.sh ;;
+esac
+MAYBE_HERDR=""
 
 # Sets RESOLVED_WS (one or more workspace ids, newline separated),
 # RESOLVED_WIN (window addresses, newline separated), RESOLVED_PID, and
@@ -321,7 +301,7 @@ IN_HERDR=""
 CLIENT_MAP=""
 declare -A CLIENT_ROWS=()
 resolve() {
-  local ws win server walked p w a
+  local ws win walked p w a
   # "pid ws addr" per window, addr as Quickshell reports it (lower-case hex,
   # no 0x). AGENT_ALERT_CLIENT_MAP is a test seam for the multi-window cases.
   if [ -n "${AGENT_ALERT_CLIENT_MAP:-}" ]; then
@@ -343,32 +323,9 @@ resolve() {
   win=$WALK_WIN
   RESOLVED_PID=${AGENT_ALERT_CLAUDE_PID:-$WALK_CLAUDE}
 
-  # A "herdr server" passed on the way up, below the window.
-  server=""
-  for p in "${!WALK_PIDS[@]}"; do
-    [ "${WALK_COMMS[$p]}" = herdr ] && tr '\0' ' ' <"/proc/${WALK_PIDS[$p]}/cmdline" 2>/dev/null | grep -qw server &&
-      { server=${WALK_PIDS[$p]}; break; }
-  done
   IN_HERDR=""
-  # Neither a herdr server nor a window on the way up (walk_up returned 1):
-  # look the server up by the socket herdr names in its panes' environment.
-  # Not once the walk met a window: every process started from a herdr pane
-  # inherits $HERDR_SOCKET_PATH, a terminal started there included, and a
-  # session in that terminal is not in herdr.
-  if [ -z "$server" ] && [ "$walked" = 1 ] && [ -n "${HERDR_SOCKET_PATH:-}" ] && command -v ss >/dev/null 2>&1; then
-    server=$(ss -xlpH 2>/dev/null | awk -v p="$HERDR_SOCKET_PATH" '$5 == p' |
-      grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
-  fi
-  if [ -n "$server" ]; then
-    # herdr plays its own sound for its panes (see sound_on).
-    IN_HERDR=1
-    local pairs
-    pairs=$(herdr_client_windows "$server")
-    if [ -n "$pairs" ]; then
-      RESOLVED_WS=$(awk '{ print $1 }' <<<"$pairs" | sort -un)
-      RESOLVED_WIN=$(awk '{ print $2 }' <<<"$pairs" | sort -u)
-      return 0
-    fi
+  if [ -n "$MAYBE_HERDR" ] && declare -F herdr_resolve >/dev/null; then
+    herdr_resolve "$walked" && return 0
   fi
 
   [ -n "$ws" ] || return 1
@@ -496,8 +453,8 @@ mutate() {
 # Whether this session gets a sound at all: not when muted, not in herdr.
 sound_on() { [ "$IN_HERDR" != 1 ] && [ "${AGENT_ALERT_SOUND:-}" != off ]; }
 # Play sound $1 (done | request), detached, so the hook returns at once.
-# The players and their arguments are herdr's (src/sound.rs), each with
-# herdr's 15 s limit; the first that plays the file wins.
+# A fallback list of players, each with a 15 s limit; the first that plays
+# the file wins.
 # Test seams: AGENT_ALERT_SOUND_DIR holds the sounds, AGENT_ALERT_PLAYER
 # names one program to play them instead.
 SOUND_DIR="${AGENT_ALERT_SOUND_DIR:-/usr/local/share/omarchy-workspace-dots/sounds}"
@@ -604,13 +561,13 @@ set_state() {
 
   # The claude process above this hook, from /proc alone (no client list:
   # the walk goes up to init), and whether herdr may be involved.
-  local own_pid maybe_herdr="" home_ws home_win
+  local own_pid home_ws home_win
   walk_up $$
   own_pid=${AGENT_ALERT_CLAUDE_PID:-$WALK_CLAUDE}
   [[ $own_pid =~ ^[1-9][0-9]*$ ]] || own_pid=null
   started_at "$own_pid"
-  [ -z "${HERDR_SOCKET_PATH:-}" ] || maybe_herdr=1
-  [[ " ${WALK_COMMS[*]} " != *" herdr "* ]] || maybe_herdr=1
+  [ -z "${HERDR_SOCKET_PATH:-}" ] || MAYBE_HERDR=1
+  [[ " ${WALK_COMMS[*]} " != *" herdr "* ]] || MAYBE_HERDR=1
 
   # Fast path (see header): nothing to do when the record already says this.
   # Whether the guard would hold or not, the outcome is the same record.
@@ -623,11 +580,13 @@ set_state() {
   # The window is resolved once per claude process (see header): a record of
   # this process that names a window is reused without asking the compositor.
   # A herdr pane is resolved every time: the windows attached to herdr change.
-  if [ -n "$home_win" ] && [ -z "$maybe_herdr" ]; then
+  if [ -n "$home_win" ] && [ -z "$MAYBE_HERDR" ]; then
     RESOLVED_PID=$own_pid
     WSJSON=$home_ws
     WINJSON=$home_win
   else
+    # shellcheck source=../lib/herdr.sh
+    [ -z "$MAYBE_HERDR" ] || . "$HERDR_LIB" 2>/dev/null
     resolve || return 0
     [ -n "$RESOLVED_WS" ] || return 0
     lists_json || return 0
