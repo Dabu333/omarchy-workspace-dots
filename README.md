@@ -215,8 +215,8 @@ line visible:
 |---|---|
 | `plugin/AgentAlerts.js` | the dot logic as pure functions (records → state per workspace id, severity, acknowledgement, visible workspaces), no Quickshell; tested under `node` |
 | `plugin/AgentAlertState.qml` | an invisible item: watches the state file and the theme's `colors.toml`, maps window addresses to workspaces live, runs the two shared pulses, acknowledges green/red records when their workspace leaves the screen. Asked through `stateFor(id)`, `colorFor(state)`, `pulseFor(state)`, `tooltipFor(state)` |
-| `plugin/AgentDot.qml` | the dot |
-| `plugin/workspaces-dots.patch` | the only change to the stock widget: two insertions, each between two lines upstream has no reason to touch (after `id: root`, and at the top of the pill delegate) |
+| `plugin/AgentDot.qml` | the dot, and the pill's label colour and tooltip (set on its parent pill through `Binding`s; off for no state, so the pill stays stock) |
+| `plugin/workspaces-dots.patch` | the only change to the stock widget: two one-line insertions, each between two lines upstream has no reason to touch (after `id: root`: the `AgentAlertState`; at the top of the pill delegate: one `AgentDot` handed `agents.stateFor(modelData)`) |
 
 `bin/omarchy-workspace-dots-sync` builds the plugin folder from those: it
 applies the patch to the **installed**
