@@ -113,7 +113,9 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 FILE="$STATE_DIR/agent-alerts.json"
 # The lock lives outside STATE_DIR on purpose: Quickshell's FileView watches
 # that directory, and lock churn there would wake it for nothing.
-LOCK="${XDG_RUNTIME_DIR:-/tmp}/omarchy-agent-alert.lock"
+# Without XDG_RUNTIME_DIR the fallback in /tmp is per user (review F6): a
+# lock shared by all users would let one user's hooks stall another's.
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then LOCK=$XDG_RUNTIME_DIR/omarchy-agent-alert.lock; else LOCK=/tmp/omarchy-agent-alert.$UID.lock; fi
 TTL=43200 # 12h; nothing legitimately waits that long
 NOW=$(date +%s) # not $EPOCHSECONDS: tests/replay.sh hands NOW in through a date shim
 
@@ -407,6 +409,9 @@ mutate() {
   MUTATE_AFTER=""
 
   [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+  # Lock and temporary file mode 600, as install.sh writes the state file:
+  # a redirection would otherwise take the caller's umask, usually 022.
+  umask 077
   exec 9>"$LOCK" 2>/dev/null || { drop "cannot open lock $LOCK"; return 0; }
   # A hook has 10 s in total; one read-modify-write takes well under 100 ms.
   # Nine background agents writing at once lost a SessionEnd behind a 1 s
@@ -457,10 +462,8 @@ mutate() {
   # (inode, mtime) alone so the widget is not woken for nothing.
   [ "$after" != "$raw" ] || return 0
   # The lock makes this process the only writer, so its pid names the
-  # temporary file. Mode 600, as install.sh writes the state file: the
-  # redirection would otherwise take the caller's umask, usually 022.
+  # temporary file.
   tmp="$STATE_DIR/.agent-alerts.$$"
-  umask 077
   if printf '%s\n' "$after" 2>/dev/null >"$tmp" && mv -f "$tmp" "$FILE" 2>/dev/null; then
     MUTATE_BEFORE=$cur
     MUTATE_AFTER=$after
@@ -663,9 +666,10 @@ input)
     # the main thread's prompt is gone. Background tasks still running (bg)
     # keep the session working; an agent's prompt stays open.
     set_state done "$MAIN_DONE" "$NOT_FRESH and $BUSY and ((\$r.bg // []) | length) == 0"
-  elif grep -qw -- "$ntype" <<<"$WANTED_NOTIFICATIONS"; then
+  elif [[ $ntype != *[[:space:]]* && " $WANTED_NOTIFICATIONS " == *" $ntype "* ]]; then
     # Belt and braces: settings.json already carries a matcher, but filtering
-    # here too means a matcher that changes shape cannot start false-alerting.
+    # here too (one exact word, never a pattern: review F7) means a matcher
+    # that changes shape cannot start false-alerting.
     # These notifications are sent >= 6 s after the dialog opened and are
     # fire-and-forget, so one landing on a fresh record is late news about a
     # prompt that was just answered. They name neither owner nor tool, so

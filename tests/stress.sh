@@ -12,7 +12,7 @@
 # and the lock lives outside the state directory. Prints the wall time of the
 # ninety events as the performance baseline. Exit 0 when everything holds.
 #
-#   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/stress.sh   # test the repo copy
+#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/stress.sh   # test the installed copy
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq flock sha1sum

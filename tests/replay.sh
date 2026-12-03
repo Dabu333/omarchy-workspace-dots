@@ -52,11 +52,11 @@
 #
 # Exit 0 when all five hold for the whole trace (for every trace), 1
 # otherwise, also for a trace that cannot be read or holds no hook event.
-#   WSDOTS_HELPER   helper under test (default: the installed one)
+#   WSDOTS_HELPER   helper under test (default: the checkout's)
 #   WSDOTS_WIRING   hooks file (default: the repo's hooks/claude-hooks.json)
 #   QUIET=1         print only violations and the verdict
 #
-#   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/replay.sh   # test the repo copy
+#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/replay.sh   # test the installed copy
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq

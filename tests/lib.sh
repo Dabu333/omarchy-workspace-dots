@@ -1,7 +1,8 @@
 #!/bin/bash
 # Shared helpers for the omarchy-workspace-dots test scripts. Source it.
 #
-#   WSDOTS_HELPER   helper under test (default: the installed one)
+#   WSDOTS_HELPER   helper under test (default: this checkout's bin/omarchy-agent-alert;
+#                   /usr/local/bin/omarchy-agent-alert tests the installed one)
 #   XDG_STATE_HOME  where the helper writes agent-alerts.json (leave unset to
 #                   test against the real bar)
 #
@@ -14,12 +15,12 @@
 # instead (real sessions launched from the window). Nothing here touches the
 # user's focus.
 
-WSDOTS_HELPER=${WSDOTS_HELPER:-/usr/local/bin/omarchy-agent-alert}
 WSDOTS_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agent-alerts.json"
 WSDOTS_THEME="$HOME/.local/state/omarchy/current/theme"
 WSDOTS_RUN="${XDG_RUNTIME_DIR:-/tmp}/wsdots-test"
 WSDOTS_APP_ID=wsdots-test
 WSDOTS_TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+WSDOTS_HELPER=${WSDOTS_HELPER:-$(cd "$WSDOTS_TESTS_DIR/.." && pwd)/bin/omarchy-agent-alert}
 # No test rings: neither the helper under test nor the installed one, which
 # the hooks of the real sessions some tests start call. tests/helper.sh turns
 # the sound on for its own sound cases only.

@@ -32,7 +32,7 @@
 #   poller.log      "<epoch ns> <state> <at>" per change of the record
 #   tty.log         raw terminal output of the session
 #
-# Isolation: the helper under test (default: the installed one) writes to
+# Isolation: the helper under test (default: the checkout's) writes to
 # $OUT/state; the hooks installed in ~/.claude/settings.json run too and write
 # to $OUT/sink. The real bar and ~/.local/state are never touched. The session
 # runs with cwd = the repo (already trusted, so no trust dialog and no edit of
@@ -47,7 +47,7 @@
 #   WSDOTS_SETTINGS  JSON object merged into the generated settings, e.g.
 #                    '{"promptSuggestionEnabled": false}'
 #
-#   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/capture.sh ask   # capture with the repo copy
+#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/capture.sh ask   # capture with the installed copy
 set -u
 SC=${1:-}
 case $SC in ask | plan | bg | bg-permission | bg-kill | bg-deny | bg-two-dialogs | bg-clear) ;; *) echo "usage: tests/capture.sh <ask|plan|bg|bg-permission|bg-kill|bg-deny|bg-two-dialogs|bg-clear>" >&2; exit 2 ;; esac

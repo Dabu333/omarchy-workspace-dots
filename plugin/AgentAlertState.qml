@@ -223,7 +223,7 @@ Item {
         var key = items[i].sid + "@" + items[i].at
         if (seen[key]) continue
         seen[key] = true
-        root.bar.run("omarchy-agent-alert clear --sid " + Util.shellQuote(String(items[i].sid))
+        root.bar.run("/usr/local/bin/omarchy-agent-alert clear --sid " + Util.shellQuote(String(items[i].sid))
                      + " --at " + Util.shellQuote(String(items[i].at)))
       }
     }

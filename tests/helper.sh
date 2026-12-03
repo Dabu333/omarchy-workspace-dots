@@ -10,7 +10,7 @@
 # file it was handed; the speakers stay silent. Exit 0 when every assertion
 # holds, 1 with the first failure.
 #
-#   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/helper.sh   # test the repo copy
+#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/helper.sh   # test the installed copy
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq sha1sum
@@ -179,6 +179,15 @@ hook input "$(ev Notification '{"notification_type":"permission_prompt"}')"
 expect input "" "permission_prompt on an old record"
 hook input "$(ev Notification '{"notification_type":"auth_success"}')"
 expect input "" "unwanted notification type is a no-op"
+# The type is one exact word of the list, never a pattern (review F7).
+reset
+hook running "$(ev UserPromptSubmit)"
+age "$S" 5
+for t in 'permission.prompt' 'permission_.*' 'prompt' 'permission_prompt agent_needs_input'; do
+  hook input "$(ev Notification "$(jq -nc --arg t "$t" '{notification_type: $t}')")"
+  state_is running || fail "notification_type '$t' was taken for a wanted one"
+done
+ok "a notification_type that only matches as a pattern or substring is a no-op"
 
 # 8. idle_prompt corrects running/input to done and leaves done alone
 age "$S" 5

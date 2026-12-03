@@ -98,14 +98,13 @@ tests/capture.sh ask                                  # real session, ~20 s (bg,
 tests/replay.sh "$XDG_RUNTIME_DIR/wsdots-diag/ask/payloads.jsonl"
 ```
 
-As in every script under `tests/`, the helper under test is the installed one;
-`WSDOTS_HELPER=./bin/omarchy-agent-alert` in front of a command tests the checkout's. For an
+As in every script under `tests/`, the helper under test is the checkout's;
+`WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert` in front of a command tests the installed one. For an
 older commit's column: `git show <commit>:bin/omarchy-agent-alert >/tmp/h && chmod +x /tmp/h`,
 then `WSDOTS_HELPER=/tmp/h` in front of the loop, and that commit's `hooks/claude-hooks.json`
 as `WSDOTS_WIRING`.
 
-- **replay.sh** runs the helper under test (`WSDOTS_HELPER`, default: the installed
-  one). A `date` shim hands it each event's own capture second as `NOW`, so
+- **replay.sh** runs the helper under test (`WSDOTS_HELPER`, default: the checkout's). A `date` shim hands it each event's own capture second as `NOW`, so
   freshness and the 60-s `idle_prompt` gap behave as they did live, without sleeping. The window
   resolves through the helper's `AGENT_ALERT_CLIENT_MAP` seam. State goes to a temp
   `XDG_STATE_HOME`. Which event calls which subcommand, matchers included, is read from
