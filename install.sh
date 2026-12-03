@@ -188,7 +188,7 @@ esac
 
 cat <<DONE
 
-Installed Omarchy Workspace Dots v1.3.0.
+Installed Omarchy Workspace Dots v1.4.0.
   helper : /usr/local/bin/omarchy-agent-alert, herdr support in /usr/local/share/omarchy-workspace-dots/herdr.sh (root-owned)
   sounds : $sounds (root-owned)
   plugin : $plugin_dir  (id $plugin_id; built from the stock widget + workspaces-dots.patch)

@@ -16,10 +16,11 @@ white. For yellow, green and red the workspace number takes the same colour;
 a merely running session leaves the number alone. Green, red and yellow also
 play a sound (see Sound).
 
-v1.3.0 built and verified on **Omarchy 4.5.0-3 / Hyprland 0.56.2 / Quickshell
-0.3.2 / Claude Code 2.1.319**, terminal `foot`, with two monitors (each bar
+v1.4.0 built and verified on **Omarchy 4.5.0-3 / Hyprland 0.56.2 / Quickshell
+0.3.2 / Claude Code 2.1.336**, terminal `foot`, with two monitors (each bar
 shows its own block of workspaces, the second monitor's 11–20 as pills
-1–10). v1.2.0 was built and verified on Omarchy 4.0.4 / Hyprland 0.56.2 /
+1–10) and with the `herdr` multiplexer (herdr 0.9.5). v1.3.0 was built and
+verified on the same stack with Claude Code 2.1.319. v1.2.0 was built and verified on Omarchy 4.0.4 / Hyprland 0.56.2 /
 Quickshell 0.3.1 / Claude Code 2.1.288, with and without the `herdr`
 multiplexer (herdr 0.8.2); it does not work on Omarchy 4.5 (issue #12). v1.1.1 was built and verified on the same stack
 with Claude Code 2.1.284; v1.1 on Omarchy 4.0.2 / Claude Code 2.1.258, v1.0
@@ -147,7 +148,7 @@ cd omarchy-workspace-dots
 That is the whole thing. `install.sh` is idempotent and backs up every file it
 touches as `<file>.bak.<epoch>`. Its preflight installs `jq` / `util-linux` /
 `iproute2` if missing and warns (does not fail) when Claude Code is older
-than 2.1.241. It ends with `Installed Omarchy Workspace Dots v1.3.0.` and
+than 2.1.241. It ends with `Installed Omarchy Workspace Dots v1.4.0.` and
 the paths it wrote. What it does, step by step — and what you would do by
 hand:
 
@@ -492,7 +493,7 @@ and is not reused). Under `herdr` it walks every time. Two traps:
 | One-liner: `gh auth status` fails, or the clone asks for a username/password | `gh auth login -h github.com -p https -w`, then paste the line again. The clone's helper is `!gh auth git-credential` — check with `git -C ~/.local/share/omarchy-workspace-dots config credential.helper`. |
 | One-liner: `git pull --ff-only` refuses (local edits, diverged, or a tag checked out) | `git -C ~/.local/share/omarchy-workspace-dots status`; `git -C ~/.local/share/omarchy-workspace-dots checkout main`, stash or `reset --hard origin/main`, then paste the line again. |
 | Notification "Workspace dots are off" | An Omarchy update changed the stock workspace widget at one of the patch's two anchors, or the patched widget failed to load; the bar runs the stock widget without dots. `omarchy-workspace-dots-sync --check` shows the hunk that no longer fits. Fix: update this repo (`git pull`, `./install.sh`); as a developer, regenerate `plugin/workspaces-dots.patch` against the new stock file, run `tests/sync.sh`, refresh `tests/fixtures/stock-Workspaces-4.5.0.qml`. |
-| Every pill grey, no workspace marked, no dots (Omarchy ≥ 4.5 with v1.2.0 or older) | v1.2.0 kept a full copy of the Omarchy 4.0.1 widget, which knows only workspaces 1–10 (issue #12). Update to v1.3.0: `git pull && ./install.sh`. |
+| Every pill grey, no workspace marked, no dots (Omarchy ≥ 4.5 with v1.2.0 or older) | v1.2.0 kept a full copy of the Omarchy 4.0.1 widget, which knows only workspaces 1–10 (issue #12). Update to v1.3.0 or newer: `git pull && ./install.sh`. |
 | Installer warns about the Claude Code version | `PermissionRequest` / `StopFailure` / `PostCompact` / `PostToolUseFailure` need Claude Code ≥ 2.1.241; older versions never light yellow or red. Update Claude Code, the hooks are already in place. |
 
 ## Tests
@@ -540,7 +541,16 @@ scenario and which commit made it pass.
 
 ## Versions
 
-- **v1.3.0** (this): works on Omarchy 4.5, where every monitor has its own
+- **v1.4.0** (this): no more dots stuck on white (issue #14). One record
+  per claude process: `/clear` replaces the old session's record instead of
+  leaving an orphan. A session with no hook event for 60 minutes shows green.
+  The helper waits up to 5 s for the lock instead of 1 s and logs every write
+  it drops to `~/.local/state/omarchy/agent-alert.log`. A write reuses the
+  window of its own claude process instead of asking `hyprctl` again
+  (23–28 ms instead of 33–38 ms). The herdr logic lives in `lib/herdr.sh`.
+  The bar starts the helper with `Quickshell.execDetached`, and the patch to
+  the stock widget is two one-line insertions.
+- **v1.3.0**: works on Omarchy 4.5, where every monitor has its own
   block of ten workspaces (issue #12). The plugin no longer keeps a copy of
   the stock widget: `omarchy-workspace-dots-sync` builds it from the
   installed one plus `plugin/workspaces-dots.patch`, after every `omarchy
