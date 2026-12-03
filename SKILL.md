@@ -233,8 +233,10 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **Headless `claude -p` never opens a permission dialog** and never runs
   `PermissionRequest` for the main thread; a prompt can only be exercised in
   an interactive session (`tests/pty-driver.py`).
-- **`Util.shellQuote`** is the quoting helper in the bar's QML (`qs.Commons`);
-  there is no `bar.shellQuote`. `bar.run` is fire-and-forget.
+- **Starting the helper from QML:** `Quickshell.execDetached([argv...])`,
+  fire-and-forget, no shell, nothing to quote. The plugin no longer uses
+  `bar.run` (which needs `Util.shellQuote` from `qs.Commons`): the dots need
+  nothing from the bar object but its colours.
 - **Do not drive `activeColor` per frame** — `WidgetButton`'s label has a
   160 ms colour Behavior. Pulse the dot's opacity/scale instead (already done).
 - **The bar loads widget code only on `omarchy restart shell`.** Saving under

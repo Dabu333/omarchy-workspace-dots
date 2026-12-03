@@ -3,7 +3,6 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
 import qs.Commons
-import qs.Ui
 import "AgentAlerts.js" as AgentAlerts
 
 // The Claude Code state of every workspace, for the workspace widget's pills.
@@ -30,7 +29,7 @@ Item {
   id: root
   visible: false
 
-  // The bar the widget sits on: its colours, and bar.run() for the helper.
+  // The bar the widget sits on, for its colours (Color's when there is none).
   property var bar: null
 
   function stateFor(id) { return AgentAlerts.stateOn(root.summary, id) }
@@ -225,16 +224,17 @@ Item {
   Timer {
     id: clearDebounce
     interval: 250
+    // Quickshell starts the helper itself, detached, with argv and no shell
+    // in between: nothing to quote, and nothing needed from the bar object.
     onTriggered: {
-      if (!root.bar) return
       var items = root.pendingClear, seen = {}
       root.pendingClear = []
       for (var i = 0; i < items.length; i++) {
         var key = items[i].sid + "@" + items[i].at
         if (seen[key]) continue
         seen[key] = true
-        root.bar.run("/usr/local/bin/omarchy-agent-alert clear --sid " + Util.shellQuote(String(items[i].sid))
-                     + " --at " + Util.shellQuote(String(items[i].at)))
+        Quickshell.execDetached(["/usr/local/bin/omarchy-agent-alert", "clear",
+                                 "--sid", String(items[i].sid), "--at", String(items[i].at)])
       }
     }
   }
