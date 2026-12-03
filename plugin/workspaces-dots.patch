@@ -7,8 +7,9 @@ has no reason to touch:
 
   1. after `id: root`: AgentAlertState, which knows the Claude Code state of
      every workspace id;
-  2. at the top of the pill delegate: the state of that pill's workspace, its
-     label colour and tooltip, and the AgentDot.
+  2. at the top of the pill delegate: one AgentDot, handed that pill's
+     workspace state; AgentDot.qml draws the light and sets the pill's label
+     colour and tooltip itself.
 
 If upstream changes those anchor lines the patch no longer applies; the sync
 then installs the stock widget unchanged and sends a notification.
@@ -20,14 +21,8 @@ then installs the stock widget unchanged and sends a notification.
 +  // Workspace Dots: the Claude Code state of every workspace (AgentAlertState.qml).
 +  AgentAlertState { id: agents; bar: root.bar }
    moduleName: "omarchy.workspaces"
-@@ -258,2 +260,10 @@
+@@ -258,2 +260,4 @@
        WidgetButton {
-+        // Workspace Dots: a status light and a coloured label for this workspace.
-+        id: dotsPill
-+        readonly property string agentState: agents.stateFor(modelData)
-+        active: agentState !== "" && agentState !== "running"
-+        activeColor: agents.colorFor(agentState)
-+        tooltipText: agents.tooltipFor(agentState)
-+        AgentDot { alerts: agents; alert: dotsPill.agentState }
-+
++        // Workspace Dots: this workspace's status light, label colour and tooltip (AgentDot.qml).
++        AgentDot { alerts: agents; alert: agents.stateFor(modelData) }
          required property int modelData

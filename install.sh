@@ -1,6 +1,7 @@
 #!/bin/bash
 # Omarchy Workspace Dots — installer. Idempotent; safe to re-run.
-# Everything it touches is backed up as <file>.bak.<epoch> first.
+# settings.json is backed up as <file>.bak.<epoch> next to the file it
+# resolves to, only when the merge changes it; the newest two are kept.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -14,6 +15,37 @@ plugin_files=(AgentAlerts.js AgentAlertState.qml AgentDot.qml workspaces-dots.pa
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# Back up the file settings.json resolves to, next to it (a symlink into an
+# encrypted drive keeps its backups there), and keep the newest two.
+backup_settings() { # backup_settings <target>
+  local f
+  cp "$1" "$1.bak.$ts" && chmod 600 "$1.bak.$ts"
+  printf '%s\n' "$1".bak.* | sort -V | head -n -2 | while IFS= read -r f; do rm -f -- "$f"; done
+}
+# Write <tmp> over <target> only when it means something else; else keep the
+# file as it is (formatting included) and only make it private.
+replace_settings() { # replace_settings <tmp> <target>
+  if [ "$(jq -cS . "$1")" = "$(jq -cS . "$2")" ]; then
+    rm -f "$1"
+    chmod 600 "$2"
+    say "$settings already holds this; left as it is"
+    return 0
+  fi
+  backup_settings "$2"
+  chmod 600 "$1"   # the file holds hook commands: keep it private, as Claude Code does
+  mv -f "$1" "$2"
+  say "backup: $2.bak.$ts"
+}
+# Before v1.4 the backup was a plain copy beside the link, outside the
+# encrypted drive. Name such copies; they are the user's to delete.
+legacy_backups() {
+  local old
+  [ "$(readlink -f "$settings")" != "$settings" ] || return 0
+  old=$(ls -1d "$settings".bak.* 2>/dev/null) || return 0
+  warn "older backups of your linked settings.json lie unencrypted in $(dirname "$settings"); delete them if you do not need them:
+$old"
+}
 
 # --- 0. preflight -----------------------------------------------------------
 for c in omarchy hyprctl; do
@@ -49,14 +81,17 @@ fi
 # Claude Code hook executes (hardening ticket 06). Needs sudo once per install.
 say "Installing /usr/local/bin/omarchy-agent-alert (root-owned; sudo)"
 sudo install -o root -g root -m 755 "$here/bin/omarchy-agent-alert" /usr/local/bin/omarchy-agent-alert
+# Its herdr support, sourced only for sessions that may run in herdr.
+sudo install -D -o root -g root -m 644 "$here/lib/herdr.sh" /usr/local/share/omarchy-workspace-dots/herdr.sh
 # Older installs put a user-writable copy in ~/.local/bin; remove it and its backups.
 rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
 # herdr's two sounds, which the helper plays; root-owned like the helper.
 sounds=/usr/local/share/omarchy-workspace-dots/sounds
 say "Installing $sounds (root-owned; sudo)"
 sudo install -D -o root -g root -m 644 -t "$sounds" "$here/assets/sounds/done.mp3" "$here/assets/sounds/request.mp3"
-# The widget builder and what it builds from, root-owned like the helper: the
-# bar runs this code.
+# The widget builder and what it builds from, root-owned like the helper, so
+# the Omarchy hooks rebuild from sources no user process can rewrite. The bar
+# itself loads the user-owned copies the builder writes into $plugin_dir.
 share=/usr/local/share/omarchy-workspace-dots
 say "Installing /usr/local/bin/omarchy-workspace-dots-sync and $share/plugin (root-owned; sudo)"
 sudo install -o root -g root -m 755 "$here/bin/omarchy-workspace-dots-sync" /usr/local/bin/omarchy-workspace-dots-sync
@@ -72,7 +107,10 @@ if [ ! -d "$plugin_dir" ]; then
   omarchy plugin clone omarchy.workspaces
 else
   say "Plugin $plugin_id already exists; its Workspaces.qml is rebuilt below"
-  cp "$plugin_dir/Workspaces.qml" "$plugin_dir/Workspaces.qml.bak.$ts" 2>/dev/null || true
+  if [ -f "$plugin_dir/Workspaces.qml" ]; then
+    cp "$plugin_dir/Workspaces.qml" "$plugin_dir/Workspaces.qml.bak.$ts"
+    printf '%s\n' "$plugin_dir"/Workspaces.qml.bak.* | sort -V | head -n -2 | while IFS= read -r f; do rm -f -- "$f"; done
+  fi
 fi
 if ! omarchy plugin list --json | jq -e --arg id "$plugin_id" 'any(.[]; .id == $id and .enabled == true)' >/dev/null 2>&1; then
   say "Enabling $plugin_id"
@@ -87,8 +125,8 @@ done
 # --- 3. Claude Code hooks ---------------------------------------------------
 say "Merging hooks into $settings"
 mkdir -p "$(dirname "$settings")"
-[ -f "$settings" ] || echo '{}' > "$settings"
-cp "$settings" "$settings.bak.$ts"
+[ -f "$settings" ] || { echo '{}' > "$settings"; chmod 600 "$settings"; }
+legacy_backups
 # settings.json may be a symlink (e.g. into an encrypted drive shared between
 # machines): write to the file it points at, so the link survives, and build
 # the new file next to it so the final mv is an atomic rename.
@@ -98,16 +136,22 @@ tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
 # from every event, then append the current set. An upgrade therefore never
 # keeps a stale event wiring; hooks that are not ours are left untouched.
 jq --slurpfile ours "$here/hooks/claude-hooks.json" '
+  def ours: .command | tostring | test("omarchy-agent-alert");
+  # Our hooks out of every group, a group that held only ours out of every
+  # event, an event left empty out of .hooks; a foreign hook that shares a
+  # group with ours stays (review F2).
+  def strip_ours: with_entries(.value |= map(
+      if (.hooks | type) == "array" and any(.hooks[]; ours)
+      then .hooks |= map(select(ours | not)) | select(.hooks | length > 0)
+      else . end))
+    | with_entries(select(.value | length > 0));
   .hooks = (
-    ((.hooks // {})
-      | with_entries(.value |= map(select((.hooks // []) | any(.command | tostring | test("omarchy-agent-alert")) | not)))) as $cur
-    | reduce ($ours[0] | to_entries[]) as $e ($cur; .[$e.key] = ((.[$e.key] // []) + $e.value))
-    | with_entries(select(.value | length > 0)))' "$settings" > "$tmp" ||
-  { rm -f "$tmp"; fail "could not merge hooks; original untouched (backup at $settings.bak.$ts)"; }
+    ((.hooks // {}) | strip_ours) as $cur
+    | reduce ($ours[0] | to_entries[]) as $e ($cur; .[$e.key] = ((.[$e.key] // []) + $e.value)))' "$target" > "$tmp" ||
+  { rm -f "$tmp"; fail "could not merge hooks; settings.json untouched"; }
 jq -e . "$tmp" >/dev/null ||
-  { rm -f "$tmp"; fail "generated settings.json is not valid JSON; original untouched (backup at $settings.bak.$ts)"; }
-chmod 600 "$tmp"   # the file holds hook commands: keep it private, as Claude Code does
-mv -f "$tmp" "$target"
+  { rm -f "$tmp"; fail "generated settings.json is not valid JSON; settings.json untouched"; }
+replace_settings "$tmp" "$target"
 
 # --- 4. state + reload ------------------------------------------------------
 # The state file format changed in v1.1 (records are per session, not per
@@ -117,7 +161,8 @@ mv -f "$tmp" "$target"
 # temp files from a killed helper) go with it.
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 state="$state_dir/agent-alerts.json"
-lock="${XDG_RUNTIME_DIR:-/tmp}/omarchy-agent-alert.lock"
+# The helper's lock (see LOCK there): per user, also without XDG_RUNTIME_DIR.
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then lock=$XDG_RUNTIME_DIR/omarchy-agent-alert.lock; else lock=/tmp/omarchy-agent-alert.$UID.lock; fi
 say "Resetting $state"
 mkdir -p "$state_dir"
 (
@@ -143,12 +188,12 @@ esac
 
 cat <<DONE
 
-Installed Omarchy Workspace Dots v1.3.0.
-  helper : /usr/local/bin/omarchy-agent-alert (root-owned)
+Installed Omarchy Workspace Dots v1.4.0.
+  helper : /usr/local/bin/omarchy-agent-alert, herdr support in /usr/local/share/omarchy-workspace-dots/herdr.sh (root-owned)
   sounds : $sounds (root-owned)
   plugin : $plugin_dir  (id $plugin_id; built from the stock widget + workspaces-dots.patch)
   sync   : /usr/local/bin/omarchy-workspace-dots-sync, run by $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook
-  hooks  : $settings   (backup $settings.bak.$ts)
+  hooks  : $settings
   state  : $state   (reset; live sessions repopulate it on their next event)
 
 Claude Code sessions that were already running pick the hooks up via the

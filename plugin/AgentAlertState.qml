@@ -3,7 +3,6 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
 import qs.Commons
-import qs.Ui
 import "AgentAlerts.js" as AgentAlerts
 
 // The Claude Code state of every workspace, for the workspace widget's pills.
@@ -30,7 +29,7 @@ Item {
   id: root
   visible: false
 
-  // The bar the widget sits on: its colours, and bar.run() for the helper.
+  // The bar the widget sits on, for its colours (Color's when there is none).
   property var bar: null
 
   function stateFor(id) { return AgentAlerts.stateOn(root.summary, id) }
@@ -110,7 +109,17 @@ Item {
     return out
   }
 
-  readonly property var summary: AgentAlerts.summarize(root.sessions, root.toplevels(), root.acked)
+  // Epoch seconds, a minute at a time: the running ceiling (AgentAlerts.js)
+  // needs a clock in the summary binding.
+  property int now: Math.floor(Date.now() / 1000)
+  Timer {
+    interval: 60000
+    running: true
+    repeat: true
+    onTriggered: root.now = Math.floor(Date.now() / 1000)
+  }
+
+  readonly property var summary: AgentAlerts.summarize(root.sessions, root.toplevels(), root.acked, root.now)
 
   // --- theme colours --------------------------------------------------------
 
@@ -189,7 +198,7 @@ Item {
     var left = AgentAlerts.leftScreen(root.lastVisible, visible.ids)
     root.lastVisible = visible.ids
     for (var i = 0; i < left.length; i++)
-      root.acknowledge(AgentAlerts.finishedOn(left[i], root.sessions, root.toplevels(), root.acked))
+      root.acknowledge(AgentAlerts.finishedOn(left[i], root.sessions, root.toplevels(), root.acked, root.now))
   }
 
   Component.onCompleted: {
@@ -215,16 +224,17 @@ Item {
   Timer {
     id: clearDebounce
     interval: 250
+    // Quickshell starts the helper itself, detached, with argv and no shell
+    // in between: nothing to quote, and nothing needed from the bar object.
     onTriggered: {
-      if (!root.bar) return
       var items = root.pendingClear, seen = {}
       root.pendingClear = []
       for (var i = 0; i < items.length; i++) {
         var key = items[i].sid + "@" + items[i].at
         if (seen[key]) continue
         seen[key] = true
-        root.bar.run("omarchy-agent-alert clear --sid " + Util.shellQuote(String(items[i].sid))
-                     + " --at " + Util.shellQuote(String(items[i].at)))
+        Quickshell.execDetached(["/usr/local/bin/omarchy-agent-alert", "clear",
+                                 "--sid", String(items[i].sid), "--at", String(items[i].at)])
       }
     }
   }

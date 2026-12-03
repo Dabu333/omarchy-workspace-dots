@@ -10,7 +10,7 @@
 # file it was handed; the speakers stay silent. Exit 0 when every assertion
 # holds, 1 with the first failure.
 #
-#   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/helper.sh   # test the repo copy
+#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/helper.sh   # test the installed copy
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq sha1sum
@@ -179,6 +179,15 @@ hook input "$(ev Notification '{"notification_type":"permission_prompt"}')"
 expect input "" "permission_prompt on an old record"
 hook input "$(ev Notification '{"notification_type":"auth_success"}')"
 expect input "" "unwanted notification type is a no-op"
+# The type is one exact word of the list, never a pattern (review F7).
+reset
+hook running "$(ev UserPromptSubmit)"
+age "$S" 5
+for t in 'permission.prompt' 'permission_.*' 'prompt' 'permission_prompt agent_needs_input'; do
+  hook input "$(ev Notification "$(jq -nc --arg t "$t" '{notification_type: $t}')")"
+  state_is running || fail "notification_type '$t' was taken for a wanted one"
+done
+ok "a notification_type that only matches as a pattern or substring is a no-op"
 
 # 8. idle_prompt corrects running/input to done and leaves done alone
 age "$S" 5
@@ -674,5 +683,109 @@ ok "  in $ms ms"
 [ "$(stat -c %a "$WSDOTS_STATE")" = 600 ] ||
   fail "the state file is mode $(stat -c %a "$WSDOTS_STATE") after a write under umask 022; 600 expected"
 ok "the state file stays mode 600"
+
+# 18. one record per claude process (issue #14, bug B). /clear, /resume or a
+# continued session switch the session id inside the same process; the old
+# record must not outlive the switch, whether SessionEnd came or not. And
+# /clear carries running background tasks over: the old record keeps the dot
+# until the new session's first write replaces it.
+reset
+S=old-sid AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev UserPromptSubmit)"
+S=old-sid AGENT_ALERT_CLAUDE_PID=$$ hook done "$(ev Stop "$(stop_bg "$BA")")"
+S=new-sid AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev PostToolUse "$(sub "$Z")")"
+[ -z "$(record old-sid)" ] || fail "the old session's record outlived the new session's first write: $(jq -c . "$WSDOTS_STATE")"
+has_record new-sid || fail "no record for the new session id: $(jq -c . "$WSDOTS_STATE")"
+ok "a write of a new session id drops the old id's record of the same process"
+S=other AGENT_ALERT_CLAUDE_PID=$PPID hook running "$(ev UserPromptSubmit)"
+has_record new-sid || fail "a write of another process dropped this one's record"
+S=nopid hook running "$(ev UserPromptSubmit)"
+has_record other || fail "a write without a pid dropped another record"
+ok "records of other processes, and writes without a pid, are left alone"
+reset
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop "$(stop_bg "$BA")")"
+hook clear "$(ev SessionEnd '{"reason":"clear"}')"
+state_is running || fail "/clear with a background agent running removed the record: $(jq -c . "$WSDOTS_STATE")"
+ok "/clear with background tasks keeps the record running"
+hook clear "$(ev SessionEnd '{"reason":"prompt_input_exit"}')"
+has_record "$S" && fail "SessionEnd on exit kept a record with background tasks"
+ok "SessionEnd on exit removes it"
+reset
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop)"
+hook clear "$(ev SessionEnd '{"reason":"clear"}')"
+has_record "$S" && fail "/clear without background tasks kept the record"
+ok "/clear without background tasks removes the record"
+
+# 19. a busy lock is waited for up to 5 s, then the drop is logged, never
+# silent (issue #14, review F3: a 1 s wait lost a SessionEnd)
+reset
+# A runtime dir of its own: the real lock stays free for live sessions.
+RUN19=$(mktemp -d)
+LOCKF="$RUN19/omarchy-agent-alert.lock"
+ALOG="$(dirname "$WSDOTS_STATE")/agent-alert.log"
+rm -f "$ALOG"
+flock "$LOCKF" sleep 2 & HOLD=$!
+sleep 0.3
+XDG_RUNTIME_DIR=$RUN19 hook running "$(ev UserPromptSubmit)"
+wait "$HOLD"
+state_is running || fail "a lock held for 2 s lost the write"
+[ ! -e "$ALOG" ] || fail "a write that waited 2 s was logged as a drop: $(cat "$ALOG")"
+ok "a lock held for 2 s is waited for"
+flock "$LOCKF" sleep 7 & HOLD=$!
+sleep 0.3
+t0=$EPOCHREALTIME
+XDG_RUNTIME_DIR=$RUN19 hook done "$(ev Stop)"
+ms=$(( (${EPOCHREALTIME/./} - ${t0/./}) / 1000 ))
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+state_is running || fail "the Stop was written although the lock was busy"
+grep -q "Stop done sid=$S: lock busy for 5 s" "$ALOG" || fail "the dropped Stop is not in the log: $(cat "$ALOG" 2>/dev/null)"
+[ "$(stat -c %a "$ALOG")" = 600 ] || fail "the log is mode $(stat -c %a "$ALOG"); 600 expected"
+[ "$ms" -lt 8000 ] || fail "the dropped Stop took $ms ms"
+ok "a lock busy for 5 s: the Stop is dropped after $ms ms and logged (mode 600)"
+rm -rf "$ALOG" "$RUN19"
+
+# 20. REFRESH stays under the bar's 60 min running ceiling: an identical
+# event on a record 1100 s old leaves the file alone, on one 1300 s old it
+# moves at to now (D2 of issue #14: 60 min; REFRESH 20 min)
+reset
+hook running "$(ev UserPromptSubmit)"
+age "$S" 1100
+at0=$(jq -r .at <<<"$(record "$S")")
+hook running "$(ev PreToolUse "$Z")"
+[ "$(jq -r .at <<<"$(record "$S")")" = "$at0" ] || fail "an identical event 1100 s after the last write moved at"
+age "$S" 200
+hook running "$(ev PreToolUse "$Z")"
+[ $(( $(date +%s) - $(jq -r .at <<<"$(record "$S")") )) -le 2 ] || fail "an identical event 1300 s after the last write left at: $(record "$S")"
+ok "an identical event refreshes at after 20 min, not before"
+
+# 20. the window is resolved once per claude process (issue #14, step 5): a
+# later write of the same process keeps its record's ws and win without
+# asking the compositor, across /clear too; a session that may be in herdr,
+# another process, or a record older than the process resolve anew.
+reset
+wins() { jq -c '[.ws, .win, .pid]' <<<"$(record "$1")"; }
+S=first AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev UserPromptSubmit)"
+[ "$(wins first)" = "[[2],[\"abc\"],$$]" ] || fail "first write: $(record first)"
+S=first AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done "$(ev Stop)"
+[ "$(wins first)" = "[[2],[\"abc\"],$$]" ] || fail "a later write of the same process asked the compositor again: $(record first)"
+S=first state_is done || fail "the reused write did not land: $(record first)"
+ok "a later write of the same process reuses ws [2], win [abc]"
+S=second AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP= hook running "$(ev UserPromptSubmit)"
+[ "$(wins second)" = "[[2],[\"abc\"],$$]" ] || fail "the next session id of the same process (/clear) did not reuse the window: $(jq -c . "$WSDOTS_STATE")"
+ok "the next session id of the same process reuses it too, with no client list at all"
+S=second HERDR_SOCKET_PATH=/nonexistent AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done "$(ev Stop)"
+[ "$(wins second)" = "[[5],[\"moved\"],$$]" ] || fail "a session that may be in herdr kept its old window: $(record second)"
+ok "with \$HERDR_SOCKET_PATH set the window is resolved every time"
+S=third AGENT_ALERT_CLAUDE_PID=$PPID AGENT_ALERT_CLIENT_MAP="$$ 6 other" hook running "$(ev UserPromptSubmit)"
+[ "$(wins third)" = "[[6],[\"other\"],$PPID]" ] || fail "another process took this one's window: $(record third)"
+ok "another process resolves its own window"
+reset
+mkdir -p "$(dirname "$WSDOTS_STATE")"
+echo '{"sessions":{"stale":{"state":"done","at":1000,"pid":'"$$"',"ws":[9],"win":["gone"],"open":[],"bg":[]}}}' >"$WSDOTS_STATE"
+S=fresh AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev UserPromptSubmit)"
+[ "$(wins fresh)" = "[[2],[\"abc\"],$$]" ] || fail "a record from before the process started lent it its window: $(record fresh)"
+ok "a record older than the process (its pid reused) is not reused"
+reset
 
 echo "PASS: tests/helper.sh"

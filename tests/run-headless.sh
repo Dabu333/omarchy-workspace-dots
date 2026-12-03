@@ -1,0 +1,19 @@
+#!/bin/bash
+# tests/run-headless.sh — the six suites that need no bar, no window and no
+# Claude session, one after the other, against the checkout's helper (or
+# $WSDOTS_HELPER). Stops at the first that fails. About 75 s at load ~4.
+#
+#   tests/run-headless.sh
+#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/run-headless.sh   # the installed copy
+set -u
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+need node jq flock patch
+export WSDOTS_HELPER
+cd "$WSDOTS_TESTS_DIR/.." || exit 1
+echo "helper under test: $WSDOTS_HELPER"
+for suite in "node --test tests/agent-alerts.test.js" tests/sync.sh tests/install.sh tests/helper.sh tests/stress.sh tests/replay.sh; do
+  t0=$SECONDS
+  out=$($suite 2>&1) || { printf '%s\n' "$out" | tail -20; fail "$suite"; }
+  ok "$suite ($((SECONDS - t0)) s)"
+done
+echo "PASS: tests/run-headless.sh (6 suites)"

@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "Omarchy Workspace Dots" v1.3.0 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "Omarchy Workspace Dots" v1.4.0 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # Omarchy Workspace Dots — agent instructions
@@ -32,7 +32,8 @@ ten hook events in `hooks/claude-hooks.json` (`UserPromptSubmit`,
 `Notification`, `Stop`, `StopFailure`, `PostCompact`, `SessionEnd`; check
 with `grep -c PostToolUseFailure "$(readlink -f "$(command -v claude)")"` if
 in doubt), `patch`. Verified on Omarchy 4.5.0-3 / Hyprland 0.56.2 /
-Quickshell 0.3.2 / Claude Code 2.1.319 with two monitors (v1.3.0); v1.2.0 on
+Quickshell 0.3.2 / Claude Code 2.1.336 with two monitors and herdr 0.9.5
+(v1.4.0); v1.3.0 on the same stack with Claude Code 2.1.319; v1.2.0 on
 Omarchy 4.0.4 / Quickshell 0.3.1 / Claude Code 2.1.288, with and without
 herdr 0.8.2 — v1.2.0 does not work on Omarchy 4.5 (issue #12).
 
@@ -207,15 +208,18 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **Multiplexers.** If the ancestry shows `herdr server` (or the claude env has
   `HERDR_ENV=1`), the plain tree walk resolves to the workspace of the window
   that *first* started the server — wrong for every other window. The shipped
-  helper handles herdr via `ss -xp` socket peers and records every window
+  helper handles herdr in `lib/herdr.sh` (sourced only when a `herdr`
+  ancestor or `HERDR_SOCKET_PATH` exists; such a session is resolved on
+  every write, all others once per claude process) via `ss -xp` socket
+  peers and records every window
   attached to the server: herdr 0.8.2 gives each window a view of its own but
   does not say which one shows the pane (`tests/herdr.sh` checks this with a
   real session). `HERDR_SOCKET_PATH` is asked only when the walk meets
   neither a herdr server nor a window: every process started from a herdr
   pane inherits it, and a session in a terminal started there belongs to
   that terminal (`tests/helper.sh` case 12b). tmux/zellij are **not**
-  handled (server is reparented to init); if the user runs those, extend
-  `herdr_client_windows` with the same peer-inode approach against the
+  handled (server is reparented to init); if the user runs those, write a
+  module like `lib/herdr.sh` with the same peer-inode approach against the
   tmux/zellij server pid and tell the user it is new, untested code.
 - **pid ↔ workspace is not 1:1** (Nautilus owns windows on several
   workspaces). Keep the "bail on ambiguity" branch; several windows of one
@@ -230,8 +234,10 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **Headless `claude -p` never opens a permission dialog** and never runs
   `PermissionRequest` for the main thread; a prompt can only be exercised in
   an interactive session (`tests/pty-driver.py`).
-- **`Util.shellQuote`** is the quoting helper in the bar's QML (`qs.Commons`);
-  there is no `bar.shellQuote`. `bar.run` is fire-and-forget.
+- **Starting the helper from QML:** `Quickshell.execDetached([argv...])`,
+  fire-and-forget, no shell, nothing to quote. The plugin no longer uses
+  `bar.run` (which needs `Util.shellQuote` from `qs.Commons`): the dots need
+  nothing from the bar object but its colours.
 - **Do not drive `activeColor` per frame** — `WidgetButton`'s label has a
   160 ms colour Behavior. Pulse the dot's opacity/scale instead (already done).
 - **The bar loads widget code only on `omarchy restart shell`.** Saving under
