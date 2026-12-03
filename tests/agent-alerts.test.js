@@ -135,3 +135,24 @@ test("leftScreen lists the workspaces that were visible and are not any more", (
   assert.deepEqual(A.leftScreen([1, 12], [1, 13]), [12])
   assert.deepEqual(A.leftScreen([1, 12], [12, 1]), [])
 })
+
+test("a running record without a hook event for 60 min shows as done (owner's D2, issue #14)", () => {
+  const T = 1_000_000
+  const sessions = { s: { state: "running", at: T, win: ["aa"] } }
+  const tops = [win("aa", 3)]
+  assert.equal(A.RUNNING_CEILING, 3600)
+  assert.deepEqual(A.summarize(sessions, tops, {}, T + 3599).byWs, { 3: "running" })
+  const capped = A.summarize(sessions, tops, {}, T + 3600)
+  assert.deepEqual(capped.byWs, { 3: "done" })
+  assert.equal(capped.running, false)
+  // Leaving the workspace acknowledges it like any finished record ...
+  assert.deepEqual(A.finishedOn(3, sessions, tops, {}, T + 3600), [{ sid: "s", at: T }])
+  assert.deepEqual(A.finishedOn(3, sessions, tops, {}, T + 10), [])
+  assert.deepEqual(A.summarize(sessions, tops, { s: T }, T + 3600).byWs, {})
+  // ... and a new write (newer at) shows it again.
+  const later = { s: { state: "running", at: T + 4000, win: ["aa"] } }
+  assert.deepEqual(A.summarize(later, tops, { s: T }, T + 4001).byWs, { 3: "running" })
+  // input waits for a human: never capped. Without a clock nothing is capped.
+  assert.deepEqual(A.summarize({ s: { state: "input", at: T, win: ["aa"] } }, tops, {}, T + 99999).byWs, { 3: "input" })
+  assert.deepEqual(A.summarize(sessions, tops, {}).byWs, { 3: "running" })
+})

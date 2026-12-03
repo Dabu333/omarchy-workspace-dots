@@ -9,6 +9,7 @@
 //              Hyprland is still creating the window)
 //   acked      { sid: at }: the done/error record of session sid written at
 //              `at` was acknowledged and is hidden until the helper deletes it
+//   now        epoch seconds, for the running ceiling; omitted: no ceiling
 //
 // Workspace ids are Hyprland's global ids (1-10 on the first monitor, 11-20
 // on the second, ...). How an id becomes a pill on which bar is the stock
@@ -17,6 +18,12 @@
 var SEVERITY = { input: 4, error: 3, done: 2, running: 1 }
 var FALLBACK_YELLOW = "#e0af68"   // Tokyo Night
 var FALLBACK_GREEN = "#9ece6a"
+// A running record whose at has not moved for this long shows as done: a
+// safety net for every "running never ends" path (issue #14; the owner's
+// D2, 60 min). The helper refreshes at on every hook event at least every
+// 20 min (REFRESH), so only a turn without any hook event for 60 min, or
+// background work that fires none, ends up here.
+var RUNNING_CEILING = 3600
 
 // The sessions of a v1.1 state file, or null when the text is not one
 // (half-written, foreign, empty): the caller then keeps what it had.
@@ -43,8 +50,17 @@ function parseThemeColors(text) {
   return { yellow: yellow || FALLBACK_YELLOW, green: green || FALLBACK_GREEN }
 }
 
-function isFinished(rec) {
-  return rec.state === "done" || rec.state === "error"
+// The state the bar shows for a record: its own, except a running record
+// past the ceiling, which shows as done.
+function shownState(rec, now) {
+  if (rec.state === "running" && typeof now === "number" && typeof rec.at === "number"
+      && now - rec.at >= RUNNING_CEILING) return "done"
+  return rec.state
+}
+
+function isFinished(rec, now) {
+  var state = shownState(rec, now)
+  return state === "done" || state === "error"
 }
 
 // Where a record shows right now: the workspaces of its live windows. A
@@ -67,24 +83,25 @@ function workspacesOf(rec, toplevels) {
   return ids
 }
 
-function isAcked(rec, sid, acked) {
-  return isFinished(rec) && acked[sid] === rec.at
+function isAcked(rec, sid, acked, now) {
+  return isFinished(rec, now) && acked[sid] === rec.at
 }
 
 // { byWs: {wsId: state}, input, running }: the most pressing state per
 // workspace, and whether any session waits for input or is running (each
 // drives one shared pulse animation).
-function summarize(sessions, toplevels, acked) {
+function summarize(sessions, toplevels, acked, now) {
   var byWs = {}, input = false, running = false
   for (var sid in sessions) {
     var rec = sessions[sid]
-    if (!rec || SEVERITY[rec.state] === undefined || isAcked(rec, sid, acked)) continue
+    if (!rec || SEVERITY[rec.state] === undefined || isAcked(rec, sid, acked, now)) continue
+    var state = shownState(rec, now)
     var ids = workspacesOf(rec, toplevels)
     for (var i = 0; i < ids.length; i++) {
-      if (rec.state === "input") input = true
-      else if (rec.state === "running") running = true
+      if (state === "input") input = true
+      else if (state === "running") running = true
       var cur = byWs[ids[i]]
-      if (cur === undefined || SEVERITY[rec.state] > SEVERITY[cur]) byWs[ids[i]] = rec.state
+      if (cur === undefined || SEVERITY[state] > SEVERITY[cur]) byWs[ids[i]] = state
     }
   }
   return { byWs: byWs, input: input, running: running }
@@ -98,11 +115,11 @@ function stateOn(summary, wsId) {
 
 // [{sid, at}]: the unacknowledged done/error records shown on workspace wsId,
 // i.e. what leaving that workspace acknowledges.
-function finishedOn(wsId, sessions, toplevels, acked) {
+function finishedOn(wsId, sessions, toplevels, acked, now) {
   var out = []
   for (var sid in sessions) {
     var rec = sessions[sid]
-    if (!rec || !isFinished(rec) || isAcked(rec, sid, acked)) continue
+    if (!rec || !isFinished(rec, now) || isAcked(rec, sid, acked, now)) continue
     if (workspacesOf(rec, toplevels).indexOf(wsId) === -1) continue
     out.push({ sid: sid, at: rec.at })
   }
@@ -149,6 +166,8 @@ function leftScreen(before, after) {
 if (typeof module !== "undefined") {
   module.exports = {
     SEVERITY: SEVERITY,
+    RUNNING_CEILING: RUNNING_CEILING,
+    shownState: shownState,
     parseSessions: parseSessions,
     parseThemeColors: parseThemeColors,
     isFinished: isFinished,

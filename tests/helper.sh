@@ -745,4 +745,18 @@ grep -q "Stop done sid=$S: lock busy for 5 s" "$ALOG" || fail "the dropped Stop 
 ok "a lock busy for 5 s: the Stop is dropped after $ms ms and logged (mode 600)"
 rm -rf "$ALOG" "$RUN19"
 
+# 20. REFRESH stays under the bar's 60 min running ceiling: an identical
+# event on a record 1100 s old leaves the file alone, on one 1300 s old it
+# moves at to now (D2 of issue #14: 60 min; REFRESH 20 min)
+reset
+hook running "$(ev UserPromptSubmit)"
+age "$S" 1100
+at0=$(jq -r .at <<<"$(record "$S")")
+hook running "$(ev PreToolUse "$Z")"
+[ "$(jq -r .at <<<"$(record "$S")")" = "$at0" ] || fail "an identical event 1100 s after the last write moved at"
+age "$S" 200
+hook running "$(ev PreToolUse "$Z")"
+[ $(( $(date +%s) - $(jq -r .at <<<"$(record "$S")") )) -le 2 ] || fail "an identical event 1300 s after the last write left at: $(record "$S")"
+ok "an identical event refreshes at after 20 min, not before"
+
 echo "PASS: tests/helper.sh"

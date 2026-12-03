@@ -519,8 +519,10 @@ current() {
     "$FILE" 2>/dev/null
 }
 # How long a record may sit unchanged before an identical event refreshes
-# its timestamp anyway (keeps the TTL prune away from a live session).
-REFRESH=3600
+# its timestamp anyway: keeps the TTL prune away from a live session, and
+# keeps a busy one under the bar's 60 min running ceiling (AgentAlerts.js
+# RUNNING_CEILING), which shows a running record whose at is that old as done.
+REFRESH=1200
 
 # Record this event for the session: set_state <state> [open-expr] [guard] [bg]
 # A write also drops every other record of the same claude process: one

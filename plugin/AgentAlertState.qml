@@ -110,7 +110,17 @@ Item {
     return out
   }
 
-  readonly property var summary: AgentAlerts.summarize(root.sessions, root.toplevels(), root.acked)
+  // Epoch seconds, a minute at a time: the running ceiling (AgentAlerts.js)
+  // needs a clock in the summary binding.
+  property int now: Math.floor(Date.now() / 1000)
+  Timer {
+    interval: 60000
+    running: true
+    repeat: true
+    onTriggered: root.now = Math.floor(Date.now() / 1000)
+  }
+
+  readonly property var summary: AgentAlerts.summarize(root.sessions, root.toplevels(), root.acked, root.now)
 
   // --- theme colours --------------------------------------------------------
 
@@ -189,7 +199,7 @@ Item {
     var left = AgentAlerts.leftScreen(root.lastVisible, visible.ids)
     root.lastVisible = visible.ids
     for (var i = 0; i < left.length; i++)
-      root.acknowledge(AgentAlerts.finishedOn(left[i], root.sessions, root.toplevels(), root.acked))
+      root.acknowledge(AgentAlerts.finishedOn(left[i], root.sessions, root.toplevels(), root.acked, root.now))
   }
 
   Component.onCompleted: {

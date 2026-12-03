@@ -444,8 +444,13 @@ address, and the bar looks the workspace up live from then on. Two traps:
   when Claude Code reports idleness; the threshold is Claude Code's, not
   ours.
 - **Background shells count as work.** A dev server started with
-  `run_in_background`, or a `Monitor`, keeps the dot white for as long as it
-  runs; no turn in that time shows green.
+  `run_in_background`, or a `Monitor`, keeps the dot white while it runs, for
+  at most 60 minutes after the last hook event (the ceiling below).
+- **60-minute ceiling for white.** A record that stays `running` without any
+  hook event for 60 minutes shows green: it catches every "white never ends"
+  path. A busy session's record is refreshed at least every 20 minutes. The
+  other side of the coin: a single tool call that runs longer than 60 minutes
+  with no other hook event in between turns green while it still works.
 - **A background shell stopped from `/tasks`** fires no hook. The dot stays
   white until your next turn ends or the session ends. A shell that ends on
   its own, and an agent stopped from `/tasks`, hand a turn back to Claude and
