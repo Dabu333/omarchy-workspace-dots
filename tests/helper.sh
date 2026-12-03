@@ -708,4 +708,32 @@ hook clear "$(ev SessionEnd '{"reason":"clear"}')"
 has_record "$S" && fail "/clear without background tasks kept the record"
 ok "/clear without background tasks removes the record"
 
+# 19. a busy lock is waited for up to 5 s, then the drop is logged, never
+# silent (issue #14, review F3: a 1 s wait lost a SessionEnd)
+reset
+# A runtime dir of its own: the real lock stays free for live sessions.
+RUN19=$(mktemp -d)
+LOCKF="$RUN19/omarchy-agent-alert.lock"
+ALOG="$(dirname "$WSDOTS_STATE")/agent-alert.log"
+rm -f "$ALOG"
+flock "$LOCKF" sleep 2 & HOLD=$!
+sleep 0.3
+XDG_RUNTIME_DIR=$RUN19 hook running "$(ev UserPromptSubmit)"
+wait "$HOLD"
+state_is running || fail "a lock held for 2 s lost the write"
+[ ! -e "$ALOG" ] || fail "a write that waited 2 s was logged as a drop: $(cat "$ALOG")"
+ok "a lock held for 2 s is waited for"
+flock "$LOCKF" sleep 7 & HOLD=$!
+sleep 0.3
+t0=$EPOCHREALTIME
+XDG_RUNTIME_DIR=$RUN19 hook done "$(ev Stop)"
+ms=$(( (${EPOCHREALTIME/./} - ${t0/./}) / 1000 ))
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+state_is running || fail "the Stop was written although the lock was busy"
+grep -q "Stop done sid=$S: lock busy for 5 s" "$ALOG" || fail "the dropped Stop is not in the log: $(cat "$ALOG" 2>/dev/null)"
+[ "$(stat -c %a "$ALOG")" = 600 ] || fail "the log is mode $(stat -c %a "$ALOG"); 600 expected"
+[ "$ms" -lt 8000 ] || fail "the dropped Stop took $ms ms"
+ok "a lock busy for 5 s: the Stop is dropped after $ms ms and logged (mode 600)"
+rm -rf "$ALOG" "$RUN19"
+
 echo "PASS: tests/helper.sh"

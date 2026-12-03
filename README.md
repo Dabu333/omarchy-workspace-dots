@@ -405,8 +405,15 @@ address, and the bar looks the workspace up live from then on. Two traps:
 - **Nothing is written that is already there.** The fast path skips the
   compositor and the file when the record would not change; a write that
   produces identical JSON leaves the file's inode and mtime alone.
-- **Atomic writes** (a temporary file of mode 600, then `mv`) under `flock -w 1`; the lock lives in
+- **Atomic writes** (a temporary file of mode 600, then `mv`) under `flock -w 5`; the lock lives in
   `$XDG_RUNTIME_DIR` so Quickshell's directory watch is not woken by it.
+- **No silent drops.** A write the helper gives up on (lock busy for 5 s, file not
+  replaceable) is one line in `~/.local/state/omarchy/agent-alert.log` (mode 600, cut to its
+  newest 32 KB past 64 KB).
+- **One record per claude process.** `/clear`, `/resume` and a continued session switch the
+  session id inside the same process; the new id's first write drops the old id's record, so
+  a lost `SessionEnd` cannot leave a dot behind. `/clear` with background agents running keeps
+  the dot white until then: the agents carry over into the new session.
 - **Theme-aware.** Yellow/green are re-read from `colors.toml` on file change
   and on the shell's own theme-switch signal; white comes from the bar
   foreground, red from `bar.urgent`.
@@ -462,6 +469,7 @@ address, and the bar looks the workspace up live from then on. Two traps:
 | White comes back about 2 s after green and stays until the next turn ends | The installed helper predates the prompt-suggestion rule: `cmp bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert`, then `./install.sh`. In a `claude --agent` session see "Known limits". |
 | No sound | `echo $AGENT_ALERT_SOUND` in the session's environment (`off` mutes); `ls /usr/local/share/omarchy-workspace-dots/sounds` (missing → `./install.sh`); `paplay /usr/local/share/omarchy-workspace-dots/sounds/done.mp3` plays it by hand. A session in herdr gets herdr's sound, not ours (see Sound). |
 | `paplay … done.mp3` by hand is silent too, while other programs play sound | WirePlumber keeps one volume per program and gives it to every later stream of that program: `grep application.name:paplay ~/.local/state/wireplumber/stream-properties` shows `channelVolumes` of 0. Set it back to 100 % (plays the sound once): `paplay /usr/local/share/omarchy-workspace-dots/sounds/done.mp3 & sleep 0.3; pactl set-sink-input-volume "$(pactl -f json list sink-inputs \| jq '[.[] \| select(.properties."application.name" == "paplay")][0].index')" 100%`. herdr's sounds go through `paplay` too. |
+| A dot keeps pulsing white after the chat ended | `jq '.sessions[] \| {state, bg, pid, at}' ~/.local/state/omarchy/agent-alerts.json`. A non-empty `bg` is a background task still running (a dev server, a watcher: `/tasks` in that session lists it; background shells count as work). Then `cat ~/.local/state/omarchy/agent-alert.log`: a line there is a write the helper dropped. |
 | Yellow/green look wrong | The theme's `colors.toml` lacks `yellow`/`green` → the Tokyo Night fallbacks are used. Add the keys to a custom theme overlay. |
 | Running dot hard to see | It uses the bar `foreground` (theme text colour), so it is as visible as the workspace numbers themselves. |
 | Widget warnings | Only in `/run/user/1000/quickshell/by-pid/<pid>/log.log` (`qs list --all` prints the pid), never journalctl. |
@@ -556,7 +564,7 @@ git -C ~/.local/share/omarchy-workspace-dots checkout v1.0 && rm -f ~/.local/sta
 first (settings backed up, written through a symlink onto the real file),
 removes the helper and the sounds (one `sudo` password prompt), disables
 the clone and re-enables `omarchy.workspaces`, removes the state file, its
-temp files and the lock.
+temp files, the drop log and the lock.
 The clone directory itself and the `gh` login are left alone.
 
 ## For AI assistants

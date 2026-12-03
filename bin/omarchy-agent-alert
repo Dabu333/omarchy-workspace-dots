@@ -386,6 +386,18 @@ lists_json() {
 # watch, and truncate-in-place would leave a window where the widget reads
 # torn JSON. When the file was replaced, MUTATE_BEFORE and MUTATE_AFTER hold
 # the document before and after.
+# A write the helper gives up on is logged, never silent: one line per drop
+# in $STATE_DIR/agent-alert.log (mode 600), cut to its newest half past 64 KB.
+LOG="$STATE_DIR/agent-alert.log"
+drop() {
+  (
+    umask 077
+    [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -lt 65536 ] ||
+      { tail -c 32768 "$LOG" >"$LOG.$$" && mv -f "$LOG.$$" "$LOG"; }
+    printf '%s %s %s sid=%s: %s\n' "$(date '+%F %T')" "${P_EVENT:-?}" "${cmd:-?}" "${P_SID:-?}" "$1" >>"$LOG"
+  ) 2>/dev/null
+}
+
 MUTATE_BEFORE=""
 MUTATE_AFTER=""
 mutate() {
@@ -395,10 +407,11 @@ mutate() {
   MUTATE_AFTER=""
 
   [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR" 2>/dev/null || return 0
-  exec 9>"$LOCK" 2>/dev/null || return 0
-  # A hook has 10 s in total; one read-modify-write takes well under 100 ms,
-  # so a second of waiting covers several sessions writing at once.
-  flock -w 1 9 2>/dev/null || return 0
+  exec 9>"$LOCK" 2>/dev/null || { drop "cannot open lock $LOCK"; return 0; }
+  # A hook has 10 s in total; one read-modify-write takes well under 100 ms.
+  # Nine background agents writing at once lost a SessionEnd behind a 1 s
+  # wait (issue #14); 5 s leaves the other half of the budget for the rest.
+  flock -w 5 9 2>/dev/null || { drop "lock busy for 5 s"; return 0; }
 
   # One jq tells whether the file holds state documents only ("ok" per
   # document, "bad" for anything else) and lists each record's "sid pid at"
@@ -453,6 +466,7 @@ mutate() {
     MUTATE_AFTER=$after
   else
     rm -f "$tmp"
+    drop "cannot replace $FILE"
   fi
 }
 

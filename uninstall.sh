@@ -46,9 +46,9 @@ rm -rf "$HOME/.config/omarchy/plugins/$plugin_id"
 rm -f "$HOME/.config/omarchy/hooks/post-update.d/omarchy-workspace-dots.hook" \
       "$HOME/.config/omarchy/hooks/post-boot.d/omarchy-workspace-dots.hook"
 
-# --- 4. state file, its temp files, the lock ---------------------------------
+# --- 4. state file, its temp files, the drop log, the lock -------------------
 say "Removing $state_dir/agent-alerts.json"
-rm -f "$state_dir/agent-alerts.json" "$state_dir"/.agent-alerts.* "$lock"
+rm -f "$state_dir/agent-alerts.json" "$state_dir"/.agent-alerts.* "$state_dir"/agent-alert.log* "$lock"
 
 omarchy restart shell >/dev/null 2>&1 || true
 echo "Removed. settings.json backup: $settings.bak.$ts"
