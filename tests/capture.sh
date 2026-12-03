@@ -1,5 +1,5 @@
 #!/bin/bash
-# tests/capture.sh <ask|plan|bg|bg-permission|bg-kill|bg-deny|bg-two-dialogs>
+# tests/capture.sh <ask|plan|bg|bg-permission|bg-kill|bg-deny|bg-two-dialogs|bg-clear>
 #
 # Drives one real interactive Claude Code session in a pseudo-terminal
 # (tests/pty-driver.py) through a scenario and records every hook payload,
@@ -24,6 +24,8 @@
 #                  after the other. Phase 1: an agent asks first, then the
 #                  main thread; phase 2: the main thread first, then an agent;
 #                  phase 3: two agents                                 ~3 min
+#   bg-clear       one background agent (5 x sleep 8); /clear while it runs;
+#                  does SessionEnd fire, and where does the hand-back go?  ~2 min
 #
 # Output in $OUT (default $XDG_RUNTIME_DIR/wsdots-diag/<scenario>):
 #   payloads.jsonl  {"t_ns": <epoch ns>, "payload": <hook input>} per event
@@ -48,7 +50,7 @@
 #   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/capture.sh ask   # capture with the repo copy
 set -u
 SC=${1:-}
-case $SC in ask | plan | bg | bg-permission | bg-kill | bg-deny | bg-two-dialogs) ;; *) echo "usage: tests/capture.sh <ask|plan|bg|bg-permission|bg-kill|bg-deny|bg-two-dialogs>" >&2; exit 2 ;; esac
+case $SC in ask | plan | bg | bg-permission | bg-kill | bg-deny | bg-two-dialogs | bg-clear) ;; *) echo "usage: tests/capture.sh <ask|plan|bg|bg-permission|bg-kill|bg-deny|bg-two-dialogs|bg-clear>" >&2; exit 2 ;; esac
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq claude python3 mkfifo
 REPO=${WSDOTS_REPO:-$(cd "$WSDOTS_TESTS_DIR/.." && pwd)}
@@ -111,6 +113,8 @@ wait_where() { # wait_where <secs> <count> <jq condition>
 ev() { printf '.payload.hook_event_name == "%s"' "$1"; }
 gp_stop='.payload.hook_event_name == "SubagentStop" and .payload.agent_type == "general-purpose"'
 die() { echo "FAIL: $*"; echo "tty tail:"; tail -c 800 "$TLOG" | tr -cd '[:print:]\n' | tail -6; exit 1; }
+# all records, one per line: <session id prefix> <state> bg=<n>
+recs() { jq -r '.sessions | to_entries[] | "\(.key[0:8]) \(.value.state) bg=\(.value.bg | length)"' "$STATE" 2>/dev/null | paste -sd';'; }
 rec() { jq -r '.sessions | to_entries[0].value | "\(.state)\(if .by != null then " by=\(.by)" else "" end) bg=\(.bg | tostring)"' "$STATE" 2>/dev/null; }
 # who_where <jq condition>: agent id (or "main") of each matching event, in order
 who_where() { jq -r "select($1) | .payload.agent_id // \"main\"" "$PAY" 2>/dev/null | paste -sd' '; }
@@ -229,6 +233,23 @@ bg-two-dialogs)
   wait_where 90 4 "$gp_stop" || echo "phase 3: the agents did not both stop within 90 s"
   sleep 10
   echo "phase 3 settled: $(rec)"
+  ;;
+bg-clear)
+  say "Launch one subagent with the Agent tool, run_in_background true, subagent_type general-purpose. Its task: run the Bash command 'sleep 8' five times, one Bash call after the other, each in the foreground with run_in_background false; never use Monitor or any other tool; then reply with the single word B. As soon as it is launched end your turn by replying with the single word launched. When the agent reports back, reply with one word and use no tool."
+  wait_where 90 1 "$(ev Stop)" || die "the launch turn never stopped"
+  sleep 2
+  echo "records before /clear: $(recs)"
+  say "/clear"
+  wait_where 15 1 "$(ev SessionEnd)" && echo "SessionEnd fired: $(jq -c 'select(.payload.hook_event_name == "SessionEnd") | .payload | {session_id, reason}' "$PAY")" ||
+    echo "NO SessionEnd within 15 s of /clear"
+  wait_where 15 2 "$(ev SessionStart)" && echo "second SessionStart: $(jq -c 'select(.payload.hook_event_name == "SessionStart") | .payload | {session_id, source}' "$PAY" | tail -1)"
+  sleep 2
+  echo "records after /clear: $(recs)"
+  wait_where 120 1 "$gp_stop" || echo "the agent did not stop within 120 s"
+  wait_where 60 2 "$(ev Stop)" || echo "no hand-back Stop within 60 s"
+  sleep 2
+  echo "hand-back events: $(jq -c 'select(.payload.hook_event_name == "SubagentStop" or .payload.hook_event_name == "Stop") | .payload | {e: .hook_event_name, s: .session_id[0:8]}' "$PAY" | paste -sd' ')"
+  echo "records at the end: $(recs)"
   ;;
 esac
 

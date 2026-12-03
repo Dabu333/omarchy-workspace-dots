@@ -64,7 +64,11 @@
 #                                           ids (ignored with stop_hook_active)
 #   StopFailure                          -> closes the main thread's; error
 #   PostCompact                          -> manual: clear; auto: running
-#   SessionEnd                           -> clear
+#   SessionEnd                           -> clear; with reason "clear" a record
+#                                           with tasks in bg stays (they carry
+#                                           over into the new session id)
+#   any write                            -> drops the other records of the
+#                                           same claude process (pid)
 #
 # Every guard is evaluated inside the locked read-modify-write against the
 # file as it is at that moment, so racing hook processes cannot apply a
@@ -146,12 +150,14 @@ payload=""
 #                  AskUserQuestion's PostToolUse carries the user's answers
 #                  inside tool_input (answers, annotations); the question is
 #                  hashed as it was asked.
+#   P_REASON       why the session ends (SessionEnd: clear, logout, ...)
 #   P_BG           the ids of the running background tasks (Stop), a JSON array
 US=$'\x1f'
 fields=$(jq -c -j 'def f($k): .[$k] // "" | tostring | gsub("\u001f"; "");
   f("session_id"), "\u001f", f("hook_event_name"), "\u001f", f("agent_id"), "\u001f",
   f("agent_type"), "\u001f", f("notification_type"), "\u001f", f("trigger"), "\u001f",
   f("tool_name"), "\u001f", f("stop_hook_active"), "\u001f", (f("prompt") | .[0:64]), "\u001f",
+  f("reason"), "\u001f",
   ((select(.tool_name != null)
     | [.tool_name, (if .tool_name == "AskUserQuestion" and (.tool_input | type) == "object"
                     then .tool_input | del(.answers, .annotations) else .tool_input end)]) // ""), "\u001f",
@@ -163,7 +169,8 @@ fields=$(jq -c -j 'def f($k): .[$k] // "" | tostring | gsub("\u001f"; "");
 mapfile -t -d "$US" P <<<"$fields"
 P[-1]=${P[-1]%$'\n'}
 P_SID=${P[0]-} P_EVENT=${P[1]-} P_AGENT_TYPE=${P[3]-} P_NTYPE=${P[4]-} P_TRIGGER=${P[5]-}
-P_TOOL=${P[6]-} P_STOP_ACTIVE=${P[7]-} P_PROMPT_HEAD=${P[8]-} P_CALL=${P[9]-} P_BG=${P[10]:-[]}
+P_TOOL=${P[6]-} P_STOP_ACTIVE=${P[7]-} P_PROMPT_HEAD=${P[8]-} P_REASON=${P[9]-} P_CALL=${P[10]-}
+P_BG=${P[11]:-[]}
 
 # The caller: the agent_id of the subagent the hook fired in, "" for the main
 # thread ($me in the jq filters below).
@@ -291,7 +298,9 @@ herdr_client_windows() {
 # IN_HERDR (1 when the session runs in a herdr pane).
 RESOLVED_WS=""
 RESOLVED_WIN=""
-RESOLVED_PID=""
+# AGENT_ALERT_CLAUDE_PID is a test seam: tests/replay.sh names one process
+# for a whole trace, as a real session has.
+RESOLVED_PID=${AGENT_ALERT_CLAUDE_PID:-}
 IN_HERDR=""
 CLIENT_MAP=""
 declare -A CLIENT_ROWS=()
@@ -497,6 +506,9 @@ current() {
 REFRESH=3600
 
 # Record this event for the session: set_state <state> [open-expr] [guard] [bg]
+# A write also drops every other record of the same claude process: one
+# process is in one session at a time, and /clear, /resume or a continued
+# session switch its id without a reliable SessionEnd for the old one.
 #   state      what the record says when no prompt is open
 #   open-expr  jq expression for the new "open" list over $open (the stored
 #              list), $me, $fp, $at (now), $bg, $handed. Default: $open.
@@ -536,6 +548,8 @@ set_state() {
         ($c) as \$c
         | .sessions[\$sid] = {state: \$c.state, at: \$at, pid: \$pid, ws: \$wss, win: \$wins,
                               open: \$c.open, bg: \$c.bg}
+        | if \$pid != null then .sessions |= with_entries(select(.key == \$sid or .value.pid != \$pid))
+          else . end
       else . end" \
     --arg sid "$sid" --arg st "$state" --arg fp "$fp" --arg me "$ME" --argjson handed "$HANDED" \
     --argjson wss "$WSJSON" --argjson wins "$WINJSON" \
@@ -566,14 +580,19 @@ FINISHED='$open | map(select(.by != $me or (.tool != "" and .tool != $fp)))'
 # the main thread's prompts close.
 MAIN_DONE='$open | map(select(.by != ""))'
 
-# Forget every entry of the calling session.
+# Forget every entry of the calling session. /clear (SessionEnd with reason
+# "clear") carries running background tasks over into the new session id:
+# a record with tasks in bg stays until the new session's first write
+# replaces it (same pid, see set_state).
 clear_session() {
-  local sid
+  local sid keep=false
   sid=$P_SID
   [ -n "$sid" ] || return 0
+  [ "$P_EVENT" = SessionEnd ] && [ "$P_REASON" = clear ] && keep=true
   # `.value.sid` matches the v1.0 "<sid>@<ws>" records that an upgrade may
   # leave behind.
-  mutate '.sessions |= with_entries(select(.key != $sid and .value.sid != $sid))' --arg sid "$sid"
+  mutate '.sessions |= with_entries(select((.key != $sid and .value.sid != $sid)
+      or ($keep and .key == $sid and ((.value.bg // []) | length) > 0)))' --arg sid "$sid" --argjson keep "$keep"
 }
 
 cmd=${1:-}

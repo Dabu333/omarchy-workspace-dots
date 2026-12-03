@@ -33,6 +33,12 @@
 #      Claude Code's own agents (an agent_id, no agent_type: the prompt
 #      suggestion after a Stop) are not work. After an Esc that ended the
 #      main turn, D waits for idle_prompt, as the helper must.
+#   E  one record per process: all events of a trace come from one claude
+#      process (the helper sees it as AGENT_ALERT_CLAUDE_PID), and a process
+#      is in one session at a time, so the state never holds two records.
+#      /clear switches the session id; SessionEnd may be lost.
+# SessionEnd ends every prompt; with reason "clear" the running background
+# agents carry over into the new session id and keep working.
 # A prompt is pending from PermissionRequest(tool T, agent X) until X's
 # PostToolUse/PostToolUseFailure of T, X's SubagentStop, or (main thread only)
 # a prompt the user typed; and from a main-thread PreToolUse of
@@ -44,7 +50,7 @@
 # or SubagentStop (main thread: a typed prompt, Stop, idle_prompt), so A is
 # not checked while a denied prompt is still unseen.
 #
-# Exit 0 when all four hold for the whole trace (for every trace), 1
+# Exit 0 when all five hold for the whole trace (for every trace), 1
 # otherwise, also for a trace that cannot be read or holds no hook event.
 #   WSDOTS_HELPER   helper under test (default: the installed one)
 #   WSDOTS_WIRING   hooks file (default: the repo's hooks/claude-hooks.json)
@@ -65,7 +71,7 @@ if [ "$#" -eq 0 ]; then
     [ -e "$f" ] || fail "no traces in $WSDOTS_TESTS_DIR/fixtures"
     out=$(QUIET=1 "$WSDOTS_TESTS_DIR/replay.sh" "$f") ||
       { printf '%s\n' "$out"; fail "$(basename "$f") breaks an invariant (above)"; }
-    ok "$(basename "$f"): ${out%%;*}, A/B/C/D hold"
+    ok "$(basename "$f"): ${out%%;*}, A/B/C/D/E hold"
     nf=$((nf + 1))
   done
   echo "PASS: tests/replay.sh ($nf traces)"
@@ -168,7 +174,7 @@ while IFS= read -r line; do
       [ -n "$sub" ] || continue
       # shellcheck disable=SC2086
       printf '%s' "$payload" | PATH="$W/bin:$PATH" REPLAY_NOW=$sec XDG_STATE_HOME="$W/state" \
-        AGENT_ALERT_CLIENT_MAP="$$ 2 abc" "$HELPER" $sub
+        AGENT_ALERT_CLIENT_MAP="$$ 2 abc" AGENT_ALERT_CLAUDE_PID=$$ "$HELPER" $sub
       ran="$ran${ran:+,}$sub"
     done < <(subs_for "$ev" "$subj")
 
@@ -194,7 +200,11 @@ while IFS= read -r line; do
       esac ;;
     Stop) unset "DENIED[main]" ;;
     Notification) [ "$ntype" = idle_prompt ] && unset "DENIED[main]" ;;
-    SessionEnd) PENDING=(); AGENTS=(); DENIED=() ;;
+    SessionEnd)
+      # /clear carries running background agents over into the new session
+      # id (capture.sh bg-clear, 2026-12-03): they keep working.
+      PENDING=(); DENIED=()
+      [ "$(jq -r '.reason // ""' <<<"$payload")" = clear ] || AGENTS=() ;;
     esac
 
     # ground truth for D: the main thread's turn, the last Stop's list
@@ -208,23 +218,31 @@ while IFS= read -r line; do
       fi ;;
     StopFailure) MAIN_BUSY=0 ;;
     Notification) [ "$ntype" = idle_prompt ] && MAIN_BUSY=0 ;;
-    SessionEnd) MAIN_BUSY=0 BGN=0 ;;
+    SessionEnd)
+      MAIN_BUSY=0
+      [ "$(jq -r '.reason // ""' <<<"$payload")" = clear ] || BGN=0 ;;
     esac
   fi
 
-  state=$(jq -r --arg s "$sid" '.sessions[$s].state // "none"' "$STATE" 2>/dev/null || echo none)
+  # The dot shows the process's record: this session's, else (right after
+  # /clear) the one record the old session id left.
+  state=$(jq -r --arg s "$sid" '.sessions[$s].state // ([.sessions[]] | if length == 1 then .[0].state else null end) // "none"' "$STATE" 2>/dev/null || echo none)
   [ -f "$STATE" ] || state=none
   np=${#PENDING[@]} na=${#AGENTS[@]} nd=${#DENIED[@]}
-  va=0 vb=0 vc=0 vd=0
+  nrec=$(jq '.sessions | length' "$STATE" 2>/dev/null || echo 0)
+  va=0 vb=0 vc=0 vd=0 ve=0
   [ "$np" -eq 0 ] && [ "$nd" -eq 0 ] && [ "$state" = input ] && va=1
   [ "$na" -gt 0 ] && { [ "$state" = done ] || [ "$state" = none ]; } && vb=1
   [ "$np" -gt 0 ] && [ "$state" != input ] && vc=1
   [ "$state" = running ] && [ "$MAIN_BUSY" = 0 ] && [ "$na" -eq 0 ] && [ "$BGN" -eq 0 ] && [ "$np" -eq 0 ] && vd=1
+  # every event of a trace comes from one claude process
+  [ "${nrec:-0}" -gt 1 ] && ve=1
   tags=""
   [ $va = 1 ] && tags="$tags A:stale-yellow"
   [ $vb = 1 ] && tags="$tags B:finished-while-agent-runs"
   [ $vc = 1 ] && tags="$tags C:prompt-pending-but-not-yellow"
   [ $vd = 1 ] && tags="$tags D:white-while-nothing-runs"
+  [ $ve = 1 ] && tags="$tags E:${nrec}-records-for-one-process"
   [ -n "$tags" ] && viol=1
   if [ "$QUIET" != 1 ] || [ -n "$tags" ]; then
     printf '%5ss  %-18s %-16s %-10s -> %-7s pending=%s agents=%s main=%s bgtasks=%s%s%s\n' \
@@ -232,12 +250,12 @@ while IFS= read -r line; do
       "$([ "$MAIN_BUSY" = 1 ] && echo busy || echo idle)" "$BGN" \
       "${DENIED[*]:+ denied=${!DENIED[*]}}" "${tags:+  <==$tags}"
   fi
-  flag A $va "$t"; flag B $vb "$t"; flag C $vc "$t"; flag D $vd "$t"
+  flag A $va "$t"; flag B $vb "$t"; flag C $vc "$t"; flag D $vd "$t"; flag E $ve "$t"
   [ -n "$key" ] || n=$((n + 1))
 done < <(jq -c 'select(.payload.hook_event_name != null or .key != null)' "$CAP")
 
-for k in A B C D; do [ -n "${SINCE[$k]:-}" ] && flag "$k" 0 "$t"; done
-printf 'replayed %d events; violation seconds: A=%s B=%s C=%s D=%s\n' "$n" "${TOTAL[A]:-0}" "${TOTAL[B]:-0}" "${TOTAL[C]:-0}" "${TOTAL[D]:-0}"
+for k in A B C D E; do [ -n "${SINCE[$k]:-}" ] && flag "$k" 0 "$t"; done
+printf 'replayed %d events; violation seconds: A=%s B=%s C=%s D=%s E=%s\n' "$n" "${TOTAL[A]:-0}" "${TOTAL[B]:-0}" "${TOTAL[C]:-0}" "${TOTAL[D]:-0}" "${TOTAL[E]:-0}"
 [ "$n" -gt 0 ] || { echo "RED: no hook event in $CAP"; exit 1; }
 if [ "$viol" = 1 ]; then echo "RED: $CAP"; exit 1; fi
 echo "GREEN: $CAP"

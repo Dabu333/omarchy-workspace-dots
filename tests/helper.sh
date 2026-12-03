@@ -675,4 +675,37 @@ ok "  in $ms ms"
   fail "the state file is mode $(stat -c %a "$WSDOTS_STATE") after a write under umask 022; 600 expected"
 ok "the state file stays mode 600"
 
+# 18. one record per claude process (issue #14, bug B). /clear, /resume or a
+# continued session switch the session id inside the same process; the old
+# record must not outlive the switch, whether SessionEnd came or not. And
+# /clear carries running background tasks over: the old record keeps the dot
+# until the new session's first write replaces it.
+reset
+S=old-sid AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev UserPromptSubmit)"
+S=old-sid AGENT_ALERT_CLAUDE_PID=$$ hook done "$(ev Stop "$(stop_bg "$BA")")"
+S=new-sid AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev PostToolUse "$(sub "$Z")")"
+[ -z "$(record old-sid)" ] || fail "the old session's record outlived the new session's first write: $(jq -c . "$WSDOTS_STATE")"
+has_record new-sid || fail "no record for the new session id: $(jq -c . "$WSDOTS_STATE")"
+ok "a write of a new session id drops the old id's record of the same process"
+S=other AGENT_ALERT_CLAUDE_PID=$PPID hook running "$(ev UserPromptSubmit)"
+has_record new-sid || fail "a write of another process dropped this one's record"
+S=nopid hook running "$(ev UserPromptSubmit)"
+has_record other || fail "a write without a pid dropped another record"
+ok "records of other processes, and writes without a pid, are left alone"
+reset
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop "$(stop_bg "$BA")")"
+hook clear "$(ev SessionEnd '{"reason":"clear"}')"
+state_is running || fail "/clear with a background agent running removed the record: $(jq -c . "$WSDOTS_STATE")"
+ok "/clear with background tasks keeps the record running"
+hook clear "$(ev SessionEnd '{"reason":"prompt_input_exit"}')"
+has_record "$S" && fail "SessionEnd on exit kept a record with background tasks"
+ok "SessionEnd on exit removes it"
+reset
+hook running "$(ev UserPromptSubmit)"
+hook done "$(ev Stop)"
+hook clear "$(ev SessionEnd '{"reason":"clear"}')"
+has_record "$S" && fail "/clear without background tasks kept the record"
+ok "/clear without background tasks removes the record"
+
 echo "PASS: tests/helper.sh"
