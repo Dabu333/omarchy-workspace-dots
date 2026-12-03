@@ -186,8 +186,9 @@ a failing hook must never disturb a session. It runs on every tool call, so
 it is kept cheap: an event that would not change the record (the usual
 `PreToolUse`/`PostToolUse` pair of a running turn) is answered from one
 unlocked read of the file, without asking the compositor or writing (the
-timestamp is refreshed at most hourly). Only a real change costs a
-`hyprctl -j clients`, a locked read-modify-write and, under `herdr`, one
+timestamp is refreshed every 20 minutes at most). A real change costs a
+locked read-modify-write; only the first one of a claude process (and every
+one under `herdr`) also asks `hyprctl -j clients`, and under `herdr` one
 `ss -xp`.
 
 A change into `done`, `error` or `input` also plays a sound (see Sound),
@@ -321,7 +322,11 @@ The scripts under `tests/` do most of this unattended (see Tests below).
 The helper walks **up the process tree** from the hook shell
 (`bash → claude → bash → foot`) and matches each ancestor pid against
 `hyprctl -j clients` until one owns a window; it records that window's
-address, and the bar looks the workspace up live from then on. Two traps:
+address, and the bar looks the workspace up live from then on. It does so
+once per claude process: later writes of the same process, the next session
+id after `/clear` included, reuse the recorded window (a record written
+before the process started belongs to a dead process whose pid came back,
+and is not reused). Under `herdr` it walks every time. Two traps:
 
 1. **One pid can own windows on several workspaces** (Nautilus does; so can
    a single-process terminal such as `foot --server` or kitty

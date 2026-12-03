@@ -759,4 +759,33 @@ hook running "$(ev PreToolUse "$Z")"
 [ $(( $(date +%s) - $(jq -r .at <<<"$(record "$S")") )) -le 2 ] || fail "an identical event 1300 s after the last write left at: $(record "$S")"
 ok "an identical event refreshes at after 20 min, not before"
 
+# 20. the window is resolved once per claude process (issue #14, step 5): a
+# later write of the same process keeps its record's ws and win without
+# asking the compositor, across /clear too; a session that may be in herdr,
+# another process, or a record older than the process resolve anew.
+reset
+wins() { jq -c '[.ws, .win, .pid]' <<<"$(record "$1")"; }
+S=first AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev UserPromptSubmit)"
+[ "$(wins first)" = "[[2],[\"abc\"],$$]" ] || fail "first write: $(record first)"
+S=first AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done "$(ev Stop)"
+[ "$(wins first)" = "[[2],[\"abc\"],$$]" ] || fail "a later write of the same process asked the compositor again: $(record first)"
+S=first state_is done || fail "the reused write did not land: $(record first)"
+ok "a later write of the same process reuses ws [2], win [abc]"
+S=second AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP= hook running "$(ev UserPromptSubmit)"
+[ "$(wins second)" = "[[2],[\"abc\"],$$]" ] || fail "the next session id of the same process (/clear) did not reuse the window: $(jq -c . "$WSDOTS_STATE")"
+ok "the next session id of the same process reuses it too, with no client list at all"
+S=second HERDR_SOCKET_PATH=/nonexistent AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done "$(ev Stop)"
+[ "$(wins second)" = "[[5],[\"moved\"],$$]" ] || fail "a session that may be in herdr kept its old window: $(record second)"
+ok "with \$HERDR_SOCKET_PATH set the window is resolved every time"
+S=third AGENT_ALERT_CLAUDE_PID=$PPID AGENT_ALERT_CLIENT_MAP="$$ 6 other" hook running "$(ev UserPromptSubmit)"
+[ "$(wins third)" = "[[6],[\"other\"],$PPID]" ] || fail "another process took this one's window: $(record third)"
+ok "another process resolves its own window"
+reset
+mkdir -p "$(dirname "$WSDOTS_STATE")"
+echo '{"sessions":{"stale":{"state":"done","at":1000,"pid":'"$$"',"ws":[9],"win":["gone"],"open":[],"bg":[]}}}' >"$WSDOTS_STATE"
+S=fresh AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev UserPromptSubmit)"
+[ "$(wins fresh)" = "[[2],[\"abc\"],$$]" ] || fail "a record from before the process started lent it its window: $(record fresh)"
+ok "a record older than the process (its pid reused) is not reused"
+reset
+
 echo "PASS: tests/helper.sh"

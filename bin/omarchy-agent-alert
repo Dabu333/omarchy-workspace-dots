@@ -84,6 +84,17 @@
 # skip an event whose record a racing writer is replacing anyway; the write
 # path itself never trusts it.
 #
+# Window resolution. The first write of a claude process walks its process
+# tree against `hyprctl -j clients` (resolve). Every later write of the same
+# process (the same session, or the next session id after /clear) reuses the
+# "ws" and "win" its record holds and asks the compositor nothing: a window
+# cannot change while the process below it lives, and the bar maps "win" to
+# workspaces live, so a moved window needs no new ws. A window that closed
+# while claude lives (detached, nohup) is one the bar no longer shows; the
+# reused record shows nothing, as no record did before. A session in herdr,
+# or one that may be (a herdr ancestor, $HERDR_SOCKET_PATH), resolves every
+# time: which windows show herdr changes while the session runs.
+#
 # One record per session, keyed by session id:
 #   {"state","at","pid","ws":[..],"win":["5621ad8e6510",..],
 #    "open":[{"by":"<agent id>|","tool":"<fp>|","at":<s>},..],"bg":["<task id>",..]}
@@ -196,33 +207,36 @@ is_handback() {
 HANDED='[]'
 
 # Walk up the process tree from $1, matching each ancestor against the
-# Hyprland client list. Depth varies (bash -> claude -> bash -> foot), so walk
-# until something matches. Sets WALK_WS to the workspace id and WALK_WIN to
-# every window address of that ancestor (newline separated); sets
-# RESOLVED_PID to the first "claude" ancestor seen (what liveness pruning
-# checks) and HERDR_SERVER_PID if a "herdr server" process is passed on the
-# way up. Returns 0 at a window, 2 at an ancestor whose windows are on
-# several workspaces (WALK_WS stays empty), 1 when no ancestor owns a window.
-HERDR_SERVER_PID=""
+# Hyprland client list (CLIENT_ROWS; with none it walks up to init). Depth
+# varies (bash -> claude -> bash -> foot), so walk until something matches.
+# Sets WALK_WS to the workspace id and WALK_WIN to every window address of
+# that ancestor (newline separated), WALK_CLAUDE to the first "claude"
+# ancestor seen (what liveness pruning checks), and WALK_PIDS / WALK_COMMS to
+# the processes passed below the window, in order. Returns 0 at a window, 2
+# at an ancestor whose windows are on several workspaces (WALK_WS stays
+# empty), 1 when no ancestor owns a window.
 WALK_WS=""
 WALK_WIN=""
+WALK_CLAUDE=""
+WALK_PIDS=()
+WALK_COMMS=()
 walk_up() {
   local pid=$1 rows ppid comm line ws addr first wins guard=0
   local -a status
   WALK_WS=""
   WALK_WIN=""
+  WALK_CLAUDE=""
+  WALK_PIDS=()
+  WALK_COMMS=()
   while [ "${pid:-0}" -gt 1 ] && [ "$guard" -lt 40 ]; do
     guard=$((guard + 1))
     comm=""
     IFS= read -r comm 2>/dev/null <"/proc/$pid/comm"
-    [ "$comm" = "claude" ] && [ -z "$RESOLVED_PID" ] && RESOLVED_PID=$pid
-    if [ "$comm" = "herdr" ] && [ -z "$HERDR_SERVER_PID" ] &&
-      tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qw server; then
-      HERDR_SERVER_PID=$pid
-    fi
+    [ "$comm" = "claude" ] && [ -z "$WALK_CLAUDE" ] && WALK_CLAUDE=$pid
 
     # Every window this pid owns: "ws addr" per line.
     rows=${CLIENT_ROWS[$pid]-}
+    [ -n "$rows" ] || { WALK_PIDS+=("$pid"); WALK_COMMS+=("$comm"); }
     if [ -n "$rows" ]; then
       first=""
       wins=""
@@ -302,7 +316,7 @@ RESOLVED_WS=""
 RESOLVED_WIN=""
 # AGENT_ALERT_CLAUDE_PID is a test seam: tests/replay.sh names one process
 # for a whole trace, as a real session has.
-RESOLVED_PID=${AGENT_ALERT_CLAUDE_PID:-}
+RESOLVED_PID=""
 IN_HERDR=""
 CLIENT_MAP=""
 declare -A CLIENT_ROWS=()
@@ -327,8 +341,14 @@ resolve() {
   walked=$?
   ws=$WALK_WS
   win=$WALK_WIN
+  RESOLVED_PID=${AGENT_ALERT_CLAUDE_PID:-$WALK_CLAUDE}
 
-  server=$HERDR_SERVER_PID
+  # A "herdr server" passed on the way up, below the window.
+  server=""
+  for p in "${!WALK_PIDS[@]}"; do
+    [ "${WALK_COMMS[$p]}" = herdr ] && tr '\0' ' ' <"/proc/${WALK_PIDS[$p]}/cmdline" 2>/dev/null | grep -qw server &&
+      { server=${WALK_PIDS[$p]}; break; }
+  done
   IN_HERDR=""
   # Neither a herdr server nor a window on the way up (walk_up returned 1):
   # look the server up by the socket herdr names in its panes' environment.
@@ -505,19 +525,52 @@ core() {
   printf '(($r.open // (if $r != null and $r.state == "input" then [{by: "", tool: ($r.tool // ""), at: ($r.at // 0)}] else [] end)) as $open | (%s)) as $o
     | {state: (if ($o | length) > 0 then "input" else $st end), open: $o, bg: ($bg // $r.bg // [])}' "$1"
 }
-# The stored record of session $1, read once without the lock, as one line
-# of two fields separated by US (which `read` never collapses the way it
-# does whitespace): whether core $2 (with $3 as $st, $4 as $fp, $5 as $bg) is
-# what the record already holds, and its at. Prints nothing when there is no
-# record or the file is unreadable.
+# The stored records, read once without the lock, as one line of four fields
+# separated by US (which `read` never collapses the way it does whitespace):
+#   1. whether core $2 (with $3 as $st, $4 as $fp, $5 as $bg) is what the
+#      record of session $1 already holds ("" without a record)
+#   2. that record's at
+#   3. and 4. "ws" and "win" (compact JSON) of the record of claude process
+#      $6 ("null" for none) written at or after $7, when the process started
+#      (an older one belongs to a dead process whose pid was reused): session
+#      $1's own record, else the one an earlier session id of the same
+#      process left (/clear); empty when there is none or it names no window.
+# Prints nothing when the file is unreadable.
 current() {
-  jq -r --arg sid "$1" --arg st "$3" --arg fp "$4" --argjson bg "$5" \
+  jq -r --arg sid "$1" --arg st "$3" --arg fp "$4" --argjson bg "$5" --argjson pid "$6" --argjson since "$7" \
     --arg me "$ME" --argjson handed "$HANDED" --argjson at "$NOW" \
-    "(.sessions[\$sid] // null) as \$r | select(\$r != null)
-     | [(($2) == {state: \$r.state, open: (\$r.open // []), bg: (\$r.bg // [])}), (\$r.at // 0)]
+    "(.sessions[\$sid] // null) as \$r
+     | (if \$pid == null then null
+        else [(\$r // empty), (.sessions[] )] | map(select(type == \"object\" and .pid == \$pid and (.at | type) == \"number\" and .at >= \$since
+               and (.ws | type) == \"array\" and (.win | type) == \"array\" and (.win | length) > 0
+               and all(.ws[]; type == \"number\") and all(.win[]; type == \"string\")))
+             | first // null end) as \$home
+     | [(if \$r == null then \"\" else (($2) == {state: \$r.state, open: (\$r.open // []), bg: (\$r.bg // [])}) end),
+        (\$r.at // 0),
+        (if \$home == null then \"\" else (\$home.ws | tojson) end),
+        (if \$home == null then \"\" else (\$home.win | tojson) end)]
      | map(tostring) | join(\"\\u001f\")" \
     "$FILE" 2>/dev/null
 }
+# STARTED: when process $1 started, in epoch seconds (rounded down); 0 when
+# it cannot be told. A function setting a variable, not $(...): no fork. Field 22 of /proc/<pid>/stat counts clock ticks since boot, in
+# USER_HZ, which Linux fixes at 100 for /proc; the fields are counted after
+# the last ")", as comm may hold spaces and parentheses.
+started_at() {
+  local stat line btime="" ticks
+  local -a f lines
+  STARTED=0
+  { IFS= read -r stat <"/proc/$1/stat"; } 2>/dev/null || return 0
+  read -r -a f <<<"${stat##*)}"
+  ticks=${f[19]-}
+  mapfile -t lines 2>/dev/null </proc/stat
+  for line in "${lines[@]}"; do
+    case $line in btime\ *) btime=${line#btime } ;; esac
+  done
+  [[ $ticks =~ ^[0-9]+$ && $btime =~ ^[0-9]+$ ]] && STARTED=$((btime + ticks / 100))
+  return 0
+}
+
 # How long a record may sit unchanged before an identical event refreshes
 # its timestamp anyway: keeps the TTL prune away from a live session, and
 # keeps a busy one under the bar's 60 min running ceiling (AgentAlerts.js
@@ -549,18 +602,36 @@ set_state() {
   fi
   c=$(core "$openexpr")
 
+  # The claude process above this hook, from /proc alone (no client list:
+  # the walk goes up to init), and whether herdr may be involved.
+  local own_pid maybe_herdr="" home_ws home_win
+  walk_up $$
+  own_pid=${AGENT_ALERT_CLAUDE_PID:-$WALK_CLAUDE}
+  [[ $own_pid =~ ^[1-9][0-9]*$ ]] || own_pid=null
+  started_at "$own_pid"
+  [ -z "${HERDR_SOCKET_PATH:-}" ] || maybe_herdr=1
+  [[ " ${WALK_COMMS[*]} " != *" herdr "* ]] || maybe_herdr=1
+
   # Fast path (see header): nothing to do when the record already says this.
   # Whether the guard would hold or not, the outcome is the same record.
-  IFS=$US read -r same cur_at < <(current "$sid" "$c" "$state" "$fp" "$bg")
+  IFS=$US read -r same cur_at home_ws home_win < <(current "$sid" "$c" "$state" "$fp" "$bg" "$own_pid" "$STARTED")
   if [ "$same" = true ] &&
     [ "${cur_at:-0}" -eq "${cur_at:-0}" ] 2>/dev/null && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
     return 0
   fi
 
-  resolve || return 0
-  [ -n "$RESOLVED_WS" ] || return 0
-
-  lists_json || return 0
+  # The window is resolved once per claude process (see header): a record of
+  # this process that names a window is reused without asking the compositor.
+  # A herdr pane is resolved every time: the windows attached to herdr change.
+  if [ -n "$home_win" ] && [ -z "$maybe_herdr" ]; then
+    RESOLVED_PID=$own_pid
+    WSJSON=$home_ws
+    WINJSON=$home_win
+  else
+    resolve || return 0
+    [ -n "$RESOLVED_WS" ] || return 0
+    lists_json || return 0
+  fi
 
   mutate "(.sessions[\$sid] // null) as \$r
     | if ($guard) then
