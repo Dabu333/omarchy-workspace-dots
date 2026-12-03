@@ -78,9 +78,9 @@
 # the helper exits without asking the compositor or touching the file (the
 # common case: PreToolUse/PostToolUse pairs of a running turn, including
 # those of background subagents, and every event that leaves a prompt it
-# does not own open). Only the
-# timestamp would differ, and that is refreshed at least hourly so the TTL
-# below cannot expire a live, silent session. A stale look can only ever
+# does not own open). Only the timestamp would differ, and that is
+# refreshed every 20 minutes (REFRESH) so neither the TTL below nor the
+# bar's 60 min running ceiling can end a live, silent session. A stale look can only ever
 # skip an event whose record a racing writer is replacing anyway; the write
 # path itself never trusts it.
 #
