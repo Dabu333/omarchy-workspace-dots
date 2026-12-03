@@ -23,7 +23,7 @@
 #       nor swallows anything.
 # Exit 0 when everything holds, 1 with the failing assertion printed.
 #
-#   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/multi.sh   # test the repo copy
+#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/multi.sh   # test the installed copy
 #
 # The bar itself calls the *installed* helper to delete acknowledged records;
 # when that differs from WSDOTS_HELPER the file-level assertions are skipped.

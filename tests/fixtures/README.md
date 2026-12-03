@@ -12,8 +12,8 @@ installs none of it.
 
 | File | What it is |
 |---|---|
-| `tests/capture.sh <ask\|plan\|bg\|bg-permission\|bg-kill\|bg-deny\|bg-two-dialogs>` | Drives one real interactive Claude Code session through a scenario and records every hook payload, every keystroke it sends and every change of the helper's record. The slow, real check. `WSDOTS_SETTINGS` (a JSON object) is merged into the generated settings, e.g. `'{"promptSuggestionEnabled": false}'` |
-| `tests/replay.sh [trace.jsonl]` | Replays a trace through the helper and checks invariants A/B/C/D. Deterministic, 0.4–5 s per trace (load 3.9). The tight loop. Without an argument: every trace in `tests/fixtures/`, one `ok:` line each, stopping at the first that breaks an invariant |
+| `tests/capture.sh <ask\|plan\|bg\|bg-permission\|bg-kill\|bg-deny\|bg-two-dialogs\|bg-clear>` | Drives one real interactive Claude Code session through a scenario and records every hook payload, every keystroke it sends and every change of the helper's record. The slow, real check. `WSDOTS_SETTINGS` (a JSON object) is merged into the generated settings, e.g. `'{"promptSuggestionEnabled": false}'` |
+| `tests/replay.sh [trace.jsonl]` | Replays a trace through the helper and checks invariants A/B/C/D/E. Deterministic, 0.4–5 s per trace (load 3.9). The tight loop. Without an argument: every trace in `tests/fixtures/`, one `ok:` line each, stopping at the first that breaks an invariant |
 | `tests/fixtures/*.jsonl` | Traces captured on 2026-10-01 with Claude Code 2.1.284 (sonnet). One line per hook event: `{"t_ns": <epoch ns>, "payload": <hook input>}`; since Report 3 also one per keystroke: `{"t_ns", "key": "enter"\|"esc"…}` |
 
 ## Invariants (replay.sh)
@@ -32,6 +32,14 @@ installs none of it.
   while no subagent runs (as in B) and no prompt is pending. Claude Code's own agents (an
   `agent_id`, no `agent_type`: the prompt suggestion) are not work. After an Esc that ended the
   main turn, D waits for `idle_prompt`, as the helper must.
+- **E — one record per process** (added by issue #14): every event of a trace comes from one
+  claude process (the helper sees it as `AGENT_ALERT_CLAUDE_PID`), and a process is in one
+  session at a time, so the state never holds two records. Where the event's session id has no
+  record, A–D read the process's one record: right after `/clear` the dot still shows the old
+  id's record.
+
+`SessionEnd` ends every prompt. With `reason: "clear"` the running background agents carry over
+into the new session id and keep working (`clear-with-bg.jsonl`); any other reason ends them.
 
 A prompt is pending from `PermissionRequest(tool T, agent X)` until X's
 `PostToolUse`/`PostToolUseFailure` of T, X's `SubagentStop`, a hand-back naming X, or (main
@@ -71,6 +79,13 @@ were filled in, and the B < 1 s of `bg-deny-2.jsonl` and `bg-deny-nosuggest.json
 and 19ffdf4 was added (their first `Stop` writes `done` while B runs; the summary line rounds
 it to `B=0`).
 
+### Added for issue #14 (2026-12-03, Claude Code 2.1.336, sonnet)
+
+| Fixture | Scenario | fd003f6 (v1.3.0) | issue #14 fix |
+|---|---|---|---|
+| `clear-with-bg.jsonl` | `capture.sh bg-clear`: one background agent (5 × `sleep 8`), `/clear` while it runs; `SessionEnd` fires with `reason: "clear"`, the agent's later events carry the new session id | RED B 6 s | GREEN |
+| `clear-with-bg-lost-end.jsonl` | the same trace without the `/clear` `SessionEnd` line: a lost write (lock busy, hook killed), as seen live on 2026-12-03 with 9 agents | RED E 45 s | GREEN |
+
 ## Usage
 
 From the checkout:
@@ -83,14 +98,13 @@ tests/capture.sh ask                                  # real session, ~20 s (bg,
 tests/replay.sh "$XDG_RUNTIME_DIR/wsdots-diag/ask/payloads.jsonl"
 ```
 
-As in every script under `tests/`, the helper under test is the installed one;
-`WSDOTS_HELPER=./bin/omarchy-agent-alert` in front of a command tests the checkout's. For an
+As in every script under `tests/`, the helper under test is the checkout's;
+`WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert` in front of a command tests the installed one. For an
 older commit's column: `git show <commit>:bin/omarchy-agent-alert >/tmp/h && chmod +x /tmp/h`,
 then `WSDOTS_HELPER=/tmp/h` in front of the loop, and that commit's `hooks/claude-hooks.json`
 as `WSDOTS_WIRING`.
 
-- **replay.sh** runs the helper under test (`WSDOTS_HELPER`, default: the installed
-  one). A `date` shim hands it each event's own capture second as `NOW`, so
+- **replay.sh** runs the helper under test (`WSDOTS_HELPER`, default: the checkout's). A `date` shim hands it each event's own capture second as `NOW`, so
   freshness and the 60-s `idle_prompt` gap behave as they did live, without sleeping. The window
   resolves through the helper's `AGENT_ALERT_CLIENT_MAP` seam. State goes to a temp
   `XDG_STATE_HOME`. Which event calls which subcommand, matchers included, is read from
@@ -111,6 +125,11 @@ as `WSDOTS_WIRING`.
   and once used Monitor). Read the trace before trusting a verdict.
 
 ## Facts established with these tools (Claude Code 2.1.284; do not re-research)
+
+- Claude Code 2.1.336 (2026-12-03, `capture.sh bg-clear`): `/clear` with a background agent
+  running fires `SessionEnd {reason: "clear"}` for the old id, then `SessionStart {source:
+  "clear"}` with a new id. The agent keeps running; its tool events and its `SubagentStop` carry
+  the new id, and its hand-back is a turn of the new session.
 
 - `PostToolUse(AskUserQuestion).tool_input` = the asked input plus `answers` and `annotations`.
   `questions` is byte-identical, and `tool_use_id` is the same as in `PreToolUse`.

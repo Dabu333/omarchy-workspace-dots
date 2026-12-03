@@ -1,7 +1,8 @@
 #!/bin/bash
 # Shared helpers for the omarchy-workspace-dots test scripts. Source it.
 #
-#   WSDOTS_HELPER   helper under test (default: the installed one)
+#   WSDOTS_HELPER   helper under test (default: this checkout's bin/omarchy-agent-alert;
+#                   /usr/local/bin/omarchy-agent-alert tests the installed one)
 #   XDG_STATE_HOME  where the helper writes agent-alerts.json (leave unset to
 #                   test against the real bar)
 #
@@ -14,12 +15,12 @@
 # instead (real sessions launched from the window). Nothing here touches the
 # user's focus.
 
-WSDOTS_HELPER=${WSDOTS_HELPER:-/usr/local/bin/omarchy-agent-alert}
 WSDOTS_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agent-alerts.json"
 WSDOTS_THEME="$HOME/.local/state/omarchy/current/theme"
 WSDOTS_RUN="${XDG_RUNTIME_DIR:-/tmp}/wsdots-test"
 WSDOTS_APP_ID=wsdots-test
 WSDOTS_TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+WSDOTS_HELPER=${WSDOTS_HELPER:-$(cd "$WSDOTS_TESTS_DIR/.." && pwd)/bin/omarchy-agent-alert}
 # No test rings: neither the helper under test nor the installed one, which
 # the hooks of the real sessions some tests start call. tests/helper.sh turns
 # the sound on for its own sound cases only.
@@ -94,14 +95,31 @@ client_exists() { [ -n "$(client_ws "$1")" ]; }
 client_gone() { [ -z "$(client_ws "$1")" ]; }
 # Quickshell form of a hyprctl address: lower-case hex without 0x.
 qs_addr() { printf '%s\n' "${1#0x}" | tr 'A-F' 'a-f'; }
-# Workspaces 1..5 that no monitor shows, empty ones first, one per line.
-# Moving a window onto any of them changes nothing on the user's screen.
+# Since Omarchy 4.5 every monitor has its own block of ten workspaces: block
+# 0 is 1-10, block 1 is 11-20, ... Its bar shows that block as pills 1-10.
+# The block of monitor $1 (default: the focused one), from the file Omarchy
+# keeps the assignment in ("<block>\t<connector>\t<description>" per line),
+# else from the workspace the monitor shows, as the stock widget does.
+monitor_block() {
+  local mon=${1:-$(focused_monitor)} block ws
+  block=$(awk -F'\t' -v m="$mon" '$2 == m { print $1; exit }' "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/monitor-workspaces" 2>/dev/null)
+  if [ -z "$block" ]; then
+    ws=$(hyprctl -j monitors | jq -r --arg m "$mon" '.[] | select(.name == $m) | .activeWorkspace.id')
+    block=$(((${ws:-1} - 1) / 10))
+  fi
+  echo "$block"
+}
+# The first five workspaces of monitor $1's block (default: the focused
+# monitor) that no monitor shows, empty ones first, one per line. Moving a
+# window onto any of them changes nothing on the user's screen.
 candidate_workspaces() {
-  local used shown i
+  local used shown i base ids
+  base=$(($(monitor_block "${1:-}") * 10))
+  ids=$(seq $((base + 1)) $((base + 5)))
   used=$(hyprctl -j clients | jq -r '.[].workspace.id' | sort -un)
   shown=$(monitor_workspaces | awk '{ print $2 }')
-  for i in 1 2 3 4 5; do ! grep -qx "$i" <<<"$shown" && ! grep -qx "$i" <<<"$used" && echo "$i"; done
-  for i in 1 2 3 4 5; do ! grep -qx "$i" <<<"$shown" && grep -qx "$i" <<<"$used" && echo "$i"; done
+  for i in $ids; do ! grep -qx "$i" <<<"$shown" && ! grep -qx "$i" <<<"$used" && echo "$i"; done
+  for i in $ids; do ! grep -qx "$i" <<<"$shown" && grep -qx "$i" <<<"$used" && echo "$i"; done
 }
 # A fullscreen window covers the bar of monitor $1 (default: the focused
 # one), on its workspace or on a special workspace shown over it.

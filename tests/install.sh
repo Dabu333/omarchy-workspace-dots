@@ -12,11 +12,14 @@
 # carry exactly one hook of ours each in the hardened form, the foreign hook
 # and everything else in the file survive, the state file is {"sessions":{}}
 # with no temp files next to it, an old ~/.local/bin copy is gone, the plugin
-# clone holds our QML, the helper and the two sounds were installed root-owned
-# through sudo (the fake only logs, so the request is what is checked). Then
+# clone holds the stock widget patched with the dots plus our three files,
+# the two Omarchy hooks that rebuild it after an update are in place, the
+# helper, the sync script, the plugin sources and the two sounds were
+# installed root-owned through sudo (the fake only logs, so the request is
+# what is checked). Then
 # the uninstaller: our hooks gone, foreign hook and the rest intact, link
-# still a link, helper and sounds removal asked of sudo, stock widget
-# re-enabled, plugin dir / state file / temp files / lock gone, a settings
+# still a link, helper, sync and sounds removal asked of sudo, stock widget
+# re-enabled, plugin dir / Omarchy hooks / state file / temp files / lock gone, a settings
 # backup left behind. Exit 0 when everything holds.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -26,6 +29,9 @@ REPO=$(cd "$WSDOTS_TESTS_DIR/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-install.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" XDG_STATE_HOME="$T/home/.local/state" XDG_RUNTIME_DIR="$T/run" USER=wsdots
+# The stock widget the dots patch is built against: a copy of the one this
+# repo was last verified on (the test does not depend on the installed Omarchy).
+export WSDOTS_STOCK="$WSDOTS_TESTS_DIR/fixtures/stock-Workspaces-4.5.0.qml"
 mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$T/drive" "$T/run" "$T/fake"
 WSDOTS_STATE="$XDG_STATE_HOME/omarchy/agent-alerts.json"
 LOG="$T/calls.log"; : >"$LOG"
@@ -72,7 +78,8 @@ cat >"$T/drive/settings.json" <<'JSON'
   "permissions": { "allow": ["Bash(ls:*)"] },
   "hooks": {
     "SessionStart": [ { "hooks": [ { "type": "command", "command": "bash /home/u/.claude/hooks/herdr-agent-state.sh session" } ] } ],
-    "Notification": [ { "hooks": [ { "type": "command", "command": "/usr/local/bin/omarchy-agent-alert input", "timeout": 10 } ] } ],
+    "Notification": [ { "hooks": [ { "type": "command", "command": "/usr/local/bin/omarchy-agent-alert input", "timeout": 10 },
+                                   { "type": "command", "command": "notify-send foreign" } ] } ],
     "SubagentStop": [ { "hooks": [ { "type": "command", "command": "~/.local/bin/omarchy-agent-alert done" } ] } ]
   }
 }
@@ -81,6 +88,8 @@ chmod 644 "$T/drive/settings.json"
 ln -s "$T/drive/settings.json" "$HOME/.claude/settings.json"
 SETTINGS="$HOME/.claude/settings.json"
 echo old >"$HOME/.local/bin/omarchy-agent-alert"; echo old >"$HOME/.local/bin/omarchy-agent-alert.bak.1"
+# A backup a pre-v1.4 installer left beside the link, outside the drive.
+echo '{}' >"$SETTINGS.bak.100"
 # A v1.0 state file plus a temp file a killed helper would leave behind.
 mkdir -p "$XDG_STATE_HOME/omarchy"
 echo '{"sid@3":{"state":"done"}}' >"$XDG_STATE_HOME/omarchy/agent-alerts.json"
@@ -109,13 +118,30 @@ $lines"
   [ "$(stat -c %a "$WSDOTS_STATE")" = 600 ] || fail "run $run: state file mode is $(stat -c %a "$WSDOTS_STATE")"
   [ -z "$(ls -A "$XDG_STATE_HOME/omarchy" | grep '^\.agent-alerts\.')" ] || fail "run $run: temp files left in state dir"
   [ ! -e "$HOME/.local/bin/omarchy-agent-alert" ] && [ ! -e "$HOME/.local/bin/omarchy-agent-alert.bak.1" ] || fail "run $run: old ~/.local/bin helper copies remain"
-  cmp -s "$REPO/plugin/Workspaces.qml" "$HOME/.config/omarchy/plugins/wsdots.workspaces/Workspaces.qml" || fail "run $run: plugin clone does not hold our Workspaces.qml"
+  local pd="$HOME/.config/omarchy/plugins/wsdots.workspaces" f
+  patch --fuzz=0 -s -o "$T/expected.qml" "$WSDOTS_STOCK" <"$REPO/plugin/workspaces-dots.patch" >/dev/null || fail "run $run: the patch does not apply to the fixture"
+  cmp -s "$T/expected.qml" "$pd/Workspaces.qml" || fail "run $run: plugin clone does not hold the patched stock widget"
+  for f in AgentAlerts.js AgentAlertState.qml AgentDot.qml; do
+    cmp -s "$REPO/plugin/$f" "$pd/$f" || fail "run $run: plugin clone lacks the current $f"
+  done
+  grep -q ' dots$' "$pd/.dots-sync" || fail "run $run: sync stamp is '$(cat "$pd/.dots-sync" 2>/dev/null)', want '<sha> dots'"
+  for f in post-update post-boot; do
+    [ -x "$HOME/.config/omarchy/hooks/$f.d/omarchy-workspace-dots.hook" ] || fail "run $run: Omarchy $f hook missing or not executable"
+  done
+  grep -q '^sudo install -o root -g root -m 755 .*bin/omarchy-workspace-dots-sync /usr/local/bin/omarchy-workspace-dots-sync$' "$LOG" || fail "run $run: sync install not requested via sudo"
+  grep -q '^sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/plugin .*AgentAlerts.js .*AgentAlertState.qml .*AgentDot.qml .*workspaces-dots.patch$' "$LOG" || fail "run $run: plugin sources not installed via sudo"
   jq -e 'any(.[]; .id == "wsdots.workspaces" and .enabled)' "$REG" >/dev/null || fail "run $run: plugin not enabled"
   grep -q '^sudo install -o root -g root -m 755 .*bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert$' "$LOG" || fail "run $run: helper install not requested via sudo"
+  grep -q '^sudo install -D -o root -g root -m 644 .*lib/herdr.sh /usr/local/share/omarchy-workspace-dots/herdr.sh$' "$LOG" || fail "run $run: herdr module not installed via sudo"
   grep -q "^sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/sounds $REPO/assets/sounds/done.mp3 $REPO/assets/sounds/request.mp3\$" "$LOG" || fail "run $run: sound install not requested via sudo"
   grep -q '^  sounds : /usr/local/share/omarchy-workspace-dots/sounds' "$T/install.$run.out" || fail "run $run: the summary does not name the sounds"
-  ls "$HOME/.claude"/settings.json.bak.* >/dev/null 2>&1 || fail "run $run: no settings backup"
-  ok "install run $run: symlink kept, mode 600, 10 hardened hooks, foreign hook intact, state reset, plugin current, sounds root-owned"
+  [ "$(ls "$T/drive"/settings.json.bak.* 2>/dev/null | wc -l)" = 1 ] || fail "run $run: expected 1 backup next to the link target, got: $(ls "$T/drive")"
+  [ "$(ls -d "$HOME/.claude"/settings.json.bak.* | paste -sd' ')" = "$SETTINGS.bak.100" ] || fail "run $run: a backup was written beside the link: $(ls "$HOME/.claude")"
+  [ -f "$SETTINGS.bak.100" ] || fail "run $run: the pre-v1.4 backup beside the link was removed"
+  grep -q "older backups of your linked settings.json" "$T/install.$run.out" || fail "run $run: no warning about the pre-v1.4 backup beside the link"
+  [ "$(jq -r '[.hooks.Notification[].hooks[].command | select(test("notify-send"))] | length' "$SETTINGS")" = 1 ] ||
+    fail "run $run: the foreign hook that shared a group with ours is gone: $(jq -c .hooks.Notification "$SETTINGS")"
+  ok "install run $run: symlink kept, mode 600, 10 hardened hooks, foreign hook intact, state reset, plugin built from stock + patch, update hooks in place, sounds root-owned"
 }
 
 for run in 1 2; do
@@ -143,19 +169,26 @@ $(cat "$T/uninstall.out")"
 [ -z "$(ours)" ] || fail "uninstall: our hooks remain:
 $(ours)"
 jq -e '.hooks.SessionStart[0].hooks[0].command | test("herdr")' "$SETTINGS" >/dev/null || fail "uninstall: foreign SessionStart hook lost"
-[ "$(jq -r '.hooks | keys | join(",")' "$SETTINGS")" = SessionStart ] || fail "uninstall: leftover empty events: $(jq -c '.hooks | keys' "$SETTINGS")"
+[ "$(jq -r '.hooks | keys | join(",")' "$SETTINGS")" = Notification,SessionStart ] || fail "uninstall: leftover empty events: $(jq -c '.hooks | keys' "$SETTINGS")"
+[ "$(jq -c '.hooks.Notification' "$SETTINGS")" = '[{"hooks":[{"type":"command","command":"notify-send foreign"}]}]' ] ||
+  fail "uninstall: the foreign hook in our group: $(jq -c '.hooks.Notification' "$SETTINGS")"
 [ "$(jq -r '.model, .permissions.allow[0]' "$SETTINGS" | paste -sd,)" = "opus,Bash(ls:*)" ] || fail "uninstall: other settings changed"
-grep -q '^sudo rm -f /usr/local/bin/omarchy-agent-alert$' "$LOG" || fail "uninstall: helper removal not requested via sudo"
+grep -q '^sudo rm -f /usr/local/bin/omarchy-agent-alert /usr/local/bin/omarchy-workspace-dots-sync$' "$LOG" || fail "uninstall: helper/sync removal not requested via sudo"
 grep -q '^sudo rm -rf /usr/local/share/omarchy-workspace-dots$' "$LOG" || fail "uninstall: sounds removal not requested via sudo"
 grep -q '^omarchy plugin enable omarchy.workspaces left$' "$LOG" || fail "uninstall: stock widget not re-enabled"
 jq -e 'any(.[]; .id == "omarchy.workspaces" and .enabled) and any(.[]; .id == "wsdots.workspaces" and (.enabled | not))' "$REG" >/dev/null || fail "uninstall: plugin registry: $(cat "$REG")"
 [ ! -e "$HOME/.config/omarchy/plugins/wsdots.workspaces" ] || fail "uninstall: plugin dir remains"
+[ -z "$(ls "$HOME/.config/omarchy/hooks"/*.d/omarchy-workspace-dots.hook 2>/dev/null)" ] || fail "uninstall: Omarchy hooks remain"
 [ ! -e "$WSDOTS_STATE" ] || fail "uninstall: state file remains"
 [ -z "$(ls -A "$XDG_STATE_HOME/omarchy" | grep '^\.agent-alerts\.')" ] || fail "uninstall: temp files remain"
 [ ! -e "$XDG_RUNTIME_DIR/omarchy-agent-alert.lock" ] || fail "uninstall: lock file remains"
-[ "$(ls "$HOME/.claude"/settings.json.bak.* | wc -l)" = 3 ] || fail "uninstall: expected 3 backups, got $(ls "$HOME/.claude"/settings.json.bak.*)"
+[ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "uninstall: expected 2 backups next to the link target (run 1, uninstall), got $(ls "$T/drive")"
+# A third change keeps the newest two.
+sleep 1; "$REPO/install.sh" >"$T/install.x.out" 2>&1 || fail "re-install failed: $(cat "$T/install.x.out")"
+[ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "a third change: expected the newest 2 backups, got $(ls "$T/drive")"
+"$REPO/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed: $(cat "$T/uninstall.out")"
 grep -q '^omarchy restart shell$' "$LOG" || fail "uninstall: shell not restarted"
-ok "uninstall: our hooks gone, foreign hook intact, symlink kept, helper/sounds/plugin/state/temp/lock removed, backup left"
+ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, helper/sync/sounds/plugin/Omarchy hooks/state/temp/lock removed, backups next to the target, newest 2 kept"
 
 # --- the settings file is a plain file (laptop) ------------------------------
 rm -f "$SETTINGS"; echo '{}' >"$SETTINGS"; chmod 644 "$SETTINGS"

@@ -8,7 +8,7 @@
 # the dot colour of both pills from screenshots after every step.
 # Exit 0 when everything holds, 1 with the failing assertion printed.
 #
-#   WSDOTS_HELPER=./bin/omarchy-agent-alert tests/move.sh   # test the repo copy
+#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/move.sh   # test the installed copy
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need hyprctl jq grim magick foot

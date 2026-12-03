@@ -2,13 +2,16 @@
 # Read the dot colour of a workspace pill from a screenshot of the bar.
 #
 #   tests/bar-dots.sh <ws>        prints: none | running | input | done | error
-#   tests/bar-dots.sh calibrate   (re)measures where the dots are
+#   tests/bar-dots.sh calibrate [monitor]   (re)measures where the dots are
 #   tests/bar-dots.sh dump        prints every dot-coloured blob in the bar strip
 #
-# Every monitor has a bar of its own with the same pills. Calibration reads
-# the focused monitor's bar, and every later read takes the bar of that same
-# monitor, wherever the monitor sits in the layout (`dump` reads the focused
-# monitor's bar).
+# Every monitor has a bar of its own showing its own block of workspaces
+# (Omarchy 4.5: 1-10 on the first monitor, 11-20 on the second, ...; each bar
+# labels them 1-10). Calibration reads the bar of the given monitor (default:
+# the focused one) and measures the first five workspaces of that monitor's
+# block; every later read takes the bar of that same monitor, wherever the
+# monitor sits in the layout. <ws> is Hyprland's id, e.g. 12 for pill "2" on
+# the second monitor (`dump` reads the focused monitor's bar).
 #
 # Exit 0 with the classification on stdout, 2 with "cannot-assert" when a
 # fullscreen window hides the bar (grim returns black then), 1 on error.
@@ -91,18 +94,18 @@ new_dot_on() {
 # blob appears there).
 calibrate() {
   local before f dot ws n=0
-  use_monitor "$(focused_monitor)"
+  use_monitor "${1:-$(focused_monitor)}"
   fullscreen_active "$MON" && { echo cannot-assert; exit 2; }
   before=$(shot | pixels | blobs "$(theme_color green)")
-  ws=$(candidate_workspaces | head -1)
-  [ -n "$ws" ] || fail "calibration: every workspace 1-5 is on a monitor's screen"
+  ws=$(candidate_workspaces "$MON" | head -1)
+  [ -n "$ws" ] || fail "calibration: every one of the first five workspaces of $MON's block is on a monitor's screen"
   scratch_open "$ws"
   trap 'scratch_cleanup wsdots-calib' EXIT
   scratch_seed wsdots-calib done
   has_record wsdots-calib || fail "calibration: the helper wrote no record (helper: $WSDOTS_HELPER)"
   mkdir -p "$WSDOTS_RUN"
   echo "monitor $MON" >"$CALIB.tmp"
-  for ws in $(candidate_workspaces | sort -n); do
+  for ws in $(candidate_workspaces "$MON" | sort -n); do
     dot=$(new_dot_on "$before" "$ws") || { note "pill $ws: no new green dot (already coloured?)"; continue; }
     echo "$ws $dot" >>"$CALIB.tmp"
     n=$((n + 1))
@@ -147,7 +150,7 @@ classify() {
 }
 
 case ${1:-} in
-calibrate) calibrate ;;
+calibrate) calibrate "${2:-}" ;;
 dump)
   use_monitor "$(focused_monitor)"
   for name in green yellow red foreground; do
@@ -156,6 +159,6 @@ dump)
     echo
   done
   ;;
-'' | *[!0-9]*) echo "usage: $0 <ws> | calibrate | dump" >&2; exit 1 ;;
+'' | *[!0-9]*) echo "usage: $0 <ws> | calibrate [monitor] | dump" >&2; exit 1 ;;
 *) classify "$1" ;;
 esac

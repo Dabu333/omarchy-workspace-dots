@@ -1,0 +1,28 @@
+Workspace Dots: the only change to Omarchy's stock workspace widget.
+
+bin/omarchy-workspace-dots-sync applies this to the installed
+$OMARCHY_PATH/shell/plugins/bar/widgets/Workspaces.qml after every Omarchy
+update (patch --fuzz=0). Two insertions, each between two lines upstream
+has no reason to touch:
+
+  1. after `id: root`: AgentAlertState, which knows the Claude Code state of
+     every workspace id;
+  2. at the top of the pill delegate: one AgentDot, handed that pill's
+     workspace state; AgentDot.qml draws the light and sets the pill's label
+     colour and tooltip itself.
+
+If upstream changes those anchor lines the patch no longer applies; the sync
+then installs the stock widget unchanged and sends a notification.
+
+--- a/Workspaces.qml
++++ b/Workspaces.qml
+@@ -10,2 +10,4 @@
+   id: root
++  // Workspace Dots: the Claude Code state of every workspace (AgentAlertState.qml).
++  AgentAlertState { id: agents; bar: root.bar }
+   moduleName: "omarchy.workspaces"
+@@ -258,2 +260,4 @@
+       WidgetButton {
++        // Workspace Dots: this workspace's status light, label colour and tooltip (AgentDot.qml).
++        AgentDot { alerts: agents; alert: agents.stateFor(modelData) }
+         required property int modelData
