@@ -43,11 +43,11 @@ herdr 0.8.2 — v1.2.0 does not work on Omarchy 4.5 (issue #12).
 ./install.sh
 ```
 
-No checkout on this machine yet? The repo is private: use the one-line
-install from README "On a new machine" (it signs `gh` in over HTTPS, clones
-to `~/.local/share/omarchy-workspace-dots`, runs `install.sh`; the same line
-updates). Do not try `curl … | bash` or an SSH clone — the raw URL 404s and
-there is usually no SSH key.
+No checkout on this machine yet? Use the one-line install from README "On a
+new machine" (it clones the public repo over HTTPS to
+`~/.local/share/omarchy-workspace-dots` and runs `install.sh`; the same line
+updates). Do not pipe a script from the web into `bash`: the line clones first,
+so the code can be read before `install.sh` runs.
 
 If the user wants it done by hand, follow README "Install (A → Z)" exactly;
 the pieces are `bin/omarchy-agent-alert`, `assets/sounds/*.mp3` (into

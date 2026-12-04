@@ -105,14 +105,14 @@ The sounds are herdr's (<https://github.com/herdrdev/herdr>, tag `v0.8.2`,
 
 ### On a new machine — one line
 
-The repo is private, so the line first makes sure `gh` is installed and signed
-in (a one-time GitHub device-code login in the browser), then clones over
-HTTPS into `~/.local/share/omarchy-workspace-dots` and runs `install.sh`.
-Paste it into a terminal **inside your Omarchy session** — the bar has to be
-running because `omarchy plugin clone` talks to it:
+The line clones the public repo over HTTPS into
+`~/.local/share/omarchy-workspace-dots` and runs `install.sh`. No GitHub
+account, no `gh`, no SSH key. Paste it into a terminal **inside your Omarchy
+session** — the bar has to be running because `omarchy plugin clone` talks to
+it:
 
 ```bash
-D=~/.local/share/omarchy-workspace-dots; command -v gh >/dev/null || omarchy pkg add github-cli; gh auth status -h github.com >/dev/null 2>&1 || gh auth login -h github.com -p https -w; if [ -d "$D/.git" ]; then git -C "$D" pull --ff-only; else git clone -c credential.helper='!gh auth git-credential' https://github.com/Dabu333/omarchy-workspace-dots.git "$D"; fi && "$D/install.sh"
+D=~/.local/share/omarchy-workspace-dots; if [ -d "$D/.git" ]; then git -C "$D" pull --ff-only; else git clone https://github.com/Dabu333/omarchy-workspace-dots.git "$D"; fi && "$D/install.sh"
 ```
 
 Expect **one `sudo` password prompt** (the helper and the sounds are
@@ -122,25 +122,17 @@ fast-forwards it and re-runs the idempotent installer.
 
 What the line relies on, and what it deliberately leaves alone:
 
-- **No SSH key needed.** `-p https` keeps `gh` on HTTPS even if the account's
-  git protocol is set to `ssh`.
-- **No global git config change.** The `gh` credential helper is set only in
-  the clone's own `.git/config` (`git clone -c …`); `~/.gitconfig` and
-  `~/.config/git/config` are not touched. Nothing is written to `.git/config`
-  but the helper name — no token ever lands on disk outside `gh`'s keyring.
-- **Missing tools are installed, not fatal.** `gh` here, and `jq` / `flock` /
-  `ss` inside `install.sh`, via `omarchy pkg add`.
+- **No global git config change.** Nothing is written outside the clone.
+- **Missing tools are installed, not fatal.** `jq` / `flock` / `ss` inside
+  `install.sh`, via `omarchy pkg add`.
 - **Fail-closed.** `install.sh` runs only if the clone or fast-forward
   succeeded (`fi && …`), so a diverged or dirty clone stops before touching
   anything.
-- **`gh auth login -w` without a browser** prints the device code and URL and
-  waits; enter them on any device.
 
 ### From a checkout (contributor path)
 
 ```bash
-git clone git@github.com:Dabu333/omarchy-workspace-dots.git   # SSH: needs a key on the account
-# or, with gh signed in:  gh repo clone Dabu333/omarchy-workspace-dots
+git clone https://github.com/Dabu333/omarchy-workspace-dots.git
 cd omarchy-workspace-dots
 ./install.sh
 ```
@@ -490,7 +482,6 @@ and is not reused). Under `herdr` it walks every time. Two traps:
 | Running dot hard to see | It uses the bar `foreground` (theme text colour), so it is as visible as the workspace numbers themselves. |
 | Widget warnings | Only in `/run/user/1000/quickshell/by-pid/<pid>/log.log` (`qs list --all` prints the pid), never journalctl. |
 | Widget edited but unchanged | Saving under `~/.config/omarchy/plugins/` logs a reload but the bar keeps the old code: `omarchy restart shell`. |
-| One-liner: `gh auth status` fails, or the clone asks for a username/password | `gh auth login -h github.com -p https -w`, then paste the line again. The clone's helper is `!gh auth git-credential` — check with `git -C ~/.local/share/omarchy-workspace-dots config credential.helper`. |
 | One-liner: `git pull --ff-only` refuses (local edits, diverged, or a tag checked out) | `git -C ~/.local/share/omarchy-workspace-dots status`; `git -C ~/.local/share/omarchy-workspace-dots checkout main`, stash or `reset --hard origin/main`, then paste the line again. |
 | Notification "Workspace dots are off" | An Omarchy update changed the stock workspace widget at one of the patch's two anchors, or the patched widget failed to load; the bar runs the stock widget without dots. `omarchy-workspace-dots-sync --check` shows the hunk that no longer fits. Fix: update this repo (`git pull`, `./install.sh`); as a developer, regenerate `plugin/workspaces-dots.patch` against the new stock file, run `tests/sync.sh`, refresh `tests/fixtures/stock-Workspaces-4.5.0.qml`. |
 | Every pill grey, no workspace marked, no dots (Omarchy ≥ 4.5 with v1.2.0 or older) | v1.2.0 kept a full copy of the Omarchy 4.0.1 widget, which knows only workspaces 1–10 (issue #12). Update to v1.3.0 or newer: `git pull && ./install.sh`. |
