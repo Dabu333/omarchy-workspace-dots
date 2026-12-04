@@ -1,5 +1,7 @@
 # Omarchy Workspace Dots
 
+![Drawing of a bar with five pills and a legend: 1 white dot, working; 2 yellow dot, needs you; 3 green dot, finished; 4 red dot, failed; 5 no dot, no session. White and yellow pulse; green and red stay until you have seen the workspace.](assets/readme/states.png)
+
 Workspace pills in the Omarchy bar carry a status light for the Claude Code
 sessions on that workspace — top-left of the pill, visible on the focused
 workspace too.
@@ -15,6 +17,8 @@ Tool failures are not errors here — Claude handles those itself and stays
 white. For yellow, green and red the workspace number takes the same colour;
 a merely running session leaves the number alone. Green, red and yellow also
 play a sound (see Sound).
+
+![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
 v1.4.0 built and verified on **Omarchy 4.5.0-3 / Hyprland 0.56.2 / Quickshell
 0.3.2 / Claude Code 2.1.336**, terminal `foot`, with two monitors (each bar
