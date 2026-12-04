@@ -1,6 +1,6 @@
 # Omarchy Workspace Dots
 
-![Omarchy bar pills 5 to 9, zoomed. Top, stock Omarchy: plain numbers. Bottom, with Workspace Dots: pill 5 has no dot (no session), pill 6 a white dot (working), pill 7 a yellow dot and yellow number (needs you), pill 8 green (finished), pill 9 red (failed).](assets/readme/before-after.png)
+![Drawing of a bar with five pills and a legend: 1 white dot, working; 2 yellow dot, needs you; 3 green dot, finished; 4 red dot, failed; 5 no dot, no session. White and yellow pulse; green and red stay until you have seen the workspace.](assets/readme/states.png)
 
 Workspace pills in the Omarchy bar carry a status light for the Claude Code
 sessions on that workspace — top-left of the pill, visible on the focused
