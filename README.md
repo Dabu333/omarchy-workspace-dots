@@ -6,8 +6,6 @@ Workspace pills in the Omarchy bar carry a status light for the Claude Code
 sessions on that workspace — top-left of the pill, visible on the focused
 workspace too.
 
-![Drawing of a bar with five pills and a legend: 1 white dot, working; 2 yellow dot, needs you; 3 green dot, finished; 4 red dot, failed; 5 no dot, no session. White and yellow pulse; green and red stay until you have seen the workspace.](assets/readme/states.png)
-
 | Dot | Meaning | Colour | Pulse | Goes away when |
 |---|---|---|---|---|
 | **white** | Claude is **working** — on its turn, or on background subagents and shells that turn started | bar `foreground` (theme text colour) | slow (700 ms) | the next state change (done / input / error / session end). A turn that ends while its background work still runs stays white until the last of it has reported back |
