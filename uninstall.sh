@@ -1,7 +1,13 @@
 #!/bin/bash
-# Omarchy Workspace Dots — remove everything install.sh added.
+# Omarchy Workspace Dots — remove everything install.sh added. The plugin
+# folder itself came from `omarchy plugin add` and stays: remove it with
+# `omarchy plugin remove <id>`.
 set -euo pipefail
-plugin_id="${USER:-$(id -un)}.workspaces"
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+plugin_id=$(jq -r .id "$here/manifest.json")
+plugins="$HOME/.config/omarchy/plugins"
+# Older installs cloned the stock widget into this plugin instead.
+old_plugin_id="${USER:-$(id -un)}.workspaces"
 settings="$HOME/.claude/settings.json"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 # The helper's lock: per user, also without XDG_RUNTIME_DIR.
@@ -78,10 +84,15 @@ sudo rm -rf /usr/local/share/omarchy-workspace-dots
 rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
 
 # --- 3. bar plugin and its Omarchy hooks: back to the stock widget ----------
+# Disabling a clone of the stock widget puts the stock widget back in its place.
 say "Restoring the built-in omarchy.workspaces widget"
 omarchy plugin disable "$plugin_id" 2>/dev/null || true
+if [ -f "$plugins/$old_plugin_id/.dots-sync" ]; then
+  omarchy plugin disable "$old_plugin_id" 2>/dev/null || true
+  rm -rf -- "${plugins:?}/$old_plugin_id"
+fi
 omarchy plugin enable omarchy.workspaces left 2>/dev/null || true
-rm -rf "$HOME/.config/omarchy/plugins/$plugin_id"
+rm -rf -- "$plugins/$plugin_id/build"
 rm -f "$HOME/.config/omarchy/hooks/post-update.d/omarchy-workspace-dots.hook" \
       "$HOME/.config/omarchy/hooks/post-boot.d/omarchy-workspace-dots.hook"
 
@@ -90,4 +101,5 @@ say "Removing $state_dir/agent-alerts.json"
 rm -f "$state_dir/agent-alerts.json" "$state_dir"/.agent-alerts.* "$state_dir"/agent-alert.log* "$lock"
 
 omarchy restart shell >/dev/null 2>&1 || true
-echo "Removed."
+echo "Removed. The plugin folder $plugins/$plugin_id is still there;"
+echo "remove the plugin itself with: omarchy plugin remove $plugin_id"

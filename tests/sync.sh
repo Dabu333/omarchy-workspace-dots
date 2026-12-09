@@ -20,7 +20,7 @@
 # calls; the fake quickshell prints $T/qs.log as the shell's log.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-need patch sha256sum
+need patch sha256sum jq
 REPO=$(cd "$WSDOTS_TESTS_DIR/.." && pwd)
 SYNC="$REPO/bin/omarchy-workspace-dots-sync"
 FIXTURE="$WSDOTS_TESTS_DIR/fixtures/stock-Workspaces-4.5.0.qml"
@@ -28,9 +28,14 @@ FIXTURE="$WSDOTS_TESTS_DIR/fixtures/stock-Workspaces-4.5.0.qml"
 T=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-sync.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" USER=wsdots WSDOTS_SHARE="$REPO" WSDOTS_STOCK="$T/stock/Workspaces.qml" WSDOTS_SETTLE=0
-PD="$HOME/.config/omarchy/plugins/wsdots.workspaces"
+ID=$(jq -r .id "$REPO/manifest.json")
+# The sync script names the plugin itself; it must be the manifest's id.
+grep -qx "plugin_id=$ID # = \"id\" in manifest.json" "$REPO/bin/omarchy-workspace-dots-sync" ||
+  fail "bin/omarchy-workspace-dots-sync does not use the manifest's plugin id $ID"
+PLUGIN="$HOME/.config/omarchy/plugins/$ID"
+PD="$PLUGIN/build"
 LOG="$T/calls.log"; : >"$LOG"; : >"$T/qs.log"
-mkdir -p "$T/fake" "$T/stock" "$PD"
+mkdir -p "$T/fake" "$T/stock" "$PLUGIN"
 
 cat >"$T/fake/omarchy" <<FAKE
 #!/bin/bash
@@ -124,10 +129,10 @@ expect_rc 0 "(f, harmless warnings)"
 ok "(f) QML error after the restart: back to the stock widget, notification names it; the usual plugin warnings do not count"
 
 # --- (g) not installed -------------------------------------------------------
-rm -rf "$PD"
+rm -rf "$PLUGIN"
 run_sync
 expect_rc 0 "(g)"
-[ ! -e "$PD" ] && [ "$(restarts)" = 0 ] || fail "(g) wrote $PD or restarted the shell"
+[ ! -e "$PLUGIN" ] && [ "$(restarts)" = 0 ] || fail "(g) wrote $PLUGIN or restarted the shell"
 ok "(g) no plugin folder: nothing to do"
 
 echo PASS
