@@ -40,14 +40,19 @@ herdr 0.8.2 — v1.2.0 does not work on Omarchy 4.5 (issue #12).
 ## 2. Install
 
 ```bash
-./install.sh
+omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots
+~/.config/omarchy/plugins/dabu333.workspace-dots/install.sh
 ```
 
-No checkout on this machine yet? Use the one-line install from README "On a
-new machine" (it clones the public repo over HTTPS to
-`~/.local/share/omarchy-workspace-dots` and runs `install.sh`; the same line
-updates). Do not pipe a script from the web into `bash`: the line clones first,
-so the code can be read before `install.sh` runs.
+Workspace Dots is an Omarchy plugin (`manifest.json`, id
+`dabu333.workspace-dots`, `omarchy.clonedFrom: "omarchy.workspaces"`).
+`omarchy plugin add` clones it over HTTPS into
+`~/.config/omarchy/plugins/dabu333.workspace-dots`, so the code can be read
+before `install.sh` runs; `install.sh` refuses to run without that folder.
+Update: `omarchy plugin update dabu333.workspace-dots`, then `install.sh`
+again (it refreshes the root-owned copies in `/usr/local`). An older install
+(plugin `<user>.workspaces` holding `.dots-sync`) is swapped for the new
+plugin by `install.sh`, at the same place in the bar.
 
 If the user wants it done by hand, follow README "Install (A → Z)" exactly;
 the pieces are `bin/omarchy-agent-alert`, `assets/sounds/*.mp3` (into
@@ -56,14 +61,19 @@ the pieces are `bin/omarchy-agent-alert`, `assets/sounds/*.mp3` (into
 widget is **generated**, never copied: `bin/omarchy-workspace-dots-sync`
 applies `plugin/workspaces-dots.patch` to the installed stock
 `Workspaces.qml` and puts `plugin/AgentAlerts.js`, `AgentAlertState.qml`,
-`AgentDot.qml` beside it in the `omarchy plugin clone omarchy.workspaces`
-directory; `hooks/omarchy-workspace-dots.hook` in
+`AgentDot.qml` beside it in the plugin's git-ignored `build/` folder;
+`hooks/omarchy-workspace-dots.hook` in
 `~/.config/omarchy/hooks/{post-update,post-boot}.d/` reruns it after every
-update. Never edit the generated `Workspaces.qml` in the plugin folder: the
-next sync overwrites it. A change to the dots goes into `plugin/`; a change
+update. The committed `Workspaces.qml` at the repo root is only a loader: it
+loads `build/Workspaces.qml`, or the stock widget while `build/` is empty, and
+forwards what the bar injects (`bar`, `moduleName`, `settings`, `fixedEdge`,
+`inTraySection`, `underFullscreen`) and `refresh()`. Never edit
+`build/Workspaces.qml`: the next sync overwrites it. Never write a tracked
+file from the sync: `omarchy plugin update` (`git merge --ff-only`) refuses
+on local changes. A change to the dots goes into `plugin/`; a change
 to which pills exist belongs to upstream.
 
-Never hand-edit `~/.config/omarchy/shell.json`; `omarchy plugin clone/enable`
+Never hand-edit `~/.config/omarchy/shell.json`; `omarchy plugin enable/disable`
 own it. Back up before touching `~/.claude/settings.json` (no git here).
 The installer resets the state file to `{"sessions":{}}` on purpose (v1.0
 records were keyed `sid@ws`; v1.1 keys by session id).
@@ -310,15 +320,20 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   does not run our installer (issue #12). Hence the patch, the sync after
   every update, and the fallback to the stock widget. Do not go back to a
   copy, and do not overlay dots on the stock widget's children by index.
-- `omarchy plugin clone` derives the id from `$USER` → `<user>.workspaces`;
+- The plugin id is fixed, `dabu333.workspace-dots`, in `manifest.json` and in
+  `bin/omarchy-workspace-dots-sync` (`tests/sync.sh` checks they match).
   `moduleName: "omarchy.workspaces"` inside the QML stays as-is (`clonedFrom`
-  routes IPC).
+  routes IPC). Before the manifest, the installer ran `omarchy plugin clone`,
+  which derives the id from `$USER` → `<user>.workspaces`; `install.sh`
+  migrates such a clone only when it holds `.dots-sync`.
 
 ## 5. Rollback
 
-`./uninstall.sh` (hooks first, then helper, sync and sounds, plugin and its
-two Omarchy hooks, state file, temp files, lock), or: `omarchy plugin disable <user>.workspaces`,
-`omarchy plugin enable omarchy.workspaces left`, delete the `hooks` entries
-containing `omarchy-agent-alert` from `~/.claude/settings.json`. To fall back
-to v1.0: `git checkout v1.0 && rm -f ~/.local/state/omarchy/agent-alerts.json && ./install.sh`
-(v1.0 does not read v1.1 records; README "Versions").
+`~/.config/omarchy/plugins/dabu333.workspace-dots/uninstall.sh` (hooks first,
+then helper, sync and sounds, plugin disabled and `build/` removed, its two
+Omarchy hooks, state file, temp files, lock), then
+`omarchy plugin remove dabu333.workspace-dots` for the folder. By hand:
+`omarchy plugin disable dabu333.workspace-dots` (the stock widget comes back
+in its place), delete the `hooks` entries containing `omarchy-agent-alert`
+from `~/.claude/settings.json`. To fall back to v1.0, see README "Versions"
+(v1.0 does not read v1.1 records).

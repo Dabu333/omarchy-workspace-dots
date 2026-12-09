@@ -3,24 +3,28 @@
 #
 # HOME, XDG_STATE_HOME and XDG_RUNTIME_DIR point into a temp dir; `sudo`,
 # `omarchy`, `hyprctl` and `claude` are fakes on PATH that log their calls
-# (the fake omarchy keeps a tiny plugin registry, so clone/enable/disable
-# behave). The scratch settings.json is a symlink into a second directory, as
+# (the fake omarchy keeps a tiny plugin registry, so enable/disable behave).
+# The plugin folder that `omarchy plugin add` makes is pre-created with a copy
+# of manifest.json. The scratch settings.json is a symlink into a second directory, as
 # on the desktop machine, and starts with a foreign hook plus a stale v1.0
 # wiring of ours (plain command form, an event we no longer use). Asserts,
 # after one and after two installer runs: the link is still a link, the file
 # it points at is mode 0600, exactly the ten events of hooks/claude-hooks.json
 # carry exactly one hook of ours each in the hardened form, the foreign hook
 # and everything else in the file survive, the state file is {"sessions":{}}
-# with no temp files next to it, an old ~/.local/bin copy is gone, the plugin
-# clone holds the stock widget patched with the dots plus our three files,
+# with no temp files next to it, an old ~/.local/bin copy is gone, the
+# plugin's build/ holds the stock widget patched with the dots plus our three files,
 # the two Omarchy hooks that rebuild it after an update are in place, the
 # helper, the sync script, the plugin sources and the two sounds were
 # installed root-owned through sudo (the fake only logs, so the request is
 # what is checked). Then
 # the uninstaller: our hooks gone, foreign hook and the rest intact, link
 # still a link, helper, sync and sounds removal asked of sudo, stock widget
-# re-enabled, plugin dir / Omarchy hooks / state file / temp files / lock gone, a settings
-# backup left behind. Exit 0 when everything holds.
+# re-enabled, build/ / Omarchy hooks / state file / temp files / lock gone, the
+# plugin folder itself kept (that is `omarchy plugin remove`), a settings
+# backup left behind. Then: the installer refuses without the plugin folder,
+# and it swaps an old <user>.workspaces clone for the plugin. Exit 0 when
+# everything holds.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq flock
@@ -50,7 +54,10 @@ cat >"$T/fake/claude" <<FAKE
 echo '2.1.258 (Claude Code)'
 FAKE
 REG="$T/plugins.json"
-printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"wsdots.workspaces","enabled":false}]\n' >"$REG"
+ID=$(jq -r .id "$REPO/manifest.json")
+PLUGIN="$HOME/.config/omarchy/plugins/$ID"
+mkdir -p "$PLUGIN" && cp "$REPO/manifest.json" "$PLUGIN/"
+printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"%s","enabled":false}]\n' "$ID" >"$REG"
 cat >"$T/fake/omarchy" <<FAKE
 #!/bin/bash
 printf 'omarchy %s\n' "\$*" >>'$LOG'
@@ -58,10 +65,6 @@ reg='$REG'
 set_enabled() { jq --arg id "\$1" --argjson on "\$2" 'map(if .id == \$id then .enabled = \$on else . end)' "\$reg" >"\$reg.tmp" && mv "\$reg.tmp" "\$reg"; }
 case "\$1 \$2" in
   "plugin list") [ "\${3:-}" = --json ] && cat "\$reg"; exit 0 ;;
-  "plugin clone")
-    d="\$HOME/.config/omarchy/plugins/wsdots.workspaces"; mkdir -p "\$d"
-    echo '// stock widget' >"\$d/Workspaces.qml"
-    set_enabled omarchy.workspaces false; set_enabled wsdots.workspaces true ;;
   "plugin enable")  set_enabled "\$3" true ;;
   "plugin disable") set_enabled "\$3" false ;;
   "restart shell"|"pkg add") ;;
@@ -118,11 +121,11 @@ $lines"
   [ "$(stat -c %a "$WSDOTS_STATE")" = 600 ] || fail "run $run: state file mode is $(stat -c %a "$WSDOTS_STATE")"
   [ -z "$(ls -A "$XDG_STATE_HOME/omarchy" | grep '^\.agent-alerts\.')" ] || fail "run $run: temp files left in state dir"
   [ ! -e "$HOME/.local/bin/omarchy-agent-alert" ] && [ ! -e "$HOME/.local/bin/omarchy-agent-alert.bak.1" ] || fail "run $run: old ~/.local/bin helper copies remain"
-  local pd="$HOME/.config/omarchy/plugins/wsdots.workspaces" f
+  local pd="$PLUGIN/build" f
   patch --fuzz=0 -s -o "$T/expected.qml" "$WSDOTS_STOCK" <"$REPO/plugin/workspaces-dots.patch" >/dev/null || fail "run $run: the patch does not apply to the fixture"
-  cmp -s "$T/expected.qml" "$pd/Workspaces.qml" || fail "run $run: plugin clone does not hold the patched stock widget"
+  cmp -s "$T/expected.qml" "$pd/Workspaces.qml" || fail "run $run: build/ does not hold the patched stock widget"
   for f in AgentAlerts.js AgentAlertState.qml AgentDot.qml; do
-    cmp -s "$REPO/plugin/$f" "$pd/$f" || fail "run $run: plugin clone lacks the current $f"
+    cmp -s "$REPO/plugin/$f" "$pd/$f" || fail "run $run: build/ lacks the current $f"
   done
   grep -q ' dots$' "$pd/.dots-sync" || fail "run $run: sync stamp is '$(cat "$pd/.dots-sync" 2>/dev/null)', want '<sha> dots'"
   for f in post-update post-boot; do
@@ -130,7 +133,7 @@ $lines"
   done
   grep -q '^sudo install -o root -g root -m 755 .*bin/omarchy-workspace-dots-sync /usr/local/bin/omarchy-workspace-dots-sync$' "$LOG" || fail "run $run: sync install not requested via sudo"
   grep -q '^sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/plugin .*AgentAlerts.js .*AgentAlertState.qml .*AgentDot.qml .*workspaces-dots.patch$' "$LOG" || fail "run $run: plugin sources not installed via sudo"
-  jq -e 'any(.[]; .id == "wsdots.workspaces" and .enabled)' "$REG" >/dev/null || fail "run $run: plugin not enabled"
+  jq -e --arg id "$ID" 'any(.[]; .id == $id and .enabled)' "$REG" >/dev/null || fail "run $run: plugin not enabled"
   grep -q '^sudo install -o root -g root -m 755 .*bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert$' "$LOG" || fail "run $run: helper install not requested via sudo"
   grep -q '^sudo install -D -o root -g root -m 644 .*lib/herdr.sh /usr/local/share/omarchy-workspace-dots/herdr.sh$' "$LOG" || fail "run $run: herdr module not installed via sudo"
   grep -q "^sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/sounds $REPO/assets/sounds/done.mp3 $REPO/assets/sounds/request.mp3\$" "$LOG" || fail "run $run: sound install not requested via sudo"
@@ -155,8 +158,8 @@ cmp -s "$T/after-run-1.json" "$T/drive/settings.json" || fail "second run change
 $(diff "$T/after-run-1.json" "$T/drive/settings.json")"
 ok "second run: settings.json byte-identical to the first"
 
-grep -q '^omarchy plugin clone omarchy.workspaces$' "$LOG" || fail "first run did not clone the stock plugin"
-[ "$(grep -c '^omarchy plugin clone' "$LOG")" = 1 ] || fail "second run cloned again"
+! grep -q '^omarchy plugin clone' "$LOG" || fail "the installer still clones the stock plugin"
+[ "$(grep -c "^omarchy plugin enable $ID\$" "$LOG")" = 1 ] || fail "the plugin was not enabled exactly once over two runs"
 [ "$(grep -c '^omarchy restart shell$' "$LOG")" = 2 ] || fail "shell not restarted once per run"
 
 # The uninstaller must also remove temp files a killed helper left behind.
@@ -176,8 +179,10 @@ jq -e '.hooks.SessionStart[0].hooks[0].command | test("herdr")' "$SETTINGS" >/de
 grep -q '^sudo rm -f /usr/local/bin/omarchy-agent-alert /usr/local/bin/omarchy-workspace-dots-sync$' "$LOG" || fail "uninstall: helper/sync removal not requested via sudo"
 grep -q '^sudo rm -rf /usr/local/share/omarchy-workspace-dots$' "$LOG" || fail "uninstall: sounds removal not requested via sudo"
 grep -q '^omarchy plugin enable omarchy.workspaces left$' "$LOG" || fail "uninstall: stock widget not re-enabled"
-jq -e 'any(.[]; .id == "omarchy.workspaces" and .enabled) and any(.[]; .id == "wsdots.workspaces" and (.enabled | not))' "$REG" >/dev/null || fail "uninstall: plugin registry: $(cat "$REG")"
-[ ! -e "$HOME/.config/omarchy/plugins/wsdots.workspaces" ] || fail "uninstall: plugin dir remains"
+jq -e --arg id "$ID" 'any(.[]; .id == "omarchy.workspaces" and .enabled) and any(.[]; .id == $id and (.enabled | not))' "$REG" >/dev/null || fail "uninstall: plugin registry: $(cat "$REG")"
+[ ! -e "$PLUGIN/build" ] || fail "uninstall: build/ remains"
+[ -f "$PLUGIN/manifest.json" ] || fail "uninstall: removed the plugin folder; that is omarchy plugin remove's job"
+grep -q "omarchy plugin remove $ID" "$T/uninstall.out" || fail "uninstall: does not point at omarchy plugin remove"
 [ -z "$(ls "$HOME/.config/omarchy/hooks"/*.d/omarchy-workspace-dots.hook 2>/dev/null)" ] || fail "uninstall: Omarchy hooks remain"
 [ ! -e "$WSDOTS_STATE" ] || fail "uninstall: state file remains"
 [ -z "$(ls -A "$XDG_STATE_HOME/omarchy" | grep '^\.agent-alerts\.')" ] || fail "uninstall: temp files remain"
@@ -188,7 +193,7 @@ sleep 1; "$REPO/install.sh" >"$T/install.x.out" 2>&1 || fail "re-install failed:
 [ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "a third change: expected the newest 2 backups, got $(ls "$T/drive")"
 "$REPO/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed: $(cat "$T/uninstall.out")"
 grep -q '^omarchy restart shell$' "$LOG" || fail "uninstall: shell not restarted"
-ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, helper/sync/sounds/plugin/Omarchy hooks/state/temp/lock removed, backups next to the target, newest 2 kept"
+ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, helper/sync/sounds/build/Omarchy hooks/state/temp/lock removed, plugin folder kept, backups next to the target, newest 2 kept"
 
 # --- the settings file is a plain file (laptop) ------------------------------
 rm -f "$SETTINGS"; echo '{}' >"$SETTINGS"; chmod 644 "$SETTINGS"
@@ -205,5 +210,35 @@ rm -f "$SETTINGS"
 $(cat "$T/install.4.out")"
 [ "$(ours | wc -l)" = 10 ] && [ "$(stat -c %a "$SETTINGS")" = 600 ] || fail "no settings file: hooks or mode wrong"
 ok "install without a settings file: created with mode 600, 10 hooks"
+
+# --- without `omarchy plugin add` first --------------------------------------
+mv "$PLUGIN" "$T/plugin.away"
+if "$REPO/install.sh" >"$T/install.5.out" 2>&1; then fail "install.sh ran without the plugin folder"; fi
+grep -q "omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots" "$T/install.5.out" ||
+  fail "no plugin folder: the error does not say to run omarchy plugin add:
+$(cat "$T/install.5.out")"
+mv "$T/plugin.away" "$PLUGIN"
+ok "install without the plugin folder: refused, pointing at omarchy plugin add"
+
+# --- an old install: the <user>.workspaces clone gives way --------------------
+OLD="$HOME/.config/omarchy/plugins/wsdots.workspaces"
+mkdir -p "$OLD"; echo '// old build' >"$OLD/Workspaces.qml"; echo 'abc dots' >"$OLD/.dots-sync"
+printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true},{"id":"%s","enabled":true}]\n' "$ID" >"$REG"
+: >"$LOG"
+"$REPO/install.sh" >"$T/install.6.out" 2>&1 || fail "install.sh over an old clone failed:
+$(cat "$T/install.6.out")"
+[ ! -e "$OLD" ] || fail "migration: the old clone is still there"
+[ "$(grep '^omarchy plugin \(enable\|disable\)' "$LOG" | paste -sd'|')" = "omarchy plugin disable $ID|omarchy plugin disable wsdots.workspaces|omarchy plugin enable $ID" ] ||
+  fail "migration: wrong enable/disable order: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
+jq -e --arg id "$ID" 'any(.[]; .id == $id and .enabled) and any(.[]; .id == "wsdots.workspaces" and (.enabled | not))' "$REG" >/dev/null ||
+  fail "migration: plugin registry: $(cat "$REG")"
+cmp -s "$T/expected.qml" "$PLUGIN/build/Workspaces.qml" || fail "migration: build/ does not hold the patched stock widget"
+# A <user>.workspaces folder that is not ours stays.
+mkdir -p "$OLD"; echo '// the user'"'"'s own clone' >"$OLD/Workspaces.qml"
+: >"$LOG"
+"$REPO/install.sh" >"$T/install.7.out" 2>&1 || fail "install.sh next to a foreign clone failed"
+[ -f "$OLD/Workspaces.qml" ] || fail "migration: removed a <user>.workspaces clone that was not ours"
+! grep -q '^omarchy plugin disable wsdots.workspaces' "$LOG" || fail "migration: disabled a clone that was not ours"
+ok "old install: the <user>.workspaces clone holding .dots-sync is disabled and removed, the plugin takes its place; a foreign clone stays"
 
 echo PASS

@@ -8,13 +8,17 @@
 #   omarchy-workspace-dots-sync --no-restart   do not restart the shell afterwards
 #
 # Upstream owns the workspace widget. The plugin folder
-# ~/.config/omarchy/plugins/$USER.workspaces therefore holds no hand-kept copy
-# of it, only what this script generates:
+# ~/.config/omarchy/plugins/dabu333.workspace-dots (made by `omarchy plugin add`)
+# therefore holds no hand-kept copy of it. Its committed Workspaces.qml only
+# loads what this script generates into the git-ignored build/ folder:
 #
-#   Workspaces.qml        the *installed* stock widget + plugin/workspaces-dots.patch
-#   AgentAlerts.js        the dot logic
-#   AgentAlertState.qml   state file, colours, pulses, acknowledging
-#   AgentDot.qml          the dot
+#   build/Workspaces.qml        the *installed* stock widget + plugin/workspaces-dots.patch
+#   build/AgentAlerts.js        the dot logic
+#   build/AgentAlertState.qml   state file, colours, pulses, acknowledging
+#   build/AgentDot.qml          the dot
+#   build/.dots-sync            checksum and mode of the last build
+#
+# build/ is git-ignored, so `omarchy plugin update` stays a clean fast-forward.
 #
 # It runs after every `omarchy update` (post-update hook) and at every login
 # (post-boot hook, for updates made with plain pacman). When nothing changed
@@ -36,8 +40,9 @@ set -uo pipefail
 omarchy_path=${OMARCHY_PATH:-/usr/share/omarchy}
 share=${WSDOTS_SHARE:-/usr/local/share/omarchy-workspace-dots}
 stock=${WSDOTS_STOCK:-$omarchy_path/shell/plugins/bar/widgets/Workspaces.qml}
-plugin_id="${USER:-$(id -un)}.workspaces"
-plugin_dir="$HOME/.config/omarchy/plugins/$plugin_id"
+plugin_id=dabu333.workspace-dots # = "id" in manifest.json
+plugin_root="$HOME/.config/omarchy/plugins/$plugin_id"
+plugin_dir="$plugin_root/build"
 stamp="$plugin_dir/.dots-sync"
 parts=(AgentAlerts.js AgentAlertState.qml AgentDot.qml)
 patch_file="$share/plugin/workspaces-dots.patch"
@@ -125,10 +130,11 @@ if [ $check_only = 1 ]; then
   exit 3
 fi
 
-if [ ! -d "$plugin_dir" ]; then
-  say "$plugin_dir does not exist (Workspace Dots not installed); nothing to do"
+if [ ! -d "$plugin_root" ]; then
+  say "$plugin_root does not exist (Workspace Dots not installed); nothing to do"
   exit 0
 fi
+mkdir -p "$plugin_dir" || { say "cannot create $plugin_dir"; exit 1; }
 
 # One checksum over everything the result is made of.
 key=$(cat "$stock" "$patch_file" "${parts[@]/#/$share/plugin/}" | sha256sum | cut -d' ' -f1)

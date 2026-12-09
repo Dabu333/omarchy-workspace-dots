@@ -5,8 +5,9 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-plugin_id="${USER:-$(id -un)}.workspaces"
-plugin_dir="$HOME/.config/omarchy/plugins/$plugin_id"
+plugins="$HOME/.config/omarchy/plugins"
+# Older installs cloned the stock widget into this plugin instead.
+old_plugin_id="${USER:-$(id -un)}.workspaces"
 settings="$HOME/.claude/settings.json"
 ts=$(date +%s)
 # What the bar plugin is built from (see bin/omarchy-workspace-dots-sync).
@@ -65,6 +66,15 @@ if [ ${#missing[@]} -gt 0 ]; then
   omarchy pkg add "${missing[@]}" || fail "could not install: ${missing[*]}"
 fi
 
+# The bar plugin itself comes from `omarchy plugin add`, which clones this repo
+# into ~/.config/omarchy/plugins/<id>; this installer only builds it and wires
+# up the rest.
+plugin_id=$(jq -r .id "$here/manifest.json") || fail "cannot read the plugin id from $here/manifest.json"
+plugin_root="$plugins/$plugin_id"
+plugin_dir="$plugin_root/build"
+[ -f "$plugin_root/manifest.json" ] ||
+  fail "the plugin $plugin_id is not installed; run 'omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots' first, then this installer from $plugin_root"
+
 # The hook set relies on PermissionRequest / StopFailure / PostCompact, which
 # exist from Claude Code 2.1.241. An older Claude Code installs fine but would
 # never light yellow or red, so say so instead of failing.
@@ -98,23 +108,26 @@ sudo install -o root -g root -m 755 "$here/bin/omarchy-workspace-dots-sync" /usr
 sudo install -D -o root -g root -m 644 -t "$share/plugin" "${plugin_files[@]/#/$here/plugin/}"
 
 # --- 2. bar plugin ----------------------------------------------------------
-# The plugin folder holds no hand-kept widget: omarchy-workspace-dots-sync
-# builds Workspaces.qml from the installed stock widget plus
-# plugin/workspaces-dots.patch (step 5), and the Omarchy hooks rebuild it
-# after every update.
-if [ ! -d "$plugin_dir" ]; then
-  say "Cloning built-in omarchy.workspaces -> $plugin_id (this also enables it in place of the built-in)"
-  omarchy plugin clone omarchy.workspaces
-else
-  say "Plugin $plugin_id already exists; its Workspaces.qml is rebuilt below"
-  if [ -f "$plugin_dir/Workspaces.qml" ]; then
-    cp "$plugin_dir/Workspaces.qml" "$plugin_dir/Workspaces.qml.bak.$ts"
-    printf '%s\n' "$plugin_dir"/Workspaces.qml.bak.* | sort -V | head -n -2 | while IFS= read -r f; do rm -f -- "$f"; done
-  fi
-fi
-if ! omarchy plugin list --json | jq -e --arg id "$plugin_id" 'any(.[]; .id == $id and .enabled == true)' >/dev/null 2>&1; then
-  say "Enabling $plugin_id"
-  omarchy plugin enable "$plugin_id" left || true
+# The plugin's committed Workspaces.qml only loads build/Workspaces.qml, which
+# omarchy-workspace-dots-sync builds from the installed stock widget plus
+# plugin/workspaces-dots.patch (step 5); the Omarchy hooks rebuild it after
+# every update. build/ is git-ignored, so `omarchy plugin update` stays clean.
+plugin_enabled() { # plugin_enabled <id>
+  omarchy plugin list --json | jq -e --arg id "$1" 'any(.[]; .id == $id and .enabled == true)' >/dev/null 2>&1
+}
+old_plugin_dir="$plugins/$old_plugin_id"
+if [ -f "$old_plugin_dir/.dots-sync" ]; then
+  # An older install: swap its clone for this plugin at the same
+  # place in the bar. Disabling a clone puts the stock widget back where the
+  # clone was, and enabling this plugin (also a clone of it) takes that place.
+  say "Replacing the old plugin $old_plugin_id with $plugin_id, at the same place in the bar"
+  if plugin_enabled "$plugin_id"; then omarchy plugin disable "$plugin_id" || true; fi
+  omarchy plugin disable "$old_plugin_id" || true
+  rm -rf -- "$old_plugin_dir"
+  omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
+elif ! plugin_enabled "$plugin_id"; then
+  say "Enabling $plugin_id in place of Omarchy's workspace widget"
+  omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
 fi
 omarchy_hooks="$HOME/.config/omarchy/hooks"
 for event in post-update post-boot; do
@@ -191,7 +204,7 @@ cat <<DONE
 Installed Omarchy Workspace Dots v1.4.0.
   helper : /usr/local/bin/omarchy-agent-alert, herdr support in /usr/local/share/omarchy-workspace-dots/herdr.sh (root-owned)
   sounds : $sounds (root-owned)
-  plugin : $plugin_dir  (id $plugin_id; built from the stock widget + workspaces-dots.patch)
+  plugin : $plugin_root  (id $plugin_id; widget built into build/ from the stock widget + workspaces-dots.patch)
   sync   : /usr/local/bin/omarchy-workspace-dots-sync, run by $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook
   hooks  : $settings
   state  : $state   (reset; live sessions repopulate it on their next event)
