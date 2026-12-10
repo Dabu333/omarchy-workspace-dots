@@ -124,7 +124,7 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 FILE="$STATE_DIR/agent-alerts.json"
 # The lock lives outside STATE_DIR on purpose: Quickshell's FileView watches
 # that directory, and lock churn there would wake it for nothing.
-# Without XDG_RUNTIME_DIR the fallback in /tmp is per user (review F6): a
+# Without XDG_RUNTIME_DIR the fallback in /tmp is per user: a
 # lock shared by all users would let one user's hooks stall another's.
 if [ -n "${XDG_RUNTIME_DIR:-}" ]; then LOCK=$XDG_RUNTIME_DIR/omarchy-agent-alert.lock; else LOCK=/tmp/omarchy-agent-alert.$UID.lock; fi
 TTL=43200 # 12h; nothing legitimately waits that long
@@ -352,7 +352,9 @@ lists_json() {
     WINJSON="[$win]"
     return 0
   fi
+  # shellcheck disable=SC2086  # unquoted on purpose: one value per line
   WSJSON=$(printf '%s\n' $RESOLVED_WS | jq -s . 2>/dev/null) || return 1
+  # shellcheck disable=SC2086
   WINJSON=$(printf '%s\n' $RESOLVED_WIN | jq -R . | jq -s . 2>/dev/null) || WINJSON='[]'
 }
 
@@ -697,7 +699,7 @@ input)
     set_state done "$MAIN_DONE" "$NOT_FRESH and $BUSY and ((\$r.bg // []) | length) == 0"
   elif [[ $ntype != *[[:space:]]* && " $WANTED_NOTIFICATIONS " == *" $ntype "* ]]; then
     # Belt and braces: settings.json already carries a matcher, but filtering
-    # here too (one exact word, never a pattern: review F7) means a matcher
+    # here too (one exact word, never a pattern) means a matcher
     # that changes shape cannot start false-alerting.
     # These notifications are sent >= 6 s after the dialog opened and are
     # fire-and-forget, so one landing on a fresh record is late news about a

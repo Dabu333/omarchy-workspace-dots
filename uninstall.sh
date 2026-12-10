@@ -61,7 +61,7 @@ if [ -f "$settings" ]; then
   def ours: .command | tostring | test("omarchy-agent-alert");
   # Our hooks out of every group, a group that held only ours out of every
   # event, an event left empty out of .hooks; a foreign hook that shares a
-  # group with ours stays (review F2).
+  # group with ours stays.
   def strip_ours: with_entries(.value |= map(
       if (.hooks | type) == "array" and any(.hooks[]; ours)
       then .hooks |= map(select(ours | not)) | select(.hooks | length > 0)

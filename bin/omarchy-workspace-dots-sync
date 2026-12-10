@@ -97,8 +97,7 @@ restart_shell() {
   omarchy restart shell >/dev/null 2>&1 || true
   # `omarchy plugin list` asks the running shell, so it answers once the new
   # one is up; then give it a moment to create the bar widgets.
-  local i
-  for i in $(seq 1 50); do omarchy plugin list >/dev/null 2>&1 && break; sleep 0.2; done
+  for _ in $(seq 1 50); do omarchy plugin list >/dev/null 2>&1 && break; sleep 0.2; done
   sleep "${WSDOTS_SETTLE:-2}"
 }
 

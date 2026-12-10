@@ -93,7 +93,7 @@ new_dot_on() {
 # user's screen), as is a pill that already shows done/input/error (no new
 # blob appears there).
 calibrate() {
-  local before f dot ws n=0
+  local before dot ws n=0
   use_monitor "${1:-$(focused_monitor)}"
   fullscreen_active "$MON" && { echo cannot-assert; exit 2; }
   before=$(shot | pixels | blobs "$(theme_color green)")

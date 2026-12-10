@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034  # a sourced library; the helper reads IN_HERDR and RESOLVED_*
 # lib/herdr.sh — herdr support for omarchy-agent-alert. Sourced by the helper
 # only when herdr may be involved (a "herdr" ancestor, or $HERDR_SOCKET_PATH
 # set); a session without herdr never reads this file. Uses the helper's

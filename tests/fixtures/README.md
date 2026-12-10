@@ -1,7 +1,7 @@
 # Fixtures: real hook traces, replayed in seconds
 
 Hook traces of real interactive Claude Code sessions, captured on 2026-10-01 with Claude Code
-2.1.284 (sonnet) while diagnosing the three reports fixed in 19ffdf4, 96e8553 and adf588b and
+2.1.284 (sonnet) while diagnosing the three bugs fixed in 19ffdf4, 96e8553 and adf588b (fix 1, 2, 3 below) and
 the "white after green" bug fixed in caba175. `tests/replay.sh` replays them through the helper
 and checks four invariants after every event: it is the end-to-end regression check of those
 four fixes. `tests/capture.sh` records new traces. Both were built as a diagnosis kit outside
@@ -14,7 +14,7 @@ installs none of it.
 |---|---|
 | `tests/capture.sh <ask\|plan\|bg\|bg-permission\|bg-kill\|bg-deny\|bg-two-dialogs\|bg-clear>` | Drives one real interactive Claude Code session through a scenario and records every hook payload, every keystroke it sends and every change of the helper's record. The slow, real check. `WSDOTS_SETTINGS` (a JSON object) is merged into the generated settings, e.g. `'{"promptSuggestionEnabled": false}'` |
 | `tests/replay.sh [trace.jsonl]` | Replays a trace through the helper and checks invariants A/B/C/D/E. Deterministic, 0.4–5 s per trace (load 3.9). The tight loop. Without an argument: every trace in `tests/fixtures/`, one `ok:` line each, stopping at the first that breaks an invariant |
-| `tests/fixtures/*.jsonl` | Traces captured on 2026-10-01 with Claude Code 2.1.284 (sonnet). One line per hook event: `{"t_ns": <epoch ns>, "payload": <hook input>}`; since Report 3 also one per keystroke: `{"t_ns", "key": "enter"\|"esc"…}` |
+| `tests/fixtures/*.jsonl` | Traces captured on 2026-10-01 with Claude Code 2.1.284 (sonnet). One line per hook event: `{"t_ns": <epoch ns>, "payload": <hook input>}`; since fix 3 also one per keystroke: `{"t_ns", "key": "enter"\|"esc"…}` |
 
 ## Invariants (replay.sh)
 
@@ -48,12 +48,12 @@ is pending until the `PostToolUse` with the same `tool_use_id`. A deny fires no 
 in the trace denies the dialog on screen (the oldest main-thread prompt, else the oldest
 pending one). No hook can show that until X's next `PreToolUse` or `SubagentStop` (main thread: a
 typed prompt, `Stop`, `idle_prompt`); A is not checked in between. Traces without key lines
-(all fixtures before Report 3 except `bg-deny.jsonl`, where the Esc was added from the capture's
+(all fixtures before fix 3 except `bg-deny.jsonl`, where the Esc was added from the capture's
 timestamp) contain no deny.
 
 ## Fixtures and their verdicts
 
-| Fixture | Scenario | 3ece337 | 19ffdf4 (Report 1) | 96e8553 (Report 2) | adf588b (Report 3) | caba175 (white after green) |
+| Fixture | Scenario | 3ece337 | 19ffdf4 (fix 1) | 96e8553 (fix 2) | adf588b (fix 3) | caba175 (white after green) |
 |---|---|---|---|---|---|---|
 | `ask.jsonl` | AskUserQuestion answered | RED A 3 s | GREEN | GREEN | GREEN | GREEN |
 | `plan.jsonl` | plan mode, ExitPlanMode approved | GREEN | GREEN | GREEN | GREEN | GREEN |
@@ -67,7 +67,7 @@ timestamp) contain no deny.
 | `bg-deny.jsonl` | `capture.sh bg-deny`: B's `touch` denied with Esc, B carries on with 2 × `sleep 8` | RED A 20 s, B 1 s | same | RED A 20 s | GREEN | GREEN |
 | `bg-two-dialogs.jsonl` | `capture.sh bg-two-dialogs` phases 1–2: an agent's and a main-thread dialog open at once, both orders | RED B 3 s, C 5 s | same | RED C 5 s | GREEN | GREEN |
 | `bg-two-dialogs-2.jsonl` | the same, second run, plus phase 3: two agents' dialogs | RED B 6 s, C 8 s | same | RED C 8 s | GREEN | GREEN |
-| `bg-deny-2.jsonl` | `capture.sh bg-deny` with the Report 3 helper (Esc recorded by the capture); the prompt suggestion runs `ls` 1.7 s after the last `Stop` | RED A 18 s, B < 1 s, D 3 s | same | RED A 18 s, D 3 s | RED D 3 s | GREEN |
+| `bg-deny-2.jsonl` | `capture.sh bg-deny` with the fix 3 helper (Esc recorded by the capture); the prompt suggestion runs `ls` 1.7 s after the last `Stop` | RED A 18 s, B < 1 s, D 3 s | same | RED A 18 s, D 3 s | RED D 3 s | GREEN |
 | `bg-deny-nosuggest.jsonl` | `capture.sh bg-deny` with `WSDOTS_SETTINGS='{"promptSuggestionEnabled": false}'`: no prompt-suggestion fork at all | RED A 19 s, B < 1 s | same | RED A 19 s | GREEN | GREEN |
 
 Since caba175 every fixture replays GREEN, D included. D was added after the older columns had
@@ -148,7 +148,7 @@ as `WSDOTS_WIRING`.
   as "`<Tool>` from the general-purpose agent … Do you want to proceed?".
 - The hook's `tool_input` is normalised by Claude Code. Never fingerprint from transcripts.
 
-### Added by Report 2 (2026-10-01, Claude Code 2.1.284; `bg-kill*.jsonl`)
+### Added by fix 2 (2026-10-01, Claude Code 2.1.284; `bg-kill*.jsonl`)
 
 - A background shell (Bash `run_in_background`, or Monitor) is listed in `Stop.background_tasks`
   as `{id: "b…", type: "shell", status: "running", description, command}`. Its `PostToolUse`
@@ -173,12 +173,12 @@ as `WSDOTS_WIRING`.
 - The Read permission dialog in 2.1.284 reads "1. Yes / 2. Yes, and switch to accept edits
   (auto-approve file edits and common file commands) for this session / 3. No".
   `tests/hooks.sh` (b) typed `2` for "No" and therefore approved; it failed at "500 ms after the
-  new prompt the record should be running" (2026-10-01 03:38). Not caused by Report 2. Fixed:
+  new prompt the record should be running" (2026-10-01 03:38). Not caused by fix 2. Fixed:
   (b) now types the number of the option labelled "No" as drawn on screen (`option_no`). On
   2.1.284 `3` denies outright ("Interrupted · What should Claude do instead?"), and the message
   typed next becomes a new prompt (`UserPromptSubmit`), as `2` did on 2.1.258.
 
-### Added by Report 3 (2026-10-01, Claude Code 2.1.284; `bg-deny*.jsonl`, `bg-two-dialogs*.jsonl`)
+### Added by fix 3 (2026-10-01, Claude Code 2.1.284; `bg-deny*.jsonl`, `bg-two-dialogs*.jsonl`)
 
 - **Deny (Esc) of a subagent's dialog fires no hook**: no `PostToolUseFailure`, no
   `Notification`. The agent gets the refusal and goes on; its next `PreToolUse` came 2.1 s

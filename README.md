@@ -574,7 +574,9 @@ Everything under `tests/` is bash + jq, exits 0 when every assertion holds
 and prints the first failing one otherwise. They test the checkout's helper;
 `WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert` tests the installed one instead.
 `tests/run-headless.sh` runs the six suites that need no bar, window or Claude session
-(node, sync, install, helper, stress, replay; ~75 s). None of them needs
+(node, sync, install, helper, stress, replay; ~75 s). Before them it runs
+`shellcheck` over the shell scripts if that is installed, a check for developers
+that the plugin itself never needs. None of the suites needs
 `sudo`, and none touches your real state file unless it says "real bar".
 
 | Script | What it checks | Needs | Time |
