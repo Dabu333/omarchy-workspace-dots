@@ -1,0 +1,93 @@
+# Changelog
+
+- **v1.5.2** (this): housekeeping, nothing changes in the bar. The README
+  is cut to what a user needs; the installer's details, the design notes and
+  the test notes moved to `docs/`, the version history to this file.
+  `install.sh` and `uninstall.sh` share their common functions in
+  `lib/install-common.sh`. The manifest names the licence (MIT), and the
+  legend picture is the plugin's `preview.png`. The shell scripts are
+  checked with `shellcheck` in `tests/run-headless.sh`.
+- **v1.5.1**: the pulse of a white or yellow dot now moves in 10
+  steps a second instead of on every frame. It looks the same and costs
+  less: measured on one machine with one pulsing dot, the bar process went
+  from about 12 % to about 3 % of one CPU core, Hyprland from about 5 % to
+  about 3 %. Way back to the smooth pulse: `git revert 576ee2f`, then
+  `bin/omarchy-workspace-dots-sync --force`.
+- **v1.5.0**: an Omarchy shell plugin that installs with two
+  commands and without `sudo`. `omarchy plugin add` clones the repo (plugin
+  id `dabu333.workspace-dots`, `manifest.json`); `install.sh` builds the
+  widget and adds the hooks. Everything runs from the plugin folder: the
+  helper, the widget builder and the sounds are no longer copied to
+  `/usr/local`, so `omarchy plugin update` updates them too. `install.sh`
+  asks before it changes `~/.claude/settings.json` (`--yes` skips the
+  question); on "no" it leaves the file alone and prints the block to paste.
+  `uninstall.sh` needs no `sudo` either. An older install is moved over by
+  the same two commands. New: "Feedback welcome" and issue templates.
+- **v1.4.0**: no more dots stuck on white. One record
+  per claude process: `/clear` replaces the old session's record instead of
+  leaving an orphan. A session with no hook event for 60 minutes shows green.
+  The helper waits up to 5 s for the lock instead of 1 s and logs every write
+  it drops to `~/.local/state/omarchy/agent-alert.log`. A write reuses the
+  window of its own claude process instead of asking `hyprctl` again
+  (23–28 ms instead of 33–38 ms). The herdr logic lives in `lib/herdr.sh`.
+  The bar starts the helper with `Quickshell.execDetached`, and the patch to
+  the stock widget is two one-line insertions.
+- **v1.3.0**: works on Omarchy 4.5, where every monitor has its own
+  block of ten workspaces. The plugin no longer keeps a copy of
+  the stock widget: `omarchy-workspace-dots-sync` builds it from the
+  installed one plus `plugin/workspaces-dots.patch`, after every `omarchy
+  update` and at every login, and falls back to the stock widget with a
+  notification when the patch no longer fits. All of the stock widget's
+  features stay: per-monitor blocks, guest workspaces, layout glyph,
+  wheel. The dot logic is `plugin/AgentAlerts.js` with node unit tests.
+- **v1.2.0**: green, red and yellow play herdr's sounds (see
+  [Sound](README.md#sound)),
+  except for sessions in herdr, which plays its own. A permission prompt's
+  yellow is written in 86 ms instead of 243 ms (median at load ~4): the
+  helper starts 11 programs to write it instead of 46.
+- **v1.1.1** — GitHub release "Version 1.1.1": yellow turns white as soon
+  as a question is answered; white while background subagents or shells
+  still run, green once the last has reported back; yellow until every open
+  prompt is answered, a background agent's included; green stays green when
+  Claude Code's prompt suggestion tries a tool; a terminal started from a
+  herdr pane lights its own pill. Tests: `tests/replay.sh` replays 14 hook traces of real
+  sessions and `tests/capture.sh` records more; `tests/herdr.sh` runs a
+  real session in herdr; the bar tests run on any number of monitors and
+  open their windows directly on workspaces off screen.
+- **v1.1** — GitHub release "Version 1.1": per-session records with window
+  addresses, the prompt state machine ([docs/install.md](docs/install.md)), ten hooks, per-session
+  acknowledgement, symlink-safe installer, `tests/`.
+- **v1.0** — GitHub release "Version 1", kept as a fallback. To go back:
+
+  v1.0 predates the plugin manifest: first run `uninstall.sh` and
+  `omarchy plugin remove dabu333.workspace-dots`, then:
+
+```bash
+git clone -b v1.0 https://github.com/Dabu333/omarchy-workspace-dots.git ~/.local/share/omarchy-workspace-dots && rm -f ~/.local/state/omarchy/agent-alerts.json && ~/.local/share/omarchy-workspace-dots/install.sh
+```
+
+  The state file must go: v1.0 keeps one record per workspace and shows
+  nothing for v1.1's per-session records. To return, run v1.0's
+  `uninstall.sh` from `~/.local/share/omarchy-workspace-dots`, then the two
+  install commands in the [README](README.md#install).
+
+## Verified on
+
+- **v1.5.2**: the widget, the helper and the hooks differ from v1.5.1 only in
+  comments; `tests/run-headless.sh` (installer included) on Omarchy 4.6.1-1 /
+  Claude Code 2.1.341.
+- **v1.5.1**: Omarchy 4.6.0-1 / Hyprland 0.57.2 / Quickshell 0.3.2 / Claude
+  Code 2.1.337, terminal `foot`.
+- **v1.5.0**: the same stack, and installed by the README alone on a fresh
+  Omarchy 4.6.1 in a virtual machine.
+- **v1.4.0**: Omarchy 4.5.0-3 / Hyprland 0.56.2 / Quickshell 0.3.2 / Claude
+  Code 2.1.336, terminal `foot`, with two monitors (each bar shows its own
+  block of workspaces, the second monitor's 11–20 as pills 1–10) and with
+  the `herdr` multiplexer (herdr 0.9.5).
+- **v1.3.0**: the same stack with Claude Code 2.1.319.
+- **v1.2.0**: Omarchy 4.0.4 / Hyprland 0.56.2 / Quickshell 0.3.1 / Claude
+  Code 2.1.288, with and without the `herdr` multiplexer (herdr 0.8.2); it
+  does not work on Omarchy 4.5.
+- **v1.1.1**: the same stack with Claude Code 2.1.284.
+- **v1.1**: Omarchy 4.0.2 / Claude Code 2.1.258.
+- **v1.0**: Omarchy 4.0.0.alpha / Claude Code 2.1.241.

@@ -1,0 +1,6 @@
+# Developer-only check, run by tests/run-headless.sh. Not needed to install or use the plugin.
+external-sources=true
+source-path=SCRIPTDIR
+# SC1010: "done" is a state name here (set_state done, chime done), not the loop keyword.
+# SC2016: "$" inside single-quoted jq and awk programs is meant literally.
+disable=SC1010,SC2016

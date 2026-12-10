@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2012  # ls only counts backup files the test named itself
 # install.sh / uninstall.sh against a scratch home, without touching the system.
 #
 # HOME, XDG_STATE_HOME and XDG_RUNTIME_DIR point into a temp dir; `sudo`,
@@ -100,6 +101,7 @@ echo '{"sid@3":{"state":"done"}}' >"$XDG_STATE_HOME/omarchy/agent-alerts.json"
 echo garbage >"$XDG_STATE_HOME/omarchy/.agent-alerts.zzz"
 
 EXPECTED=$(jq -r 'keys_unsorted[]' "$REPO/hooks/claude-hooks.json" | sort)
+# shellcheck disable=SC2088  # the hook text holds a literal ~
 HELPER_IN_HOOK="~/.config/omarchy/plugins/$ID/bin/omarchy-agent-alert"
 HARDENED="^\\[ -x $HELPER_IN_HOOK \\] && $HELPER_IN_HOOK (running|input|done|error|clear) \\|\\| true\$"
 ours() { jq -r '[.hooks // {} | to_entries[] | .key as $e | .value[] | .hooks[] | select(.command | test("omarchy-agent-alert")) | "\($e)\t\(.command)"] | .[]' "$SETTINGS"; }
@@ -121,7 +123,7 @@ $lines"
   [ "$(jq -r '.model, .permissions.allow[0]' "$SETTINGS" | paste -sd,)" = "opus,Bash(ls:*)" ] || fail "run $run: other settings changed"
   [ "$(jq -c . "$WSDOTS_STATE")" = '{"sessions":{}}' ] || fail "run $run: state file is $(cat "$WSDOTS_STATE")"
   [ "$(stat -c %a "$WSDOTS_STATE")" = 600 ] || fail "run $run: state file mode is $(stat -c %a "$WSDOTS_STATE")"
-  [ -z "$(ls -A "$XDG_STATE_HOME/omarchy" | grep '^\.agent-alerts\.')" ] || fail "run $run: temp files left in state dir"
+  ! compgen -G "$XDG_STATE_HOME/omarchy/.agent-alerts.*" >/dev/null || fail "run $run: temp files left in state dir"
   [ ! -e "$HOME/.local/bin/omarchy-agent-alert" ] && [ ! -e "$HOME/.local/bin/omarchy-agent-alert.bak.1" ] || fail "run $run: old ~/.local/bin helper copies remain"
   local pd="$PLUGIN/build" f
   patch --fuzz=0 -s -o "$T/expected.qml" "$WSDOTS_STOCK" <"$REPO/plugin/workspaces-dots.patch" >/dev/null || fail "run $run: the patch does not apply to the fixture"
@@ -183,7 +185,7 @@ for run in 1 2; do
   # Run 1 is asked on a terminal and answers y. Run 2 has nothing to add, so
   # it must not ask: its `script` gets no answer to give.
   if [ "$run" = 1 ]; then answer='y\n'; else answer=''; fi
-  printf "$answer" | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.$run.out" 2>&1 || fail "install.sh run $run failed:
+  printf '%b' "$answer" | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.$run.out" 2>&1 || fail "install.sh run $run failed:
 $(cat "$T/install.$run.out")"
   if [ "$run" = 1 ]; then
     grep -q 'Add the hooks? \[y/N\]' "$T/install.1.out" || fail "run 1: the question was not asked"
@@ -224,7 +226,7 @@ jq -e --arg id "$ID" 'any(.[]; .id == "omarchy.workspaces" and .enabled) and any
 grep -q "omarchy plugin remove $ID" "$T/uninstall.out" || fail "uninstall: does not point at omarchy plugin remove"
 [ -z "$(ls "$HOME/.config/omarchy/hooks"/*.d/omarchy-workspace-dots.hook 2>/dev/null)" ] || fail "uninstall: Omarchy hooks remain"
 [ ! -e "$WSDOTS_STATE" ] || fail "uninstall: state file remains"
-[ -z "$(ls -A "$XDG_STATE_HOME/omarchy" | grep '^\.agent-alerts\.')" ] || fail "uninstall: temp files remain"
+! compgen -G "$XDG_STATE_HOME/omarchy/.agent-alerts.*" >/dev/null || fail "uninstall: temp files remain"
 [ ! -e "$XDG_RUNTIME_DIR/omarchy-agent-alert.lock" ] || fail "uninstall: lock file remains"
 [ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "uninstall: expected 2 backups next to the link target (run 1, uninstall), got $(ls "$T/drive")"
 # A third change keeps the newest two.

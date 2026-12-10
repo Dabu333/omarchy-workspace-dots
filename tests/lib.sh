@@ -38,9 +38,10 @@ need() {
 }
 
 # Poll "$@" (a command) every 100 ms until it succeeds or $1 seconds pass.
-# Prints the elapsed time in ms on success. wait_for <secs> <what> cmd...
+# Leaves the elapsed time in ms in WAITED_MS. wait_for <secs> <what> cmd...
+# shellcheck disable=SC2034  # the suites read WAITED_MS
 wait_for() {
-  local secs=$1 what=$2 start now
+  local secs=$1 start now
   shift 2
   start=$(date +%s%N)
   while :; do

@@ -4,27 +4,13 @@
 # `omarchy plugin remove <id>`.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib/install-common.sh
+. "$here/lib/install-common.sh"
 plugin_id=$(jq -r .id "$here/manifest.json")
-plugins="$HOME/.config/omarchy/plugins"
-# Older installs cloned the stock widget into this plugin instead.
-old_plugin_id="${USER:-$(id -un)}.workspaces"
-settings="$HOME/.claude/settings.json"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 # The helper's lock: per user, also without XDG_RUNTIME_DIR.
 if [ -n "${XDG_RUNTIME_DIR:-}" ]; then lock=$XDG_RUNTIME_DIR/omarchy-agent-alert.lock; else lock=/tmp/omarchy-agent-alert.$UID.lock; fi
-ts=$(date +%s)
 
-say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
-fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
-
-# Back up the file settings.json resolves to, next to it (a symlink into an
-# encrypted drive keeps its backups there), and keep the newest two.
-backup_settings() { # backup_settings <target>
-  local f
-  cp "$1" "$1.bak.$ts" && chmod 600 "$1.bak.$ts"
-  printf '%s\n' "$1".bak.* | sort -V | head -n -2 | while IFS= read -r f; do rm -f -- "$f"; done
-}
 # Write <tmp> over <target> only when it means something else; else keep the
 # file as it is (formatting included) and only make it private.
 replace_settings() { # replace_settings <tmp> <target>
@@ -39,15 +25,6 @@ replace_settings() { # replace_settings <tmp> <target>
   mv -f "$1" "$2"
   say "backup: $2.bak.$ts"
 }
-# Before v1.4 the backup was a plain copy beside the link, outside the
-# encrypted drive. Name such copies; they are the user's to delete.
-legacy_backups() {
-  local old
-  [ "$(readlink -f "$settings")" != "$settings" ] || return 0
-  old=$(ls -1d "$settings".bak.* 2>/dev/null) || return 0
-  warn "older backups of your linked settings.json lie unencrypted in $(dirname "$settings"); delete them if you do not need them:
-$old"
-}
 
 # --- 1. hooks first, so no session calls the helper once it is gone ----------
 if [ -f "$settings" ]; then
@@ -61,7 +38,7 @@ if [ -f "$settings" ]; then
   def ours: .command | tostring | test("omarchy-agent-alert");
   # Our hooks out of every group, a group that held only ours out of every
   # event, an event left empty out of .hooks; a foreign hook that shares a
-  # group with ours stays (review F2).
+  # group with ours stays.
   def strip_ours: with_entries(.value |= map(
       if (.hooks | type) == "array" and any(.hooks[]; ours)
       then .hooks |= map(select(ours | not)) | select(.hooks | length > 0)

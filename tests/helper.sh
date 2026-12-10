@@ -31,7 +31,7 @@ S=unit-test
 # hook <subcommand> <json-payload>  (session_id is added)
 hook() {
   local sub=$1 json=$2 rc
-  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$json" | "$WSDOTS_HELPER" $sub
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$json" | "$WSDOTS_HELPER" "$sub"
   rc=$?
   [ "$rc" -eq 0 ] || fail "helper exited $rc for '$sub' $json"
 }
@@ -179,7 +179,7 @@ hook input "$(ev Notification '{"notification_type":"permission_prompt"}')"
 expect input "" "permission_prompt on an old record"
 hook input "$(ev Notification '{"notification_type":"auth_success"}')"
 expect input "" "unwanted notification type is a no-op"
-# The type is one exact word of the list, never a pattern (review F7).
+# The type is one exact word of the list, never a pattern.
 reset
 hook running "$(ev UserPromptSubmit)"
 age "$S" 5
@@ -529,7 +529,7 @@ else
 fi
 
 # 13. a dead pid is pruned on the next write; a record that is not an object
-# is neither pruned nor allowed to reset the file (c856903 lost every record)
+# is neither pruned nor allowed to reset the file (an earlier version lost every record)
 mkdir -p "$(dirname "$WSDOTS_STATE")"
 echo '{"sessions":{"dead":{"state":"running","at":'"$(date +%s)"',"pid":4194304,"ws":[1],"win":[],"tool":""},"junk":5,"live":{"state":"done","at":'"$(date +%s)"',"pid":null,"ws":[1],"win":[],"tool":""}}}' >"$WSDOTS_STATE"
 hook running "$(ev UserPromptSubmit)"
@@ -542,7 +542,7 @@ ok "dead pid pruned on the next write; a record that is not an object and the li
 # 14. real window resolution (no seam), when this shell sits in a Hyprland window
 reset
 if command -v hyprctl >/dev/null 2>&1 && hyprctl -j clients >/dev/null 2>&1; then
-  AGENT_ALERT_CLIENT_MAP= hook running "$(ev UserPromptSubmit)"
+  AGENT_ALERT_CLIENT_MAP='' hook running "$(ev UserPromptSubmit)"
   rec=$(record "$S")
   if [ -n "$rec" ]; then
     w=$(jq -r '.win[0]' <<<"$rec")
@@ -661,7 +661,7 @@ ok "a PermissionRequest starts $n programs ($used)"
 # 17. a large payload, under the usual umask. Splitting the payload's fields
 # with ${fields#*$US} grew with the square of the payload: a 100 KB Write
 # took 17 s, past the hooks' 10 s timeout, and yellow was never written
-# (c856903). The helper runs under the hooks' 10 s, killed with SIGKILL
+# (an earlier version). The helper runs under the hooks' 10 s, killed with SIGKILL
 # (bash holds a SIGTERM back until such a string operation ends), so such a
 # helper fails here after 10 s; the 3 s limit is generous for load. The
 # state file keeps mode 600, as install.sh writes it.
@@ -771,7 +771,7 @@ S=first AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done 
 [ "$(wins first)" = "[[2],[\"abc\"],$$]" ] || fail "a later write of the same process asked the compositor again: $(record first)"
 S=first state_is done || fail "the reused write did not land: $(record first)"
 ok "a later write of the same process reuses ws [2], win [abc]"
-S=second AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP= hook running "$(ev UserPromptSubmit)"
+S=second AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP='' hook running "$(ev UserPromptSubmit)"
 [ "$(wins second)" = "[[2],[\"abc\"],$$]" ] || fail "the next session id of the same process (/clear) did not reuse the window: $(jq -c . "$WSDOTS_STATE")"
 ok "the next session id of the same process reuses it too, with no client list at all"
 S=second HERDR_SOCKET_PATH=/nonexistent AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done "$(ev Stop)"

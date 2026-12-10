@@ -73,6 +73,7 @@ back_to_start() {
 cleanup() {
   special_open && toggle_special
   restore_screen
+  # shellcheck disable=SC2086  # unquoted on purpose: one argument per session
   scratch_cleanup $SIDS
 }
 trap cleanup EXIT
@@ -95,9 +96,10 @@ expect_pill() { # expect_pill <secs> <state> <what>
 }
 expect_record_gone() { # expect_record_gone <sid> <what>
   [ $FILE_CHECKS = 1 ] || { note "(skipped: $2)"; return 0; }
-  wait_for 3 "$2" no_record "$1" && ok "$2 (record $1 deleted after ${WAITED_MS} ms)" || fail "$2: record $1 still there: $(record "$1")"
+  wait_for 3 "$2" no_record "$1" || fail "$2: record $1 still there: $(record "$1")"
+  ok "$2 (record $1 deleted after ${WAITED_MS} ms)"
 }
-expect_record() { has_record "$1" && ok "$2" || fail "$2: no record for $1"; }
+expect_record() { has_record "$1" || fail "$2: no record for $1"; ok "$2"; }
 # Every listed session has a record whose win is exactly the scratch window.
 all_on_scratch() {
   local sid rec

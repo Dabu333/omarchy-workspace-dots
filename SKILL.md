@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "Omarchy Workspace Dots" v1.5.1 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "Omarchy Workspace Dots" v1.5.2 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # Omarchy Workspace Dots — agent instructions
@@ -65,7 +65,7 @@ install up to v1.4.0 left root-owned copies in `/usr/local`, it prints the
 (plugin `<user>.workspaces` holding `.dots-sync`) is swapped for the new
 plugin by `install.sh`, at the same place in the bar.
 
-If the user wants it done by hand, follow README "Install (A → Z)" exactly;
+If the user wants it done by hand, follow `docs/install.md` exactly;
 the pieces are `bin/omarchy-agent-alert` and `assets/sounds/*.mp3` (both
 used in place, in the plugin folder), the bar widget, and
 `hooks/claude-hooks.json` merged into `~/.claude/settings.json`. The bar
@@ -274,7 +274,7 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   and `mv` it into place, and skip the `mv` when the JSON is unchanged, so
   the widget is not woken. The temporary file is created under `umask 077`:
   the state file stays mode 600, as `install.sh` writes it and §3 checks
-  (a plain redirection under the usual umask 022 made it 644 in c856903;
+  (a plain redirection under the usual umask 022 made it 644 in an earlier version;
   `tests/helper.sh` case 17).
 - **Sound: one per state change, played detached.** After the locked write,
   `set_state` compares the session's state before and after it
@@ -318,7 +318,7 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 - **No pattern removal across the payload.** `${var#*x}` and `${var%%x*}`
   try the pattern at every position, so their time grows with the square of
   the text before `x`: with `x` 200 KB in, 65 s and 2.9 s (bash 5.3, load
-  ~9; `[[ $var == *x* ]]` took 8 ms). c856903 split the payload's fields
+  ~9; `[[ $var == *x* ]]` took 8 ms). An earlier version split the payload's fields
   with `${fields#*$US}`: a 100 KB Write took 17 s, past the hooks' 10 s, and
   its yellow was never written. `mapfile -d` splits in one pass (a 724 KB
   Write in 830 ms at load ~10, `tests/helper.sh` case 17). `timeout`'s
@@ -347,5 +347,5 @@ Omarchy hooks, state file, temp files, lock), then
 `omarchy plugin remove dabu333.workspace-dots` for the folder. By hand:
 `omarchy plugin disable dabu333.workspace-dots` (the stock widget comes back
 in its place), delete the `hooks` entries containing `omarchy-agent-alert`
-from `~/.claude/settings.json`. To fall back to v1.0, see README "Versions"
+from `~/.claude/settings.json`. To fall back to v1.0, see `CHANGELOG.md`
 (v1.0 does not read v1.1 records).
