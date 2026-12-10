@@ -15,7 +15,8 @@ import "AgentAlerts.js" as AgentAlerts
 //
 //   stateFor(id)      "" | "running" | "input" | "done" | "error"
 //   colorFor(state)   white (bar foreground) | yellow | green | red (bar urgent)
-//   pulseFor(state)   1.0, or the shared slow (running) / fast (input) pulse
+//   pulseFor(state)   1.0, or the shared slow (running) / fast (input) pulse,
+//                     stepped at 10 Hz
 //   tooltipFor(state) "Claude working" | "Claude needs input" | ...
 //
 // It also acknowledges finished sessions: when a workspace leaves the screen
@@ -158,25 +159,26 @@ Item {
 
   // --- pulses ---------------------------------------------------------------
 
-  // Two shared drivers, so every pulsing dot breathes in unison and a pill
-  // rebuilt by the widget's Repeater never restarts out of phase.
+  // Two shared values, so every pulsing dot breathes in unison and a pill
+  // rebuilt by the widget's Repeater never restarts out of phase. One timer
+  // samples both sine curves ten times a second: the eye sees the same
+  // breathing as with a per-frame animation, and the bar is redrawn 10 times
+  // a second instead of on every frame. The phase comes from the clock.
+  //   slow (running): 1.0 -> 0.4 -> 1.0 in 1400 ms
+  //   fast (input):   1.0 -> 0.4 -> 1.0 in 700 ms
   property real fastPulse: 1.0
   property real slowPulse: 1.0
 
-  SequentialAnimation on fastPulse {
-    running: root.summary.input
-    loops: Animation.Infinite
-    alwaysRunToEnd: true
-    NumberAnimation { from: 1.0; to: 0.4; duration: 350; easing.type: Easing.InOutSine }
-    NumberAnimation { from: 0.4; to: 1.0; duration: 350; easing.type: Easing.InOutSine }
-  }
-
-  SequentialAnimation on slowPulse {
-    running: root.summary.running
-    loops: Animation.Infinite
-    alwaysRunToEnd: true
-    NumberAnimation { from: 1.0; to: 0.4; duration: 700; easing.type: Easing.InOutSine }
-    NumberAnimation { from: 0.4; to: 1.0; duration: 700; easing.type: Easing.InOutSine }
+  Timer {
+    interval: 100
+    repeat: true
+    running: root.summary.input || root.summary.running
+    onTriggered: {
+      var t = Date.now()
+      root.slowPulse = 0.7 + 0.3 * Math.cos(2 * Math.PI * (t % 1400) / 1400)
+      root.fastPulse = 0.7 + 0.3 * Math.cos(2 * Math.PI * (t % 700) / 700)
+    }
+    onRunningChanged: if (!running) { root.fastPulse = 1.0; root.slowPulse = 1.0 }
   }
 
   // --- acknowledging on leaving the screen ----------------------------------

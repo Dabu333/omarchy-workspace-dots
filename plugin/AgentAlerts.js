@@ -89,7 +89,7 @@ function isAcked(rec, sid, acked, now) {
 
 // { byWs: {wsId: state}, input, running }: the most pressing state per
 // workspace, and whether any session waits for input or is running (each
-// drives one shared pulse animation).
+// switches on one shared pulse).
 function summarize(sessions, toplevels, acked, now) {
   var byWs = {}, input = false, running = false
   for (var sid in sessions) {
