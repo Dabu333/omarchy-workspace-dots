@@ -681,6 +681,22 @@ If an install up to v1.4.0 left root-owned copies in `/usr/local`,
 `uninstall.sh` ends by printing the `sudo rm -rf …` command that removes
 them.
 
+## Feedback welcome
+
+A dot that shows the wrong colour, a sound at the wrong moment, a setup this
+was not tried on (another terminal, another multiplexer, another agent): please
+tell me.
+
+- **Bug:** [open a bug report](https://github.com/Dabu333/omarchy-workspace-dots/issues/new?template=bug.md).
+  It asks for your Omarchy and Claude Code versions, your terminal, what the
+  dot did and what you expected.
+- **Idea:** [open an idea](https://github.com/Dabu333/omarchy-workspace-dots/issues/new?template=idea.md).
+
+Check "Known limits" and "Troubleshooting" above first; your case may already
+be there.
+
+---
+
 ## For AI assistants
 
 `SKILL.md` is written so an agent can reproduce or adapt this on another
