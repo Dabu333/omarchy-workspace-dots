@@ -81,9 +81,10 @@ git clone -b v1.0 https://github.com/Dabu333/omarchy-workspace-dots.git ~/.local
 
 ## Verified on
 
-- **v1.6.0**: `tests/run-headless.sh` (installer included) and
-  `omarchy plugin validate .` on Omarchy 4.6.1-1 / Hyprland 0.57.2 /
-  Quickshell 0.3.2 / Claude Code 2.1.341.
+- **v1.6.0**: Omarchy 4.6.1-1 / Hyprland 0.57.2 / Quickshell 0.3.2 / Claude
+  Code 2.1.341, terminal `foot`, with two monitors: the five real-bar tests,
+  `tests/run-headless.sh` (installer included) and
+  `omarchy plugin validate .`.
 - **v1.5.2**: the widget, the helper and the hooks differ from v1.5.1 only in
   comments; `tests/run-headless.sh` (installer included) on Omarchy 4.6.1-1 /
   Claude Code 2.1.341.
