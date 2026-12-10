@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "dabu333.workspace-dots",
   "name": "Workspace Dots",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "author": "Dabu333",
   "license": "MIT",
   "description": "Omarchy's workspace widget with a dot per workspace that shows what Claude Code is doing there",

@@ -1,6 +1,13 @@
 # Changelog
 
-- **v1.5.1** (this): the pulse of a white or yellow dot now moves in 10
+- **v1.5.2** (this): housekeeping, nothing changes in the bar. The README
+  is cut to what a user needs; the installer's details, the design notes and
+  the test notes moved to `docs/`, the version history to this file.
+  `install.sh` and `uninstall.sh` share their common functions in
+  `lib/install-common.sh`. The manifest names the licence (MIT), and the
+  legend picture is the plugin's `preview.png`. The shell scripts are
+  checked with `shellcheck` in `tests/run-headless.sh`.
+- **v1.5.1**: the pulse of a white or yellow dot now moves in 10
   steps a second instead of on every frame. It looks the same and costs
   less: measured on one machine with one pulsing dot, the bar process went
   from about 12 % to about 3 % of one CPU core, Hyprland from about 5 % to
@@ -66,6 +73,9 @@ git clone -b v1.0 https://github.com/Dabu333/omarchy-workspace-dots.git ~/.local
 
 ## Verified on
 
+- **v1.5.2**: the widget, the helper and the hooks differ from v1.5.1 only in
+  comments; `tests/run-headless.sh` (installer included) on Omarchy 4.6.1-1 /
+  Claude Code 2.1.341.
 - **v1.5.1**: Omarchy 4.6.0-1 / Hyprland 0.57.2 / Quickshell 0.3.2 / Claude
   Code 2.1.337, terminal `foot`.
 - **v1.5.0**: the same stack, and installed by the README alone on a fresh
