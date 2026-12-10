@@ -20,9 +20,10 @@ play a sound (see Sound).
 
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
-v1.5.0 built and verified on **Omarchy 4.6.0-1 / Hyprland 0.57.2 / Quickshell
-0.3.2 / Claude Code 2.1.337**, terminal `foot`, and installed by this README
-alone on a fresh Omarchy 4.6.1 in a virtual machine. v1.4.0 was built and
+v1.5.1 built and verified on **Omarchy 4.6.0-1 / Hyprland 0.57.2 / Quickshell
+0.3.2 / Claude Code 2.1.337**, terminal `foot`. v1.5.0 was verified on the
+same stack and installed by this README alone on a fresh Omarchy 4.6.1 in a
+virtual machine; v1.5.1 changes only how the pulse is drawn. v1.4.0 was built and
 verified on Omarchy 4.5.0-3 / Hyprland 0.56.2 / Quickshell 0.3.2 / Claude
 Code 2.1.336, terminal `foot`, with two monitors (each bar
 shows its own block of workspaces, the second monitor's 11–20 as pills
@@ -216,7 +217,7 @@ omarchy plugin add file://$PWD/omarchy-workspace-dots
 ```
 
 `install.sh` backs up `settings.json` as `<file>.bak.<epoch>` when it changes
-it. It ends with `Installed Omarchy Workspace Dots v1.5.0.` and the paths it
+it. It ends with `Installed Omarchy Workspace Dots v1.5.1.` and the paths it
 wrote. What it does, step by step — and what you would do by hand:
 
 ### 1. The helper — `bin/omarchy-agent-alert`
@@ -612,7 +613,13 @@ scenario and which commit made it pass.
 
 ## Versions
 
-- **v1.5.0** (this): an Omarchy shell plugin that installs with two
+- **v1.5.1** (this): the pulse of a white or yellow dot now moves in 10
+  steps a second instead of on every frame. It looks the same and costs
+  less: measured on one machine with one pulsing dot, the bar process went
+  from about 12 % to about 3 % of one CPU core, Hyprland from about 5 % to
+  about 3 %. Way back to the smooth pulse: `git revert 576ee2f`, then
+  `bin/omarchy-workspace-dots-sync --force`.
+- **v1.5.0**: an Omarchy shell plugin that installs with two
   commands and without `sudo`. `omarchy plugin add` clones the repo (plugin
   id `dabu333.workspace-dots`, `manifest.json`); `install.sh` builds the
   widget and adds the hooks. Everything runs from the plugin folder: the
