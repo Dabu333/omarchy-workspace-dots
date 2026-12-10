@@ -1,8 +1,8 @@
 # Fixtures: real hook traces, replayed in seconds
 
 Hook traces of real interactive Claude Code sessions, captured on 2026-10-01 with Claude Code
-2.1.284 (sonnet) while diagnosing the three bugs fixed in 19ffdf4, 96e8553 and adf588b (fix 1, 2, 3 below) and
-the "white after green" bug fixed in caba175. `tests/replay.sh` replays them through the helper
+2.1.284 (sonnet) while diagnosing three bugs (fix 1, 2, 3 below) and
+the "white after green" bug. `tests/replay.sh` replays them through the helper
 and checks four invariants after every event: it is the end-to-end regression check of those
 four fixes. `tests/capture.sh` records new traces. Both were built as a diagnosis kit outside
 git and moved here on 2026-10-01. Nothing here is part of the shipped feature: `install.sh`
@@ -53,7 +53,7 @@ timestamp) contain no deny.
 
 ## Fixtures and their verdicts
 
-| Fixture | Scenario | 3ece337 | 19ffdf4 (fix 1) | 96e8553 (fix 2) | adf588b (fix 3) | caba175 (white after green) |
+| Fixture | Scenario | before the fixes | fix 1 | fix 2 | fix 3 | white-after-green fix |
 |---|---|---|---|---|---|---|
 | `ask.jsonl` | AskUserQuestion answered | RED A 3 s | GREEN | GREEN | GREEN | GREEN |
 | `plan.jsonl` | plan mode, ExitPlanMode approved | GREEN | GREEN | GREEN | GREEN | GREEN |
@@ -70,18 +70,18 @@ timestamp) contain no deny.
 | `bg-deny-2.jsonl` | `capture.sh bg-deny` with the fix 3 helper (Esc recorded by the capture); the prompt suggestion runs `ls` 1.7 s after the last `Stop` | RED A 18 s, B < 1 s, D 3 s | same | RED A 18 s, D 3 s | RED D 3 s | GREEN |
 | `bg-deny-nosuggest.jsonl` | `capture.sh bg-deny` with `WSDOTS_SETTINGS='{"promptSuggestionEnabled": false}'`: no prompt-suggestion fork at all | RED A 19 s, B < 1 s | same | RED A 19 s | GREEN | GREEN |
 
-Since caba175 every fixture replays GREEN, D included. D was added after the older columns had
+Since the white-after-green fix every fixture replays GREEN, D included. D was added after the older columns had
 been filled; every column was replayed again with today's `replay.sh` (A, B and C unchanged) and
 each commit's helper, and the `bg-deny-2.jsonl` cells of the older commits were filled in then.
 When the kit moved into `tests/`, all 70 cells were replayed again (each commit's helper and
-wiring) and compared by script: the 3ece337 cells of `bg-kill.jsonl` and `bg-kill-tmux.jsonl`
-were filled in, and the B < 1 s of `bg-deny-2.jsonl` and `bg-deny-nosuggest.jsonl` under 3ece337
-and 19ffdf4 was added (their first `Stop` writes `done` while B runs; the summary line rounds
+wiring) and compared by script: the "before the fixes" cells of `bg-kill.jsonl` and `bg-kill-tmux.jsonl`
+were filled in, and the B < 1 s of `bg-deny-2.jsonl` and `bg-deny-nosuggest.jsonl` before the fixes
+and under fix 1 was added (their first `Stop` writes `done` while B runs; the summary line rounds
 it to `B=0`).
 
 ### Added for the stuck-white-dot fix (2026-12-03, Claude Code 2.1.336, sonnet)
 
-| Fixture | Scenario | fd003f6 (v1.3.0) | stuck-white-dot fix (v1.4.0) |
+| Fixture | Scenario | v1.3.0 | stuck-white-dot fix (v1.4.0) |
 |---|---|---|---|
 | `clear-with-bg.jsonl` | `capture.sh bg-clear`: one background agent (5 × `sleep 8`), `/clear` while it runs; `SessionEnd` fires with `reason: "clear"`, the agent's later events carry the new session id | RED B 6 s | GREEN |
 | `clear-with-bg-lost-end.jsonl` | the same trace without the `/clear` `SessionEnd` line: a lost write (lock busy, hook killed), as seen live on 2026-12-03 with 9 agents | RED E 45 s | GREEN |
@@ -200,7 +200,7 @@ as `WSDOTS_WIRING`.
   more than once.</note>`: a hand-back naming an agent means that agent has stopped.
 - The 6-s `permission_prompt` came about 6 s after an agent's `PermissionRequest` also when a
   main-thread dialog had opened in between.
-- **Fixed in caba175 (the "white after green" ticket):** an internal agent (an `agent_id`, no
+- **Fixed by the white-after-green fix:** an internal agent (an `agent_id`, no
   `agent_type`, no `SubagentStart`) can run a tool after the last `Stop`; its `PreToolUse` turned
   `done` back into `running` until the next turn ended or the session ended. `bg-deny-2.jsonl`
   38.59 s, `bg-permission-stuck-yellow.jsonl` 61 s. Invariant D checks it now.

@@ -529,7 +529,7 @@ else
 fi
 
 # 13. a dead pid is pruned on the next write; a record that is not an object
-# is neither pruned nor allowed to reset the file (c856903 lost every record)
+# is neither pruned nor allowed to reset the file (an earlier version lost every record)
 mkdir -p "$(dirname "$WSDOTS_STATE")"
 echo '{"sessions":{"dead":{"state":"running","at":'"$(date +%s)"',"pid":4194304,"ws":[1],"win":[],"tool":""},"junk":5,"live":{"state":"done","at":'"$(date +%s)"',"pid":null,"ws":[1],"win":[],"tool":""}}}' >"$WSDOTS_STATE"
 hook running "$(ev UserPromptSubmit)"
@@ -661,7 +661,7 @@ ok "a PermissionRequest starts $n programs ($used)"
 # 17. a large payload, under the usual umask. Splitting the payload's fields
 # with ${fields#*$US} grew with the square of the payload: a 100 KB Write
 # took 17 s, past the hooks' 10 s timeout, and yellow was never written
-# (c856903). The helper runs under the hooks' 10 s, killed with SIGKILL
+# (an earlier version). The helper runs under the hooks' 10 s, killed with SIGKILL
 # (bash holds a SIGTERM back until such a string operation ends), so such a
 # helper fails here after 10 s; the 3 s limit is generous for load. The
 # state file keeps mode 600, as install.sh writes it.
