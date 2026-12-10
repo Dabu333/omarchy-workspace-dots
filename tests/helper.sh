@@ -10,7 +10,7 @@
 # file it was handed; the speakers stay silent. Exit 0 when every assertion
 # holds, 1 with the first failure.
 #
-#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/helper.sh   # test the installed copy
+#   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/helper.sh   # test the installed copy
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq sha1sum

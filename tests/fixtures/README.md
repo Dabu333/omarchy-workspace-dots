@@ -99,7 +99,7 @@ tests/replay.sh "$XDG_RUNTIME_DIR/wsdots-diag/ask/payloads.jsonl"
 ```
 
 As in every script under `tests/`, the helper under test is the checkout's;
-`WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert` in front of a command tests the installed one. For an
+`WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert` in front of a command tests the installed one. For an
 older commit's column: `git show <commit>:bin/omarchy-agent-alert >/tmp/h && chmod +x /tmp/h`,
 then `WSDOTS_HELPER=/tmp/h` in front of the loop, and that commit's `hooks/claude-hooks.json`
 as `WSDOTS_WIRING`.

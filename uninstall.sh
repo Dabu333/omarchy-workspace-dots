@@ -77,11 +77,15 @@ if [ -f "$settings" ]; then
   replace_settings "$tmp" "$target"
 fi
 
-# --- 2. helper and sounds (root-owned, so sudo), old user-writable copies ----
-say "Removing /usr/local/bin/omarchy-agent-alert, omarchy-workspace-dots-sync and /usr/local/share/omarchy-workspace-dots (sudo)"
-sudo rm -f /usr/local/bin/omarchy-agent-alert /usr/local/bin/omarchy-workspace-dots-sync
-sudo rm -rf /usr/local/share/omarchy-workspace-dots
+# --- 2. copies older installs left outside the plugin folder ----------------
+# The helper, the builder and the sounds live in the plugin folder and go with
+# `omarchy plugin remove`. Up to v1.4.0 they were root-owned copies in
+# /usr/local; removing those takes sudo, which this script does not use.
 rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
+old_root=()
+for f in /usr/local/bin/omarchy-agent-alert /usr/local/bin/omarchy-workspace-dots-sync /usr/local/share/omarchy-workspace-dots; do
+  [ ! -e "$f" ] || old_root+=("$f")
+done
 
 # --- 3. bar plugin and its Omarchy hooks: back to the stock widget ----------
 # Disabling a clone of the stock widget puts the stock widget back in its place.
@@ -101,5 +105,9 @@ say "Removing $state_dir/agent-alerts.json"
 rm -f "$state_dir/agent-alerts.json" "$state_dir"/.agent-alerts.* "$state_dir"/agent-alert.log* "$lock"
 
 omarchy restart shell >/dev/null 2>&1 || true
+if [ ${#old_root[@]} -gt 0 ]; then
+  warn "an older install left root-owned files. Remove them with:
+  sudo rm -rf ${old_root[*]}"
+fi
 echo "Removed. The plugin folder $plugins/$plugin_id is still there;"
 echo "remove the plugin itself with: omarchy plugin remove $plugin_id"

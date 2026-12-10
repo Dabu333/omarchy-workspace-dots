@@ -7,7 +7,7 @@ import "AgentAlerts.js" as AgentAlerts
 
 // The Claude Code state of every workspace, for the workspace widget's pills.
 //
-// /usr/local/bin/omarchy-agent-alert (driven by Claude Code hooks) records
+// bin/omarchy-agent-alert in the plugin folder (driven by Claude Code hooks) records
 // per-session state in agent-alerts.json, with the address of the terminal
 // window each session runs in. This item watches that file, maps each window
 // to the workspace showing it right now (a moved window takes its dot along,
@@ -28,6 +28,11 @@ import "AgentAlerts.js" as AgentAlerts
 Item {
   id: root
   visible: false
+
+  // The helper, in the plugin folder that `omarchy plugin add` made (the id
+  // is manifest.json's).
+  readonly property string helper: Quickshell.env("HOME")
+    + "/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert"
 
   // The bar the widget sits on, for its colours (Color's when there is none).
   property var bar: null
@@ -233,7 +238,7 @@ Item {
         var key = items[i].sid + "@" + items[i].at
         if (seen[key]) continue
         seen[key] = true
-        Quickshell.execDetached(["/usr/local/bin/omarchy-agent-alert", "clear",
+        Quickshell.execDetached([root.helper, "clear",
                                  "--sid", String(items[i].sid), "--at", String(items[i].at)])
       }
     }

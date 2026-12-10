@@ -32,13 +32,13 @@
 # (or, with --check, the patch does not apply), 1 error.
 #
 # Environment (for tests; the defaults are the installed system):
-#   WSDOTS_SHARE   our files (plugin/*)   default /usr/local/share/omarchy-workspace-dots
+#   WSDOTS_SHARE   our files (plugin/*)   default the folder this script's bin/ lies in
 #   WSDOTS_STOCK   the stock widget       default $OMARCHY_PATH/shell/plugins/bar/widgets/Workspaces.qml
 #   WSDOTS_SETTLE  seconds the restarted shell gets before its log is read (default 2)
 set -uo pipefail
 
 omarchy_path=${OMARCHY_PATH:-/usr/share/omarchy}
-share=${WSDOTS_SHARE:-/usr/local/share/omarchy-workspace-dots}
+share=${WSDOTS_SHARE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 stock=${WSDOTS_STOCK:-$omarchy_path/shell/plugins/bar/widgets/Workspaces.qml}
 plugin_id=dabu333.workspace-dots # = "id" in manifest.json
 plugin_root="$HOME/.config/omarchy/plugins/$plugin_id"

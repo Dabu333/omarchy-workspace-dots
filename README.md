@@ -92,7 +92,7 @@ herdr's two notification sounds:
 - **Detached.** The hook returns at once; the sound plays in its own
   process with the first player of a fallback list that plays it: `paplay`,
   `pw-play`, `ffplay`, `mpg123`, `mpv` (15 s limit each). The
-  files live in `/usr/local/share/omarchy-workspace-dots/sounds/`; without
+  files live in the plugin folder, in `assets/sounds/`; without
   them, or without any of the players, there is no sound and nothing else
   changes.
 - **To mute,** set `AGENT_ALERT_SOUND=off` for Claude Code's hooks, in
@@ -112,9 +112,10 @@ The sounds are herdr's (<https://github.com/herdrdev/herdr>, tag `v0.8.2`,
 Workspace Dots is an Omarchy shell plugin. `omarchy plugin add` clones the
 public repo over HTTPS into `~/.config/omarchy/plugins/dabu333.workspace-dots`
 (no GitHub account, no `gh`, no SSH key); `install.sh` from that folder then
-builds the widget and wires up the rest. Run both in a terminal **inside your
-Omarchy session**: the bar has to be running, because `omarchy plugin` talks
-to it.
+builds the widget and wires up the hooks. Everything runs from that one
+folder: nothing is copied to another place. Run both in a terminal **inside
+your Omarchy session**: the bar has to be running, because `omarchy plugin`
+talks to it.
 
 ```bash
 omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots
@@ -123,9 +124,10 @@ omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots
 
 `omarchy plugin add` asks whether to enable the plugin; either answer works,
 `install.sh` enables it if it is not. Enabled, it takes the place of
-Omarchy's own workspace widget in the bar. Expect **one `sudo` password
-prompt** from `install.sh`, and **one question** before it changes Claude
-Code's settings (see "What the installer does" below).
+Omarchy's own workspace widget in the bar. `install.sh` puts **one
+question**, before it changes Claude Code's settings, and asks for **no
+`sudo` password** unless one of three small packages is missing (see "What
+the installer does" below).
 
 **Update:**
 
@@ -134,8 +136,10 @@ omarchy plugin update dabu333.workspace-dots
 ~/.config/omarchy/plugins/dabu333.workspace-dots/install.sh
 ```
 
-`omarchy plugin update` fast-forwards the plugin folder; `install.sh` has to
-run again so the root-owned copies in `/usr/local` (step 1) match it.
+`omarchy plugin update` fast-forwards the plugin folder, and with it the
+helper the hooks call. `install.sh` then rebuilds the widget and brings the
+hooks in `settings.json` up to date; it asks only when they changed. Without
+`install.sh` the widget is rebuilt at your next login.
 
 **Coming from an older install** (the one-line `git clone` into
 `~/.local/share/omarchy-workspace-dots`, plugin `<user>.workspaces`): run the
@@ -144,6 +148,10 @@ its `.dots-sync` stamp, disables and removes it, and puts the new plugin at
 the same place in the bar. The old clone in `~/.local/share` is no longer
 used; delete it when you like.
 
+Installs up to v1.4.0 also left root-owned copies of the helper, the builder
+and the sounds in `/usr/local`. Nothing uses them any more; `install.sh` ends
+by printing the one `sudo rm -rf …` command that removes them.
+
 ### What the installer does
 
 Every step of `install.sh`, in order. It is idempotent: run it again at any
@@ -151,8 +159,8 @@ time.
 
 | Step | What | Where | `sudo` |
 |---|---|---|---|
-| 0 | Checks for `omarchy`, `hyprctl` and a running shell; installs missing `jq`, `util-linux` (`flock`), `iproute2` (`ss`) with `omarchy pkg add`; warns if Claude Code is older than 2.1.241; stops if the plugin folder from `omarchy plugin add` is missing | — | only `omarchy pkg add`, only for a missing package |
-| 1 | Installs the helper, its herdr support, the two sounds, the widget builder and the files it builds from | `/usr/local/bin/omarchy-agent-alert`, `/usr/local/bin/omarchy-workspace-dots-sync`, `/usr/local/share/omarchy-workspace-dots/{herdr.sh,sounds/,plugin/}` | yes, root-owned (see step 1 below) |
+| 0 | Checks for `omarchy`, `hyprctl` and a running shell; installs missing `jq`, `util-linux` (`flock`), `iproute2` (`ss`) with `omarchy pkg add`; warns if Claude Code is older than 2.1.241; stops if the plugin folder from `omarchy plugin add` is missing, or if `install.sh` is run from another folder than that one | — | only `omarchy pkg add`, only for a missing package |
+| 1 | Leftovers of older installs: removes the helper copy from `~/.local/bin`; looks for the root-owned copies that installs up to v1.4.0 left, and when there are any, ends with the `sudo rm -rf …` command that removes them | `~/.local/bin/omarchy-agent-alert`; `/usr/local/bin/omarchy-agent-alert`, `/usr/local/bin/omarchy-workspace-dots-sync`, `/usr/local/share/omarchy-workspace-dots` | no (the printed command is yours to run) |
 | 2 | Swaps an old `<user>.workspaces` plugin of ours for this one, or enables this one; installs the two Omarchy hooks that rebuild the widget | `~/.config/omarchy/shell.json` (via `omarchy plugin`), `~/.config/omarchy/hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook` | no |
 | 3 | Asks, then merges ten hooks into Claude Code's settings, backup beside the real file | `~/.claude/settings.json` | no |
 | 4 | Resets the state file | `~/.local/state/omarchy/agent-alerts.json` | no |
@@ -160,7 +168,7 @@ time.
 
 **The question in step 3.** `~/.claude/settings.json` is yours, so the
 installer asks before it changes it. It says how many hooks it adds, for
-which events, that each runs `/usr/local/bin/omarchy-agent-alert`, that your
+which events, that each runs `bin/omarchy-agent-alert` of the plugin folder, that your
 other settings and hooks stay, and where the backup goes; then
 `Add the hooks? [y/N]`. Enter means no.
 
@@ -174,9 +182,14 @@ other settings and hooks stay, and where the backup goes; then
   on (a script, a pipe) the installer stops before it changes anything,
   unless `--yes` is given.
 
-**`sudo`** is used for exactly these: the five `install` commands of step 1
-(one password prompt), and `omarchy pkg add` in step 0 when a package is
-missing. `uninstall.sh` uses it once, to remove the same files.
+**`sudo`** is used by `omarchy pkg add` in step 0, and only when a package
+is missing. `install.sh` calls it nowhere else, and `uninstall.sh` not at
+all.
+
+**Outside the plugin folder** the installer writes exactly these: the ten
+hooks in `~/.claude/settings.json` (step 3), the two Omarchy hook files and
+the plugin's entry in `~/.config/omarchy/shell.json` (step 2), and the state
+file (step 4).
 
 **Dependencies:**
 
@@ -188,9 +201,9 @@ missing. `uninstall.sh` uses it once, to remove the same files.
 
 ### From a checkout (contributor path)
 
-`install.sh` reads the plugin id from `manifest.json` and builds into the
-plugin folder that `omarchy plugin add` made, so a checkout elsewhere still
-needs that folder. To try a branch end to end, add the checkout itself as the
+`install.sh` runs only from the plugin folder that `omarchy plugin add` made:
+the hooks call the helper in that folder, so the installer of a checkout
+elsewhere refuses. To try a branch end to end, add the checkout itself as the
 plugin (the branch must be checked out):
 
 ```bash
@@ -203,12 +216,13 @@ omarchy plugin add file://$PWD/omarchy-workspace-dots
 it. It ends with `Installed Omarchy Workspace Dots v1.4.0.` and the paths it
 wrote. What it does, step by step — and what you would do by hand:
 
-### 1. The helper — `/usr/local/bin/omarchy-agent-alert`
+### 1. The helper — `bin/omarchy-agent-alert`
 
-A bash script Claude Code's hooks call. It is installed **root-owned** so that
-nothing running as your user (an agent included) can rewrite a script that
-executes inside every Claude Code tool call; it and its sounds are the
-installer's `sudo` steps (one password prompt). It receives the hook payload
+A bash script Claude Code's hooks call, straight from the plugin folder. It
+is not copied anywhere, so `omarchy plugin update` updates it and `omarchy
+plugin remove` removes it. It belongs to your user, like the rest of the
+folder; up to v1.4.0 it was a root-owned copy in `/usr/local/bin`, which took
+`sudo` and stayed behind, stale, after every plugin update. It receives the hook payload
 on stdin, works out **which terminal window and Hyprland workspace the
 calling session lives in**, and keeps one record per session in
 `~/.local/state/omarchy/agent-alerts.json`:
@@ -244,17 +258,10 @@ one under `herdr`) also asks `hyprctl -j clients`, and under `herdr` one
 `ss -xp`.
 
 A change into `done`, `error` or `input` also plays a sound (see Sound),
-from `/usr/local/share/omarchy-workspace-dots/sounds/`, root-owned as well.
-Everything that knows herdr is in `lib/herdr.sh`, installed root-owned as
-`/usr/local/share/omarchy-workspace-dots/herdr.sh`; the helper reads it only
-for a session that may run in herdr (a `herdr` ancestor, or
-`$HERDR_SOCKET_PATH` set).
-
-```bash
-sudo install -o root -g root -m 755 bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert
-sudo install -D -o root -g root -m 644 lib/herdr.sh /usr/local/share/omarchy-workspace-dots/herdr.sh
-sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/sounds assets/sounds/done.mp3 assets/sounds/request.mp3
-```
+from `assets/sounds/`. Everything that knows herdr is in `lib/herdr.sh`; the
+helper reads it only for a session that may run in herdr (a `herdr`
+ancestor, or `$HERDR_SOCKET_PATH` set). The helper finds both relative to
+its own path, so there is nothing to install by hand.
 
 ### 2. The bar widget — the stock widget plus a small patch, rebuilt after every update
 
@@ -299,20 +306,19 @@ By hand:
 ```bash
 omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots   # -> ~/.config/omarchy/plugins/dabu333.workspace-dots
 omarchy plugin enable dabu333.workspace-dots   # takes the stock widget's place in the bar
-sudo install -o root -g root -m 755 bin/omarchy-workspace-dots-sync /usr/local/bin/omarchy-workspace-dots-sync
-sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/plugin plugin/AgentAlerts.js plugin/AgentAlertState.qml plugin/AgentDot.qml plugin/workspaces-dots.patch
+cd ~/.config/omarchy/plugins/dabu333.workspace-dots
 for e in post-update post-boot; do install -D -m 755 hooks/omarchy-workspace-dots.hook ~/.config/omarchy/hooks/$e.d/omarchy-workspace-dots.hook; done
-omarchy-workspace-dots-sync --force         # build into build/, restart the shell, check the log
+bin/omarchy-workspace-dots-sync --force     # build into build/, restart the shell, check the log
 ```
 
-`omarchy-workspace-dots-sync --check` only says whether the patch fits the
+`bin/omarchy-workspace-dots-sync --check` only says whether the patch fits the
 installed stock widget, and when not, shows the hunk that no longer fits.
 
 ### 3. Claude Code hooks — `~/.claude/settings.json`
 
 Ten events, all calling the helper (see `hooks/claude-hooks.json`; every
 command is wrapped as `[ -x …helper ] && …helper <state> || true` with a 10 s
-timeout). For one tool call Claude Code runs them in this order:
+timeout; `…helper` is `~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert`). For one tool call Claude Code runs them in this order:
 `PreToolUse` → permission rules → `PermissionRequest` → dialog (plus a
 `Notification` 6 s later if you have not answered) → on approval: the tool
 runs → `PostToolUse` or `PostToolUseFailure`. On a deny nothing else fires.
@@ -496,10 +502,16 @@ and is not reused). Under `herdr` it walks every time. Two traps:
 - **Deny or Esc on a background agent's dialog** fires no hook either. Its
   prompt closes when that agent starts its next tool, or when it reports
   back if it stops instead.
-- **No pill, no dot**: a session on a special workspace or on a workspace id
-  above 10 has no pill to light.
-- **tmux/zellij** are not resolved (see above); a terminal process with
-  windows on **different** workspaces is ambiguous and gets no dot.
+- **No pill, no dot**: a session on a special workspace (the scratchpad) has
+  no pill to light. Workspaces above 10 do have pills: each monitor's bar
+  shows its own block of ten (11–20 as pills 1–10 on the second monitor).
+- **tmux/zellij** are not resolved (see above).
+- **Single-process terminals.** A terminal that runs all its windows in one
+  process is ambiguous as soon as those windows are on **different**
+  workspaces: its sessions get no dot and no sound. Ghostty does this as
+  installed (its desktop file starts it with `--gtk-single-instance=true`);
+  so do `foot --server` and kitty `--single-instance`. Plain `foot` starts
+  one process per window and works.
 - **Several herdr windows on one herdr server** all light up for a session
   in any of them, whichever herdr workspace or tab each one shows.
 - **Headless `claude -p`** never opens a permission dialog, so it never
@@ -539,16 +551,16 @@ and is not reused). Under `herdr` it walks every time. Two traps:
 | No dot ever | `cat ~/.local/state/omarchy/agent-alerts.json` right after sending a prompt. Empty → hooks not active (`/hooks` in that session, or restart it). Has an entry → widget: `omarchy restart shell`. |
 | Entry has `"win": []` or the dot is on the wrong workspace | The window was not resolved; you are probably in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
 | Yellow never turns white after approval | Check the approved tool has finished; then `jq '.sessions[].open' ~/.local/state/omarchy/agent-alerts.json` — an entry that never clears means `PostToolUse` / `PostToolUseFailure` are not hooked (`/hooks`, or re-run `install.sh`). |
-| White comes back about 2 s after green and stays until the next turn ends | The installed helper predates the prompt-suggestion rule: `cmp ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert`, then re-run `install.sh`. In a `claude --agent` session see "Known limits". |
-| No sound | `echo $AGENT_ALERT_SOUND` in the session's environment (`off` mutes); `ls /usr/local/share/omarchy-workspace-dots/sounds` (missing → re-run `install.sh`); `paplay /usr/local/share/omarchy-workspace-dots/sounds/done.mp3` plays it by hand. A session in herdr gets herdr's sound, not ours (see Sound). |
-| `paplay … done.mp3` by hand is silent too, while other programs play sound | WirePlumber keeps one volume per program and gives it to every later stream of that program: `grep application.name:paplay ~/.local/state/wireplumber/stream-properties` shows `channelVolumes` of 0. Set it back to 100 % (plays the sound once): `paplay /usr/local/share/omarchy-workspace-dots/sounds/done.mp3 & sleep 0.3; pactl set-sink-input-volume "$(pactl -f json list sink-inputs \| jq '[.[] \| select(.properties."application.name" == "paplay")][0].index')" 100%`. herdr's sounds go through `paplay` too. |
+| White comes back about 2 s after green and stays until the next turn ends | The helper the hooks call predates the prompt-suggestion rule (v1.1.1). `grep -o '[^ ]*omarchy-agent-alert' ~/.claude/settings.json \| sort -u` prints which file they call: anything other than the one in the plugin folder → re-run `install.sh`; the one in the plugin folder → `omarchy plugin update dabu333.workspace-dots`. In a `claude --agent` session see "Known limits". |
+| No sound | `echo $AGENT_ALERT_SOUND` in the session's environment (`off` mutes); `ls ~/.config/omarchy/plugins/dabu333.workspace-dots/assets/sounds` (missing → `omarchy plugin update dabu333.workspace-dots`); `paplay ~/.config/omarchy/plugins/dabu333.workspace-dots/assets/sounds/done.mp3` plays it by hand. A session in herdr gets herdr's sound, not ours (see Sound). |
+| `paplay … done.mp3` by hand is silent too, while other programs play sound | WirePlumber keeps one volume per program and gives it to every later stream of that program: `grep application.name:paplay ~/.local/state/wireplumber/stream-properties` shows `channelVolumes` of 0. Set it back to 100 % (plays the sound once): `paplay ~/.config/omarchy/plugins/dabu333.workspace-dots/assets/sounds/done.mp3 & sleep 0.3; pactl set-sink-input-volume "$(pactl -f json list sink-inputs \| jq '[.[] \| select(.properties."application.name" == "paplay")][0].index')" 100%`. herdr's sounds go through `paplay` too. |
 | A dot keeps pulsing white after the chat ended | `jq '.sessions[] \| {state, bg, pid, at}' ~/.local/state/omarchy/agent-alerts.json`. A non-empty `bg` is a background task still running (a dev server, a watcher: `/tasks` in that session lists it; background shells count as work). Then `cat ~/.local/state/omarchy/agent-alert.log`: a line there is a write the helper dropped. |
 | Yellow/green look wrong | The theme's `colors.toml` lacks `yellow`/`green` → the Tokyo Night fallbacks are used. Add the keys to a custom theme overlay. |
 | Running dot hard to see | It uses the bar `foreground` (theme text colour), so it is as visible as the workspace numbers themselves. |
 | Widget warnings | Only in `/run/user/1000/quickshell/by-pid/<pid>/log.log` (`qs list --all` prints the pid), never journalctl. |
 | Widget edited but unchanged | Saving under `~/.config/omarchy/plugins/` logs a reload but the bar keeps the old code: `omarchy restart shell`. |
 | `omarchy plugin update` refuses (local edits, diverged, or a tag checked out) | `git -C ~/.config/omarchy/plugins/dabu333.workspace-dots status`; `checkout main`, stash or `reset --hard origin/main` there, then update again. `build/` is git-ignored and never the cause. |
-| Notification "Workspace dots are off" | An Omarchy update changed the stock workspace widget at one of the patch's two anchors, or the patched widget failed to load; the bar runs the stock widget without dots. `omarchy-workspace-dots-sync --check` shows the hunk that no longer fits. Fix: update the plugin (`omarchy plugin update dabu333.workspace-dots`, then re-run `install.sh`); as a developer, regenerate `plugin/workspaces-dots.patch` against the new stock file, run `tests/sync.sh`, refresh `tests/fixtures/stock-Workspaces-4.5.0.qml`. |
+| Notification "Workspace dots are off" | An Omarchy update changed the stock workspace widget at one of the patch's two anchors, or the patched widget failed to load; the bar runs the stock widget without dots. `~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-workspace-dots-sync --check` shows the hunk that no longer fits. Fix: update the plugin (`omarchy plugin update dabu333.workspace-dots`, then re-run `install.sh`); as a developer, regenerate `plugin/workspaces-dots.patch` against the new stock file, run `tests/sync.sh`, refresh `tests/fixtures/stock-Workspaces-4.5.0.qml`. |
 | Every pill grey, no workspace marked, no dots (Omarchy ≥ 4.5 with v1.2.0 or older) | v1.2.0 kept a full copy of the Omarchy 4.0.1 widget, which knows only workspaces 1–10 (issue #12). Update to v1.3.0 or newer (see Install). |
 | Installer warns about the Claude Code version | `PermissionRequest` / `StopFailure` / `PostCompact` / `PostToolUseFailure` need Claude Code ≥ 2.1.241; older versions never light yellow or red. Update Claude Code, the hooks are already in place. |
 
@@ -556,7 +568,7 @@ and is not reused). Under `herdr` it walks every time. Two traps:
 
 Everything under `tests/` is bash + jq, exits 0 when every assertion holds
 and prints the first failing one otherwise. They test the checkout's helper;
-`WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert` tests the installed one instead.
+`WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert` tests the installed one instead.
 `tests/run-headless.sh` runs the six suites that need no bar, window or Claude session
 (node, sync, install, helper, stress, replay; ~75 s). None of them needs
 `sudo`, and none touches your real state file unless it says "real bar".
@@ -565,7 +577,7 @@ and prints the first failing one otherwise. They test the checkout's helper;
 |---|---|---|---|
 | `node --test tests/agent-alerts.test.js` | the dot logic in `plugin/AgentAlerts.js`: state per workspace id in any monitor's block and on guest workspaces, severity, closed and half-created windows, acknowledgement, visible workspaces with a scratchpad, the state file and theme parsers | `node` | 0.1 s |
 | `tests/sync.sh` | `omarchy-workspace-dots-sync` against a scratch home: the patch fits the **installed** stock widget (red = upstream drift, before you notice it), a first build, no rebuild without a change, an upstream change elsewhere comes along, an upstream change at an anchor and a QML error after the restart both end on the stock widget with a notification | `patch`; fake `omarchy`/`notify-send`/`quickshell` | 1 s |
-| `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude`: backups next to the link target only when something changes (newest 2 kept), the question before `settings.json` changes (n, Enter, y, `--yes`, no terminal), a foreign hook in a group of ours survives, the widget built into the plugin's `build/`, a refusal without the plugin folder, an old `<user>.workspaces` plugin swapped for this one | `jq`, `flock`, `patch`, `script` | 18 s |
+| `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude`: backups next to the link target only when something changes (newest 2 kept), the question before `settings.json` changes (n, Enter, y, `--yes`, no terminal), a foreign hook in a group of ours survives, the widget built into the plugin's `build/`, no call of `sudo`, a refusal without the plugin folder and one when run from another folder, an old `<user>.workspaces` plugin swapped for this one | `jq`, `flock`, `patch`, `script` | 18 s |
 | `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path, which state changes ring which sound, silence in herdr, a detached player that holds neither the hook nor the lock, at most 9 programs started for a permission prompt, a 724 KB Write payload in under 3 s, the state file's mode 600, a notification type matched as one exact word, one record per claude process and `/clear` with background work, a busy lock waited for 5 s and then logged) | any terminal; `python3` for the herdr case (skipped without) | 29 s ¹ |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 1 s |
 | `tests/replay.sh` | the helper replays 16 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284 and 2.1.336) and must hold five invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white, one record per process | any terminal | 25 s |
@@ -651,13 +663,23 @@ git clone -b v1.0 https://github.com/Dabu333/omarchy-workspace-dots.git ~/.local
 omarchy plugin remove dabu333.workspace-dots
 ```
 
-`uninstall.sh` removes what `install.sh` added: it strips the hooks first
-(settings backed up, written through a symlink onto the real file), removes
-the helper, the builder and the sounds (one `sudo` password prompt), disables
-the plugin (Omarchy's own workspace widget comes back in its place) and an
-old `<user>.workspaces` plugin of ours, removes `build/`, the two Omarchy
-hooks, the state file, its temp files, the drop log and the lock.
-`omarchy plugin remove` then deletes the plugin folder, as for any plugin.
+`uninstall.sh` removes what `install.sh` added, without `sudo`: it strips
+the hooks first (settings backed up, written through a symlink onto the real
+file), disables the plugin (Omarchy's own workspace widget comes back in its
+place) and an old `<user>.workspaces` plugin of ours, removes `build/`, the
+two Omarchy hooks, the state file, its temp files, the drop log and the lock.
+`omarchy plugin remove` then deletes the plugin folder, and with it the
+helper, the builder and the sounds.
+
+**Keep that order.** `omarchy plugin remove` runs no script of the plugin.
+Run alone, it leaves the ten hooks in `~/.claude/settings.json`, the two
+Omarchy hook files and the state file behind. They do nothing once the folder
+is gone (each hook first checks that its script exists), but they stay until
+you remove them.
+
+If an install up to v1.4.0 left root-owned copies in `/usr/local`,
+`uninstall.sh` ends by printing the `sudo rm -rf …` command that removes
+them.
 
 ## For AI assistants
 

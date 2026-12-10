@@ -47,7 +47,7 @@
 #   WSDOTS_SETTINGS  JSON object merged into the generated settings, e.g.
 #                    '{"promptSuggestionEnabled": false}'
 #
-#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/capture.sh ask   # capture with the installed copy
+#   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/capture.sh ask   # capture with the installed copy
 set -u
 SC=${1:-}
 case $SC in ask | plan | bg | bg-permission | bg-kill | bg-deny | bg-two-dialogs | bg-clear) ;; *) echo "usage: tests/capture.sh <ask|plan|bg|bg-permission|bg-kill|bg-deny|bg-two-dialogs|bg-clear>" >&2; exit 2 ;; esac

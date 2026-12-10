@@ -4,8 +4,8 @@
 # HOME, XDG_STATE_HOME and XDG_RUNTIME_DIR point into a temp dir; `sudo`,
 # `omarchy`, `hyprctl` and `claude` are fakes on PATH that log their calls
 # (the fake omarchy keeps a tiny plugin registry, so enable/disable behave).
-# The plugin folder that `omarchy plugin add` makes is pre-created with a copy
-# of manifest.json. The scratch settings.json is a symlink into a second directory, as
+# The plugin folder that `omarchy plugin add` makes is pre-created as a copy
+# of this repo's installed files, and the installer is run from there. The scratch settings.json is a symlink into a second directory, as
 # on the desktop machine, and starts with a foreign hook plus a stale v1.0
 # wiring of ours (plain command form, an event we no longer use). Asserts,
 # after one and after two installer runs: the link is still a link, the file
@@ -15,15 +15,13 @@
 # with no temp files next to it, an old ~/.local/bin copy is gone, the
 # plugin's build/ holds the stock widget patched with the dots plus our three files,
 # the two Omarchy hooks that rebuild it after an update are in place, the
-# helper, the sync script, the plugin sources and the two sounds were
-# installed root-owned through sudo (the fake only logs, so the request is
-# what is checked). Then
+# hooks name the helper in the plugin folder, and sudo was never called. Then
 # the uninstaller: our hooks gone, foreign hook and the rest intact, link
-# still a link, helper, sync and sounds removal asked of sudo, stock widget
+# still a link, no sudo, stock widget
 # re-enabled, build/ / Omarchy hooks / state file / temp files / lock gone, the
 # plugin folder itself kept (that is `omarchy plugin remove`), a settings
-# backup left behind. Then: the installer refuses without the plugin folder,
-# and it swaps an old <user>.workspaces clone for the plugin. Before all that,
+# backup left behind. Then: the installer refuses without the plugin folder
+# and from a folder that is not the plugin folder, and it swaps an old <user>.workspaces clone for the plugin. Before all that,
 # the question the installer asks before it changes settings.json: refused
 # without a terminal unless --yes; n and Enter leave the file alone (none is
 # created) and print the block to paste; y adds the hooks; a run with nothing
@@ -59,7 +57,7 @@ FAKE
 REG="$T/plugins.json"
 ID=$(jq -r .id "$REPO/manifest.json")
 PLUGIN="$HOME/.config/omarchy/plugins/$ID"
-mkdir -p "$PLUGIN" && cp "$REPO/manifest.json" "$PLUGIN/"
+mkdir -p "$PLUGIN" && cp -r "$REPO"/{manifest.json,install.sh,uninstall.sh,Workspaces.qml,bin,lib,hooks,plugin,assets} "$PLUGIN/"
 printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"%s","enabled":false}]\n' "$ID" >"$REG"
 cat >"$T/fake/omarchy" <<FAKE
 #!/bin/bash
@@ -102,7 +100,8 @@ echo '{"sid@3":{"state":"done"}}' >"$XDG_STATE_HOME/omarchy/agent-alerts.json"
 echo garbage >"$XDG_STATE_HOME/omarchy/.agent-alerts.zzz"
 
 EXPECTED=$(jq -r 'keys_unsorted[]' "$REPO/hooks/claude-hooks.json" | sort)
-HARDENED='^\[ -x /usr/local/bin/omarchy-agent-alert \] && /usr/local/bin/omarchy-agent-alert (running|input|done|error|clear) \|\| true$'
+HELPER_IN_HOOK="~/.config/omarchy/plugins/$ID/bin/omarchy-agent-alert"
+HARDENED="^\\[ -x $HELPER_IN_HOOK \\] && $HELPER_IN_HOOK (running|input|done|error|clear) \\|\\| true\$"
 ours() { jq -r '[.hooks // {} | to_entries[] | .key as $e | .value[] | .hooks[] | select(.command | test("omarchy-agent-alert")) | "\($e)\t\(.command)"] | .[]' "$SETTINGS"; }
 
 check_installed() {
@@ -134,25 +133,22 @@ $lines"
   for f in post-update post-boot; do
     [ -x "$HOME/.config/omarchy/hooks/$f.d/omarchy-workspace-dots.hook" ] || fail "run $run: Omarchy $f hook missing or not executable"
   done
-  grep -q '^sudo install -o root -g root -m 755 .*bin/omarchy-workspace-dots-sync /usr/local/bin/omarchy-workspace-dots-sync$' "$LOG" || fail "run $run: sync install not requested via sudo"
-  grep -q '^sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/plugin .*AgentAlerts.js .*AgentAlertState.qml .*AgentDot.qml .*workspaces-dots.patch$' "$LOG" || fail "run $run: plugin sources not installed via sudo"
   jq -e --arg id "$ID" 'any(.[]; .id == $id and .enabled)' "$REG" >/dev/null || fail "run $run: plugin not enabled"
-  grep -q '^sudo install -o root -g root -m 755 .*bin/omarchy-agent-alert /usr/local/bin/omarchy-agent-alert$' "$LOG" || fail "run $run: helper install not requested via sudo"
-  grep -q '^sudo install -D -o root -g root -m 644 .*lib/herdr.sh /usr/local/share/omarchy-workspace-dots/herdr.sh$' "$LOG" || fail "run $run: herdr module not installed via sudo"
-  grep -q "^sudo install -D -o root -g root -m 644 -t /usr/local/share/omarchy-workspace-dots/sounds $REPO/assets/sounds/done.mp3 $REPO/assets/sounds/request.mp3\$" "$LOG" || fail "run $run: sound install not requested via sudo"
-  grep -q '^  sounds : /usr/local/share/omarchy-workspace-dots/sounds' "$T/install.$run.out" || fail "run $run: the summary does not name the sounds"
+  ! grep -q '^sudo' "$LOG" || fail "run $run: the installer called sudo: $(grep '^sudo' "$LOG")"
+  [ -x "$PLUGIN/bin/omarchy-agent-alert" ] && [ -f "$PLUGIN/lib/herdr.sh" ] && [ -f "$PLUGIN/assets/sounds/done.mp3" ] || fail "run $run: the plugin folder lacks the helper, its herdr support or the sounds"
+  grep -q "^  plugin : $PLUGIN " "$T/install.$run.out" || fail "run $run: the summary does not name the plugin folder"
   [ "$(ls "$T/drive"/settings.json.bak.* 2>/dev/null | wc -l)" = 1 ] || fail "run $run: expected 1 backup next to the link target, got: $(ls "$T/drive")"
   [ "$(ls -d "$HOME/.claude"/settings.json.bak.* | paste -sd' ')" = "$SETTINGS.bak.100" ] || fail "run $run: a backup was written beside the link: $(ls "$HOME/.claude")"
   [ -f "$SETTINGS.bak.100" ] || fail "run $run: the pre-v1.4 backup beside the link was removed"
   grep -q "older backups of your linked settings.json" "$T/install.$run.out" || fail "run $run: no warning about the pre-v1.4 backup beside the link"
   [ "$(jq -r '[.hooks.Notification[].hooks[].command | select(test("notify-send"))] | length' "$SETTINGS")" = 1 ] ||
     fail "run $run: the foreign hook that shared a group with ours is gone: $(jq -c .hooks.Notification "$SETTINGS")"
-  ok "install run $run: symlink kept, mode 600, 10 hardened hooks, foreign hook intact, state reset, plugin built from stock + patch, update hooks in place, sounds root-owned"
+  ok "install run $run: symlink kept, mode 600, 10 hardened hooks, foreign hook intact, state reset, plugin built from stock + patch, update hooks in place, no sudo"
 }
 
 # --- no terminal to ask on, and no --yes: refuse before changing anything ------
 cp "$T/drive/settings.json" "$T/before.json"
-if "$REPO/install.sh" </dev/null >"$T/install.notty.out" 2>&1; then fail "install.sh ran without a terminal and without --yes"; fi
+if "$PLUGIN/install.sh" </dev/null >"$T/install.notty.out" 2>&1; then fail "install.sh ran without a terminal and without --yes"; fi
 grep -q -- '--yes' "$T/install.notty.out" || fail "no terminal: the error does not name --yes:
 $(cat "$T/install.notty.out")"
 cmp -s "$T/before.json" "$T/drive/settings.json" || fail "no terminal: settings.json changed"
@@ -163,14 +159,14 @@ ok "no terminal and no --yes: refused before any change, pointing at --yes"
 
 # --- asked on a terminal, answered n: settings.json stays, the rest installs --
 # `script` gives the installer a terminal on stdin and types the answer.
-printf 'n\n' | script -qec "'$REPO/install.sh'" /dev/null >"$T/install.no.out" 2>&1 || fail "install.sh answered n failed:
+printf 'n\n' | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.no.out" 2>&1 || fail "install.sh answered n failed:
 $(cat "$T/install.no.out")"
 grep -q 'Add the hooks? \[y/N\]' "$T/install.no.out" || fail "answer n: the question was not asked:
 $(cat "$T/install.no.out")"
 grep -q '10 hooks' "$T/install.no.out" || fail "answer n: the text before the question does not say how many hooks"
 grep -q 'UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure, PostCompact, SessionEnd' "$T/install.no.out" ||
   fail "answer n: the text before the question does not name the ten events"
-grep -q 'runs /usr/local/bin/omarchy-agent-alert' "$T/install.no.out" || fail "answer n: the text does not say what the hooks run"
+grep -q "runs $PLUGIN/bin/omarchy-agent-alert" "$T/install.no.out" || fail "answer n: the text does not say what the hooks run"
 grep -q "backup.*$T/drive/settings.json.bak\." "$T/install.no.out" || fail "answer n: the text does not name the backup"
 cmp -s "$T/before.json" "$T/drive/settings.json" || fail "answer n: settings.json changed"
 [ "$(stat -c %a "$T/drive/settings.json")" = 644 ] || fail "answer n: settings mode changed"
@@ -187,7 +183,7 @@ for run in 1 2; do
   # Run 1 is asked on a terminal and answers y. Run 2 has nothing to add, so
   # it must not ask: its `script` gets no answer to give.
   if [ "$run" = 1 ]; then answer='y\n'; else answer=''; fi
-  printf "$answer" | script -qec "'$REPO/install.sh'" /dev/null >"$T/install.$run.out" 2>&1 || fail "install.sh run $run failed:
+  printf "$answer" | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.$run.out" 2>&1 || fail "install.sh run $run failed:
 $(cat "$T/install.$run.out")"
   if [ "$run" = 1 ]; then
     grep -q 'Add the hooks? \[y/N\]' "$T/install.1.out" || fail "run 1: the question was not asked"
@@ -208,7 +204,7 @@ ok "second run: settings.json byte-identical to the first"
 # The uninstaller must also remove temp files a killed helper left behind.
 echo garbage >"$XDG_STATE_HOME/omarchy/.agent-alerts.left"   # for the uninstaller to remove
 : >"$LOG"; sleep 1
-"$REPO/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed:
+"$PLUGIN/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed:
 $(cat "$T/uninstall.out")"
 [ -L "$SETTINGS" ] || fail "uninstall: settings.json is no longer a symlink"
 [ "$(stat -c %a "$T/drive/settings.json")" = 600 ] || fail "uninstall: settings mode is $(stat -c %a "$T/drive/settings.json")"
@@ -219,8 +215,8 @@ jq -e '.hooks.SessionStart[0].hooks[0].command | test("herdr")' "$SETTINGS" >/de
 [ "$(jq -c '.hooks.Notification' "$SETTINGS")" = '[{"hooks":[{"type":"command","command":"notify-send foreign"}]}]' ] ||
   fail "uninstall: the foreign hook in our group: $(jq -c '.hooks.Notification' "$SETTINGS")"
 [ "$(jq -r '.model, .permissions.allow[0]' "$SETTINGS" | paste -sd,)" = "opus,Bash(ls:*)" ] || fail "uninstall: other settings changed"
-grep -q '^sudo rm -f /usr/local/bin/omarchy-agent-alert /usr/local/bin/omarchy-workspace-dots-sync$' "$LOG" || fail "uninstall: helper/sync removal not requested via sudo"
-grep -q '^sudo rm -rf /usr/local/share/omarchy-workspace-dots$' "$LOG" || fail "uninstall: sounds removal not requested via sudo"
+! grep -q '^sudo' "$LOG" || fail "uninstall: called sudo: $(grep '^sudo' "$LOG")"
+[ -x "$PLUGIN/bin/omarchy-agent-alert" ] || fail "uninstall: removed the helper from the plugin folder"
 grep -q '^omarchy plugin enable omarchy.workspaces left$' "$LOG" || fail "uninstall: stock widget not re-enabled"
 jq -e --arg id "$ID" 'any(.[]; .id == "omarchy.workspaces" and .enabled) and any(.[]; .id == $id and (.enabled | not))' "$REG" >/dev/null || fail "uninstall: plugin registry: $(cat "$REG")"
 [ ! -e "$PLUGIN/build" ] || fail "uninstall: build/ remains"
@@ -232,15 +228,15 @@ grep -q "omarchy plugin remove $ID" "$T/uninstall.out" || fail "uninstall: does 
 [ ! -e "$XDG_RUNTIME_DIR/omarchy-agent-alert.lock" ] || fail "uninstall: lock file remains"
 [ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "uninstall: expected 2 backups next to the link target (run 1, uninstall), got $(ls "$T/drive")"
 # A third change keeps the newest two.
-sleep 1; "$REPO/install.sh" --yes >"$T/install.x.out" 2>&1 || fail "re-install failed: $(cat "$T/install.x.out")"
+sleep 1; "$PLUGIN/install.sh" --yes >"$T/install.x.out" 2>&1 || fail "re-install failed: $(cat "$T/install.x.out")"
 [ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "a third change: expected the newest 2 backups, got $(ls "$T/drive")"
-"$REPO/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed: $(cat "$T/uninstall.out")"
+"$PLUGIN/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed: $(cat "$T/uninstall.out")"
 grep -q '^omarchy restart shell$' "$LOG" || fail "uninstall: shell not restarted"
-ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, helper/sync/sounds/build/Omarchy hooks/state/temp/lock removed, plugin folder kept, backups next to the target, newest 2 kept"
+ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, no sudo, build/Omarchy hooks/state/temp/lock removed, plugin folder kept, backups next to the target, newest 2 kept"
 
 # --- the settings file is a plain file (laptop) ------------------------------
 rm -f "$SETTINGS"; echo '{}' >"$SETTINGS"; chmod 644 "$SETTINGS"
-"$REPO/install.sh" --yes >"$T/install.3.out" 2>&1 || fail "install.sh on a plain settings file failed:
+"$PLUGIN/install.sh" --yes >"$T/install.3.out" 2>&1 || fail "install.sh on a plain settings file failed:
 $(cat "$T/install.3.out")"
 [ ! -L "$SETTINGS" ] && [ -f "$SETTINGS" ] || fail "plain file: settings.json changed type"
 [ "$(stat -c %a "$SETTINGS")" = 600 ] || fail "plain file: mode is $(stat -c %a "$SETTINGS")"
@@ -249,14 +245,14 @@ ok "install on a plain settings file: mode 600, 10 hooks"
 
 # --- no settings file at all --------------------------------------------------
 rm -f "$SETTINGS"
-"$REPO/install.sh" --yes >"$T/install.4.out" 2>&1 || fail "install.sh without a settings file failed:
+"$PLUGIN/install.sh" --yes >"$T/install.4.out" 2>&1 || fail "install.sh without a settings file failed:
 $(cat "$T/install.4.out")"
 [ "$(ours | wc -l)" = 10 ] && [ "$(stat -c %a "$SETTINGS")" = 600 ] || fail "no settings file: hooks or mode wrong"
 ok "install without a settings file: created with mode 600, 10 hooks"
 
 # --- no settings file, asked, answered with Enter: none is created -------------
 rm -f "$SETTINGS"
-printf '\n' | script -qec "'$REPO/install.sh'" /dev/null >"$T/install.enter.out" 2>&1 || fail "install.sh answered with Enter failed:
+printf '\n' | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.enter.out" 2>&1 || fail "install.sh answered with Enter failed:
 $(cat "$T/install.enter.out")"
 grep -q 'Add the hooks? \[y/N\]' "$T/install.enter.out" || fail "Enter: the question was not asked"
 [ ! -e "$SETTINGS" ] || fail "Enter: a settings.json was created: $(cat "$SETTINGS")"
@@ -264,12 +260,18 @@ grep -q 're-run install.sh and answer y' "$T/install.enter.out" || fail "Enter: 
 ok "no settings file, Enter: taken as no, no settings.json created"
 
 # --- an option the installer does not know -----------------------------------
-if "$REPO/install.sh" --yse >"$T/install.opt.out" 2>&1; then fail "install.sh accepted --yse"; fi
+if "$PLUGIN/install.sh" --yse >"$T/install.opt.out" 2>&1; then fail "install.sh accepted --yse"; fi
 ok "unknown option: refused"
 
 # --- without `omarchy plugin add` first --------------------------------------
+cp -r "$PLUGIN" "$T/elsewhere"
+if "$T/elsewhere/install.sh" --yes >"$T/install.else.out" 2>&1; then fail "install.sh ran from a folder that is not the plugin folder"; fi
+grep -q "run the installer of the installed plugin: $PLUGIN/install.sh" "$T/install.else.out" ||
+  fail "outside the plugin folder: the error does not name the installed installer:
+$(cat "$T/install.else.out")"
+ok "install from another folder: refused, pointing at the plugin folder's install.sh"
 mv "$PLUGIN" "$T/plugin.away"
-if "$REPO/install.sh" --yes >"$T/install.5.out" 2>&1; then fail "install.sh ran without the plugin folder"; fi
+if "$T/elsewhere/install.sh" --yes >"$T/install.5.out" 2>&1; then fail "install.sh ran without the plugin folder"; fi
 grep -q "omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots" "$T/install.5.out" ||
   fail "no plugin folder: the error does not say to run omarchy plugin add:
 $(cat "$T/install.5.out")"
@@ -281,7 +283,7 @@ OLD="$HOME/.config/omarchy/plugins/wsdots.workspaces"
 mkdir -p "$OLD"; echo '// old build' >"$OLD/Workspaces.qml"; echo 'abc dots' >"$OLD/.dots-sync"
 printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true},{"id":"%s","enabled":true}]\n' "$ID" >"$REG"
 : >"$LOG"
-"$REPO/install.sh" --yes >"$T/install.6.out" 2>&1 || fail "install.sh over an old clone failed:
+"$PLUGIN/install.sh" --yes >"$T/install.6.out" 2>&1 || fail "install.sh over an old clone failed:
 $(cat "$T/install.6.out")"
 [ ! -e "$OLD" ] || fail "migration: the old clone is still there"
 [ "$(grep '^omarchy plugin \(enable\|disable\)' "$LOG" | paste -sd'|')" = "omarchy plugin disable $ID|omarchy plugin disable wsdots.workspaces|omarchy plugin enable $ID" ] ||
@@ -292,7 +294,7 @@ cmp -s "$T/expected.qml" "$PLUGIN/build/Workspaces.qml" || fail "migration: buil
 # A <user>.workspaces folder that is not ours stays.
 mkdir -p "$OLD"; echo '// the user'"'"'s own clone' >"$OLD/Workspaces.qml"
 : >"$LOG"
-"$REPO/install.sh" --yes >"$T/install.7.out" 2>&1 || fail "install.sh next to a foreign clone failed"
+"$PLUGIN/install.sh" --yes >"$T/install.7.out" 2>&1 || fail "install.sh next to a foreign clone failed"
 [ -f "$OLD/Workspaces.qml" ] || fail "migration: removed a <user>.workspaces clone that was not ours"
 ! grep -q '^omarchy plugin disable wsdots.workspaces' "$LOG" || fail "migration: disabled a clone that was not ours"
 ok "old install: the <user>.workspaces clone holding .dots-sync is disabled and removed, the plugin takes its place; a foreign clone stays"

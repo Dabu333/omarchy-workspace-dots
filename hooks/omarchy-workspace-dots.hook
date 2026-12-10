@@ -4,5 +4,8 @@
 # ~/.config/omarchy/hooks/post-update.d/ (runs at the end of `omarchy update`)
 # and post-boot.d/ (runs at login, which catches a plain `pacman -Syu`). When
 # nothing changed it costs one checksum. See omarchy-workspace-dots-sync.
-command -v omarchy-workspace-dots-sync >/dev/null 2>&1 || exit 0
-exec omarchy-workspace-dots-sync
+# The builder lives in the plugin folder; once `omarchy plugin remove` has
+# deleted that, this hook does nothing.
+sync="$HOME/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-workspace-dots-sync"
+[ -x "$sync" ] || exit 0
+exec "$sync"

@@ -39,8 +39,8 @@ HSOCK=""; CSOCK=""; TRUSTED=0
 [ -x "$WSDOTS_HELPER" ] || fail "helper not found: $WSDOTS_HELPER"
 pgrep -x quickshell >/dev/null || fail "the Omarchy shell (quickshell) is not running"
 fullscreen_active && fail "cannot assert: a fullscreen window hides the bar"
-cmp -s "$WSDOTS_HELPER" /usr/local/bin/omarchy-agent-alert ||
-  note "the session's hooks call the installed helper, not $WSDOTS_HELPER; run ./install.sh to test that one"
+cmp -s "$WSDOTS_HELPER" "$HOME/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert" ||
+  note "the session's hooks call the installed helper, not $WSDOTS_HELPER; update the plugin folder to test that one"
 
 session_json() { herdr session list --json 2>/dev/null | jq -c --arg n "$HS" '.sessions[] | select(.name == $n)'; }
 server_up() { [ "$(session_json | jq -r .running)" = true ]; }

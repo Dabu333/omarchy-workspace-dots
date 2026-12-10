@@ -56,7 +56,7 @@
 #   WSDOTS_WIRING   hooks file (default: the repo's hooks/claude-hooks.json)
 #   QUIET=1         print only violations and the verdict
 #
-#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/replay.sh   # test the installed copy
+#   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/replay.sh   # test the installed copy
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq
