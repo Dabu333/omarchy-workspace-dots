@@ -49,7 +49,8 @@ fi
 F=$(focused_ws)
 SCREEN=$(monitor_workspaces) # what every monitor shows; each focus round puts it back
 # The scratchpad toggles on the focused monitor; another monitor's is the user's.
-special_open() { [ "$(hyprctl -j monitors | jq -r '.[] | select(.focused) | .specialWorkspace.id')" != 0 ]; }
+# Hyprland 0.57 dropped .specialWorkspace.id; the name is "" in every version while none is open.
+special_open() { [ -n "$(hyprctl -j monitors | jq -r '.[] | select(.focused) | .specialWorkspace.name // ""')" ]; }
 special_closed() { ! special_open; }
 focus() { hyprctl dispatch "hl.dsp.focus({ workspace = \"$1\" })" >/dev/null; }
 toggle_special() { hyprctl dispatch 'hl.dsp.workspace.toggle_special("scratchpad")' >/dev/null; }
