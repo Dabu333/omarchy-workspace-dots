@@ -5,7 +5,7 @@
   "version": "1.5.2",
   "author": "Dabu333",
   "license": "MIT",
-  "description": "Omarchy's workspace widget with a dot per workspace that shows what Claude Code is doing there",
+  "description": "Multitask with Claude Code without losing track. Every workspace number in the bar gets a coloured status dot (working, needs you, finished, failed) and a sound plays when a session finishes, fails or needs you. Stop cycling through workspaces to check.",
   "kinds": [
     "bar-widget"
   ],
