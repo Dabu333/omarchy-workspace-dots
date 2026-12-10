@@ -274,6 +274,11 @@ tell me.
 Check "Known limits" and "Troubleshooting" above first; your case may already
 be there.
 
+## Licence
+
+MIT, see [LICENSE](LICENSE). The two sounds are herdr's, under the Apache
+License 2.0 (see Sound).
+
 ---
 
 ## For AI assistants
