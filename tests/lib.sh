@@ -126,8 +126,9 @@ candidate_workspaces() {
 # one), on its workspace or on a special workspace shown over it.
 fullscreen_active() {
   local shown
-  shown=$(hyprctl -j monitors | jq -c --arg m "${1:-}" '[.[] | select(if $m == "" then .focused else .name == $m end) | .activeWorkspace.id, .specialWorkspace.id]')
-  hyprctl -j workspaces | jq -e --argjson s "$shown" 'any(.[]; (.id | IN($s[])) and .hasfullscreen)' >/dev/null
+  # By name: Hyprland 0.57 dropped .specialWorkspace.id, and "" (no special workspace open) names none.
+  shown=$(hyprctl -j monitors | jq -c --arg m "${1:-}" '[.[] | select(if $m == "" then .focused else .name == $m end) | .activeWorkspace.name, .specialWorkspace.name]')
+  hyprctl -j workspaces | jq -e --argjson s "$shown" 'any(.[]; (.name | IN($s[])) and .hasfullscreen)' >/dev/null
 }
 
 # Never act on the user's active window: every dispatcher call names the window.
