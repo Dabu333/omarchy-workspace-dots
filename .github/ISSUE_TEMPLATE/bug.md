@@ -16,7 +16,7 @@ labels: bug
 **Versions**
 - Omarchy (`omarchy version`):
 - Claude Code (`claude --version`):
-- Workspace Dots (`jq -r .version ~/.config/omarchy/plugins/dabu333.workspace-dots/manifest.json`):
+- ai_dots (`jq -r .version ~/.config/omarchy/plugins/dabu333.workspace-dots/manifest.json`):
 - Terminal (foot, alacritty, kitty, ghostty, …):
 - Multiplexer, if any (tmux, herdr, …):
 - Monitors:

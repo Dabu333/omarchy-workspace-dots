@@ -1,4 +1,4 @@
-Workspace Dots: the only change to Omarchy's stock workspace widget.
+ai_dots: the only change to Omarchy's stock workspace widget.
 
 bin/omarchy-workspace-dots-sync applies this to the installed
 $OMARCHY_PATH/shell/plugins/bar/widgets/Workspaces.qml after every Omarchy
@@ -18,11 +18,11 @@ then installs the stock widget unchanged and sends a notification.
 +++ b/Workspaces.qml
 @@ -10,2 +10,4 @@
    id: root
-+  // Workspace Dots: the Claude Code state of every workspace (AgentAlertState.qml).
++  // ai_dots: the Claude Code state of every workspace (AgentAlertState.qml).
 +  AgentAlertState { id: agents; bar: root.bar }
    moduleName: "omarchy.workspaces"
 @@ -258,2 +260,4 @@
        WidgetButton {
-+        // Workspace Dots: this workspace's status light, label colour and tooltip (AgentDot.qml).
++        // ai_dots: this workspace's status light, label colour and tooltip (AgentDot.qml).
 +        AgentDot { alerts: agents; alert: agents.stateFor(modelData) }
          required property int modelData

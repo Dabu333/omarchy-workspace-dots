@@ -1,5 +1,5 @@
 #!/bin/bash
-# Omarchy Workspace Dots — remove everything install.sh added. The plugin
+# ai_dots — remove everything install.sh added. The plugin
 # folder itself came from `omarchy plugin add` and stays: remove it with
 # `omarchy plugin remove <id>`.
 set -euo pipefail

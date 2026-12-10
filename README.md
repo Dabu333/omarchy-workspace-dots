@@ -1,4 +1,4 @@
-# Omarchy Workspace Dots
+# ai_dots
 
 ![Drawing of a bar with five pills and a legend: 1 white dot, working; 2 yellow dot, needs you; 3 green dot, finished; 4 red dot, failed; 5 no dot, no session. White and yellow pulse; green and red stay until you have seen the workspace.](preview.png)
 
@@ -107,7 +107,7 @@ The sounds are herdr's (<https://github.com/herdrdev/herdr>, tag `v0.8.2`,
 
 ### On a new machine — two commands
 
-Workspace Dots is an Omarchy shell plugin. `omarchy plugin add` clones the
+ai_dots is an Omarchy shell plugin. `omarchy plugin add` clones the
 public repo over HTTPS into `~/.config/omarchy/plugins/dabu333.workspace-dots`
 (no GitHub account, no `gh`, no SSH key); `install.sh` from that folder then
 builds the widget and wires up the hooks. Everything runs from that one

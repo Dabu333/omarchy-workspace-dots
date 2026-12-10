@@ -1,6 +1,6 @@
 #!/bin/bash
 # omarchy-workspace-dots-sync: build the bar's workspace widget from the
-# installed Omarchy stock widget plus the Workspace Dots patch.
+# installed Omarchy stock widget plus the ai_dots patch.
 #
 #   omarchy-workspace-dots-sync            rebuild if the stock widget or our files changed
 #   omarchy-workspace-dots-sync --force    rebuild even if nothing changed
@@ -63,7 +63,7 @@ say() { printf 'omarchy-workspace-dots-sync: %s\n' "$*" >&2; }
 notify() { # notify <title> <body>
   say "$1: $2"
   command -v notify-send >/dev/null 2>&1 &&
-    notify-send -u critical -a "Workspace Dots" "$1" "$2" >/dev/null 2>&1
+    notify-send -u critical -a "ai_dots" "$1" "$2" >/dev/null 2>&1
   return 0
 }
 
@@ -130,7 +130,7 @@ if [ $check_only = 1 ]; then
 fi
 
 if [ ! -d "$plugin_root" ]; then
-  say "$plugin_root does not exist (Workspace Dots not installed); nothing to do"
+  say "$plugin_root does not exist (ai_dots not installed); nothing to do"
   exit 0
 fi
 mkdir -p "$plugin_dir" || { say "cannot create $plugin_dir"; exit 1; }

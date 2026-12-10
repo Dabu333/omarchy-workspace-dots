@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "dabu333.workspace-dots",
-  "name": "Workspace Dots",
+  "name": "ai_dots",
   "version": "1.5.2",
   "author": "Dabu333",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "barWidget": "Workspaces.qml"
   },
   "barWidget": {
-    "displayName": "Workspace Dots",
+    "displayName": "ai_dots",
     "description": "Workspace numbers with Claude Code status dots",
     "category": "Compositor",
     "defaultSection": "left",
