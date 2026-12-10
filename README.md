@@ -20,8 +20,11 @@ play a sound (see Sound).
 
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
-v1.4.0 built and verified on **Omarchy 4.5.0-3 / Hyprland 0.56.2 / Quickshell
-0.3.2 / Claude Code 2.1.336**, terminal `foot`, with two monitors (each bar
+v1.5.0 built and verified on **Omarchy 4.6.0-1 / Hyprland 0.57.2 / Quickshell
+0.3.2 / Claude Code 2.1.337**, terminal `foot`, and installed by this README
+alone on a fresh Omarchy 4.6.1 in a virtual machine. v1.4.0 was built and
+verified on Omarchy 4.5.0-3 / Hyprland 0.56.2 / Quickshell 0.3.2 / Claude
+Code 2.1.336, terminal `foot`, with two monitors (each bar
 shows its own block of workspaces, the second monitor's 11–20 as pills
 1–10) and with the `herdr` multiplexer (herdr 0.9.5). v1.3.0 was built and
 verified on the same stack with Claude Code 2.1.319. v1.2.0 was built and verified on Omarchy 4.0.4 / Hyprland 0.56.2 /
@@ -213,7 +216,7 @@ omarchy plugin add file://$PWD/omarchy-workspace-dots
 ```
 
 `install.sh` backs up `settings.json` as `<file>.bak.<epoch>` when it changes
-it. It ends with `Installed Omarchy Workspace Dots v1.4.0.` and the paths it
+it. It ends with `Installed Omarchy Workspace Dots v1.5.0.` and the paths it
 wrote. What it does, step by step — and what you would do by hand:
 
 ### 1. The helper — `bin/omarchy-agent-alert`
@@ -609,7 +612,17 @@ scenario and which commit made it pass.
 
 ## Versions
 
-- **v1.4.0** (this): no more dots stuck on white (issue #14). One record
+- **v1.5.0** (this): an Omarchy shell plugin that installs with two
+  commands and without `sudo`. `omarchy plugin add` clones the repo (plugin
+  id `dabu333.workspace-dots`, `manifest.json`); `install.sh` builds the
+  widget and adds the hooks. Everything runs from the plugin folder: the
+  helper, the widget builder and the sounds are no longer copied to
+  `/usr/local`, so `omarchy plugin update` updates them too. `install.sh`
+  asks before it changes `~/.claude/settings.json` (`--yes` skips the
+  question); on "no" it leaves the file alone and prints the block to paste.
+  `uninstall.sh` needs no `sudo` either. An older install is moved over by
+  the same two commands. New: "Feedback welcome" and issue templates.
+- **v1.4.0**: no more dots stuck on white (issue #14). One record
   per claude process: `/clear` replaces the old session's record instead of
   leaving an orphan. A session with no hook event for 60 minutes shows green.
   The helper waits up to 5 s for the lock instead of 1 s and logs every write
