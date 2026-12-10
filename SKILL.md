@@ -37,7 +37,7 @@ fresh Omarchy 4.6.1 (v1.5.0); on Omarchy 4.5.0-3 / Hyprland 0.56.2 /
 Quickshell 0.3.2 / Claude Code 2.1.336 with two monitors and herdr 0.9.5
 (v1.4.0); v1.3.0 on the same stack with Claude Code 2.1.319; v1.2.0 on
 Omarchy 4.0.4 / Quickshell 0.3.1 / Claude Code 2.1.288, with and without
-herdr 0.8.2 — v1.2.0 does not work on Omarchy 4.5 (issue #12).
+herdr 0.8.2 — v1.2.0 does not work on Omarchy 4.5.
 
 ## 2. Install
 
@@ -329,7 +329,7 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   Omarchy 4.5 gave every monitor its own block of ten workspaces; the copy
   still showed pills 1–5, marked nothing and lit no dot, with no error in the
   shell log, and the installer's sha check never ran because `omarchy update`
-  does not run our installer (issue #12). Hence the patch, the sync after
+  does not run our installer. Hence the patch, the sync after
   every update, and the fallback to the stock widget. Do not go back to a
   copy, and do not overlay dots on the stock widget's children by index.
 - The plugin id is fixed, `dabu333.workspace-dots`, in `manifest.json` and in

@@ -19,8 +19,8 @@ var SEVERITY = { input: 4, error: 3, done: 2, running: 1 }
 var FALLBACK_YELLOW = "#e0af68"   // Tokyo Night
 var FALLBACK_GREEN = "#9ece6a"
 // A running record whose at has not moved for this long shows as done: a
-// safety net for every "running never ends" path (issue #14; the owner's
-// D2, 60 min). The helper refreshes at on every hook event at least every
+// safety net for every "running never ends" path: 60 min without a hook
+// event → green. The helper refreshes at on every hook event at least every
 // 20 min (REFRESH), so only a turn without any hook event for 60 min, or
 // background work that fires none, ends up here.
 var RUNNING_CEILING = 3600

@@ -2,7 +2,7 @@
 # Every monitor's bar lights the dots of its own block of workspaces.
 #
 # Since Omarchy 4.5 the first monitor has workspaces 1-10, the second 11-20,
-# and each bar shows its own block as pills 1-10 (issue #12). For every
+# and each bar shows its own block as pills 1-10. For every
 # connected monitor: calibrate on that monitor's bar, open the scratch window
 # on a workspace of its block that no monitor shows, seed a done record from
 # it, and read the pill: it must be green. Then close the window: the dot
