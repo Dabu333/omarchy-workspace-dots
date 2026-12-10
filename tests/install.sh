@@ -23,11 +23,14 @@
 # re-enabled, build/ / Omarchy hooks / state file / temp files / lock gone, the
 # plugin folder itself kept (that is `omarchy plugin remove`), a settings
 # backup left behind. Then: the installer refuses without the plugin folder,
-# and it swaps an old <user>.workspaces clone for the plugin. Exit 0 when
-# everything holds.
+# and it swaps an old <user>.workspaces clone for the plugin. Before all that,
+# the question the installer asks before it changes settings.json: refused
+# without a terminal unless --yes; n and Enter leave the file alone (none is
+# created) and print the block to paste; y adds the hooks; a run with nothing
+# to add asks nothing. Exit 0 when everything holds.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-need jq flock
+need jq flock script
 REPO=$(cd "$WSDOTS_TESTS_DIR/.." && pwd)
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-install.XXXXXX")
@@ -147,10 +150,50 @@ $lines"
   ok "install run $run: symlink kept, mode 600, 10 hardened hooks, foreign hook intact, state reset, plugin built from stock + patch, update hooks in place, sounds root-owned"
 }
 
+# --- no terminal to ask on, and no --yes: refuse before changing anything ------
+cp "$T/drive/settings.json" "$T/before.json"
+if "$REPO/install.sh" </dev/null >"$T/install.notty.out" 2>&1; then fail "install.sh ran without a terminal and without --yes"; fi
+grep -q -- '--yes' "$T/install.notty.out" || fail "no terminal: the error does not name --yes:
+$(cat "$T/install.notty.out")"
+cmp -s "$T/before.json" "$T/drive/settings.json" || fail "no terminal: settings.json changed"
+[ ! -s "$LOG" ] || fail "no terminal: the installer already acted: $(cat "$LOG")"
+[ -f "$HOME/.local/bin/omarchy-agent-alert" ] || fail "no terminal: the old helper copy was already removed"
+[ -z "$(ls "$T/drive"/settings.json.bak.* 2>/dev/null)" ] || fail "no terminal: a backup was written"
+ok "no terminal and no --yes: refused before any change, pointing at --yes"
+
+# --- asked on a terminal, answered n: settings.json stays, the rest installs --
+# `script` gives the installer a terminal on stdin and types the answer.
+printf 'n\n' | script -qec "'$REPO/install.sh'" /dev/null >"$T/install.no.out" 2>&1 || fail "install.sh answered n failed:
+$(cat "$T/install.no.out")"
+grep -q 'Add the hooks? \[y/N\]' "$T/install.no.out" || fail "answer n: the question was not asked:
+$(cat "$T/install.no.out")"
+grep -q '10 hooks' "$T/install.no.out" || fail "answer n: the text before the question does not say how many hooks"
+grep -q 'UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure, PostCompact, SessionEnd' "$T/install.no.out" ||
+  fail "answer n: the text before the question does not name the ten events"
+grep -q 'runs /usr/local/bin/omarchy-agent-alert' "$T/install.no.out" || fail "answer n: the text does not say what the hooks run"
+grep -q "backup.*$T/drive/settings.json.bak\." "$T/install.no.out" || fail "answer n: the text does not name the backup"
+cmp -s "$T/before.json" "$T/drive/settings.json" || fail "answer n: settings.json changed"
+[ "$(stat -c %a "$T/drive/settings.json")" = 644 ] || fail "answer n: settings mode changed"
+[ -z "$(ls "$T/drive"/settings.json.bak.* 2>/dev/null)" ] || fail "answer n: a backup was written"
+[ "$(jq -c . "$WSDOTS_STATE")" = '{"sessions":{}}' ] && [ -f "$PLUGIN/build/Workspaces.qml" ] || fail "answer n: the install did not carry on (state, widget)"
+grep -q 're-run install.sh and answer y' "$T/install.no.out" || fail "answer n: the end does not say how to add the hooks later"
+# The block to paste: hooks/claude-hooks.json as it is, after that hint.
+tr -d '\r' <"$T/install.no.out" | sed -n '/re-run install.sh and answer y/,$p' | grep -Fxq -f "$REPO/hooks/claude-hooks.json" || fail "answer n: hooks/claude-hooks.json is not printed"
+[ "$(tr -d '\r' <"$T/install.no.out" | grep -Fx -f "$REPO/hooks/claude-hooks.json" | grep -c 'omarchy-agent-alert')" = 10 ] || fail "answer n: the printed block does not hold the ten hook commands"
+ok "answer n: asked with count, events, command and backup; settings.json byte-identical, no backup, install carried on, block to paste printed"
+
 for run in 1 2; do
   [ "$run" = 2 ] && sleep 1   # distinct backup timestamp
-  "$REPO/install.sh" >"$T/install.$run.out" 2>&1 || fail "install.sh run $run failed:
+  # Run 1 is asked on a terminal and answers y. Run 2 has nothing to add, so
+  # it must not ask: its `script` gets no answer to give.
+  if [ "$run" = 1 ]; then answer='y\n'; else answer=''; fi
+  printf "$answer" | script -qec "'$REPO/install.sh'" /dev/null >"$T/install.$run.out" 2>&1 || fail "install.sh run $run failed:
 $(cat "$T/install.$run.out")"
+  if [ "$run" = 1 ]; then
+    grep -q 'Add the hooks? \[y/N\]' "$T/install.1.out" || fail "run 1: the question was not asked"
+  else
+    ! grep -q 'Add the hooks?' "$T/install.2.out" || fail "run 2: asked although nothing would change"
+  fi
   check_installed "$run"
   [ "$run" = 1 ] && cp "$T/drive/settings.json" "$T/after-run-1.json"
 done
@@ -159,8 +202,8 @@ $(diff "$T/after-run-1.json" "$T/drive/settings.json")"
 ok "second run: settings.json byte-identical to the first"
 
 ! grep -q '^omarchy plugin clone' "$LOG" || fail "the installer still clones the stock plugin"
-[ "$(grep -c "^omarchy plugin enable $ID\$" "$LOG")" = 1 ] || fail "the plugin was not enabled exactly once over two runs"
-[ "$(grep -c '^omarchy restart shell$' "$LOG")" = 2 ] || fail "shell not restarted once per run"
+[ "$(grep -c "^omarchy plugin enable $ID\$" "$LOG")" = 1 ] || fail "the plugin was not enabled exactly once over three runs"
+[ "$(grep -c '^omarchy restart shell$' "$LOG")" = 3 ] || fail "shell not restarted once per run (answer n, run 1, run 2)"
 
 # The uninstaller must also remove temp files a killed helper left behind.
 echo garbage >"$XDG_STATE_HOME/omarchy/.agent-alerts.left"   # for the uninstaller to remove
@@ -189,7 +232,7 @@ grep -q "omarchy plugin remove $ID" "$T/uninstall.out" || fail "uninstall: does 
 [ ! -e "$XDG_RUNTIME_DIR/omarchy-agent-alert.lock" ] || fail "uninstall: lock file remains"
 [ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "uninstall: expected 2 backups next to the link target (run 1, uninstall), got $(ls "$T/drive")"
 # A third change keeps the newest two.
-sleep 1; "$REPO/install.sh" >"$T/install.x.out" 2>&1 || fail "re-install failed: $(cat "$T/install.x.out")"
+sleep 1; "$REPO/install.sh" --yes >"$T/install.x.out" 2>&1 || fail "re-install failed: $(cat "$T/install.x.out")"
 [ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "a third change: expected the newest 2 backups, got $(ls "$T/drive")"
 "$REPO/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed: $(cat "$T/uninstall.out")"
 grep -q '^omarchy restart shell$' "$LOG" || fail "uninstall: shell not restarted"
@@ -197,7 +240,7 @@ ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group)
 
 # --- the settings file is a plain file (laptop) ------------------------------
 rm -f "$SETTINGS"; echo '{}' >"$SETTINGS"; chmod 644 "$SETTINGS"
-"$REPO/install.sh" >"$T/install.3.out" 2>&1 || fail "install.sh on a plain settings file failed:
+"$REPO/install.sh" --yes >"$T/install.3.out" 2>&1 || fail "install.sh on a plain settings file failed:
 $(cat "$T/install.3.out")"
 [ ! -L "$SETTINGS" ] && [ -f "$SETTINGS" ] || fail "plain file: settings.json changed type"
 [ "$(stat -c %a "$SETTINGS")" = 600 ] || fail "plain file: mode is $(stat -c %a "$SETTINGS")"
@@ -206,14 +249,27 @@ ok "install on a plain settings file: mode 600, 10 hooks"
 
 # --- no settings file at all --------------------------------------------------
 rm -f "$SETTINGS"
-"$REPO/install.sh" >"$T/install.4.out" 2>&1 || fail "install.sh without a settings file failed:
+"$REPO/install.sh" --yes >"$T/install.4.out" 2>&1 || fail "install.sh without a settings file failed:
 $(cat "$T/install.4.out")"
 [ "$(ours | wc -l)" = 10 ] && [ "$(stat -c %a "$SETTINGS")" = 600 ] || fail "no settings file: hooks or mode wrong"
 ok "install without a settings file: created with mode 600, 10 hooks"
 
+# --- no settings file, asked, answered with Enter: none is created -------------
+rm -f "$SETTINGS"
+printf '\n' | script -qec "'$REPO/install.sh'" /dev/null >"$T/install.enter.out" 2>&1 || fail "install.sh answered with Enter failed:
+$(cat "$T/install.enter.out")"
+grep -q 'Add the hooks? \[y/N\]' "$T/install.enter.out" || fail "Enter: the question was not asked"
+[ ! -e "$SETTINGS" ] || fail "Enter: a settings.json was created: $(cat "$SETTINGS")"
+grep -q 're-run install.sh and answer y' "$T/install.enter.out" || fail "Enter: the end does not say how to add the hooks later"
+ok "no settings file, Enter: taken as no, no settings.json created"
+
+# --- an option the installer does not know -----------------------------------
+if "$REPO/install.sh" --yse >"$T/install.opt.out" 2>&1; then fail "install.sh accepted --yse"; fi
+ok "unknown option: refused"
+
 # --- without `omarchy plugin add` first --------------------------------------
 mv "$PLUGIN" "$T/plugin.away"
-if "$REPO/install.sh" >"$T/install.5.out" 2>&1; then fail "install.sh ran without the plugin folder"; fi
+if "$REPO/install.sh" --yes >"$T/install.5.out" 2>&1; then fail "install.sh ran without the plugin folder"; fi
 grep -q "omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots" "$T/install.5.out" ||
   fail "no plugin folder: the error does not say to run omarchy plugin add:
 $(cat "$T/install.5.out")"
@@ -225,7 +281,7 @@ OLD="$HOME/.config/omarchy/plugins/wsdots.workspaces"
 mkdir -p "$OLD"; echo '// old build' >"$OLD/Workspaces.qml"; echo 'abc dots' >"$OLD/.dots-sync"
 printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true},{"id":"%s","enabled":true}]\n' "$ID" >"$REG"
 : >"$LOG"
-"$REPO/install.sh" >"$T/install.6.out" 2>&1 || fail "install.sh over an old clone failed:
+"$REPO/install.sh" --yes >"$T/install.6.out" 2>&1 || fail "install.sh over an old clone failed:
 $(cat "$T/install.6.out")"
 [ ! -e "$OLD" ] || fail "migration: the old clone is still there"
 [ "$(grep '^omarchy plugin \(enable\|disable\)' "$LOG" | paste -sd'|')" = "omarchy plugin disable $ID|omarchy plugin disable wsdots.workspaces|omarchy plugin enable $ID" ] ||
@@ -236,7 +292,7 @@ cmp -s "$T/expected.qml" "$PLUGIN/build/Workspaces.qml" || fail "migration: buil
 # A <user>.workspaces folder that is not ours stays.
 mkdir -p "$OLD"; echo '// the user'"'"'s own clone' >"$OLD/Workspaces.qml"
 : >"$LOG"
-"$REPO/install.sh" >"$T/install.7.out" 2>&1 || fail "install.sh next to a foreign clone failed"
+"$REPO/install.sh" --yes >"$T/install.7.out" 2>&1 || fail "install.sh next to a foreign clone failed"
 [ -f "$OLD/Workspaces.qml" ] || fail "migration: removed a <user>.workspaces clone that was not ours"
 ! grep -q '^omarchy plugin disable wsdots.workspaces' "$LOG" || fail "migration: disabled a clone that was not ours"
 ok "old install: the <user>.workspaces clone holding .dots-sync is disabled and removed, the plugin takes its place; a foreign clone stays"

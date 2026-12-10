@@ -124,7 +124,8 @@ omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots
 `omarchy plugin add` asks whether to enable the plugin; either answer works,
 `install.sh` enables it if it is not. Enabled, it takes the place of
 Omarchy's own workspace widget in the bar. Expect **one `sudo` password
-prompt** from `install.sh` (see "What the installer does" below).
+prompt** from `install.sh`, and **one question** before it changes Claude
+Code's settings (see "What the installer does" below).
 
 **Update:**
 
@@ -153,9 +154,25 @@ time.
 | 0 | Checks for `omarchy`, `hyprctl` and a running shell; installs missing `jq`, `util-linux` (`flock`), `iproute2` (`ss`) with `omarchy pkg add`; warns if Claude Code is older than 2.1.241; stops if the plugin folder from `omarchy plugin add` is missing | — | only `omarchy pkg add`, only for a missing package |
 | 1 | Installs the helper, its herdr support, the two sounds, the widget builder and the files it builds from | `/usr/local/bin/omarchy-agent-alert`, `/usr/local/bin/omarchy-workspace-dots-sync`, `/usr/local/share/omarchy-workspace-dots/{herdr.sh,sounds/,plugin/}` | yes, root-owned (see step 1 below) |
 | 2 | Swaps an old `<user>.workspaces` plugin of ours for this one, or enables this one; installs the two Omarchy hooks that rebuild the widget | `~/.config/omarchy/shell.json` (via `omarchy plugin`), `~/.config/omarchy/hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook` | no |
-| 3 | Merges ten hooks into Claude Code's settings, backup beside the real file | `~/.claude/settings.json` | no |
+| 3 | Asks, then merges ten hooks into Claude Code's settings, backup beside the real file | `~/.claude/settings.json` | no |
 | 4 | Resets the state file | `~/.local/state/omarchy/agent-alerts.json` | no |
 | 5 | Builds the widget, restarts the shell, checks its log | `~/.config/omarchy/plugins/dabu333.workspace-dots/build/` | no |
+
+**The question in step 3.** `~/.claude/settings.json` is yours, so the
+installer asks before it changes it. It says how many hooks it adds, for
+which events, that each runs `/usr/local/bin/omarchy-agent-alert`, that your
+other settings and hooks stay, and where the backup goes; then
+`Add the hooks? [y/N]`. Enter means no.
+
+- **y**: the hooks are merged in, after a backup.
+- **n**: `settings.json` is left exactly as it is (none is created if you
+  have none) and the rest is installed. Without the hooks there are no dots
+  and no sounds; the installer ends by printing the block to put under
+  `"hooks"` yourself. Or run `install.sh` again and answer y.
+- When the file already holds the hooks, nothing is asked.
+- `install.sh --yes` adds the hooks without asking. Without a terminal to ask
+  on (a script, a pipe) the installer stops before it changes anything,
+  unless `--yes` is given.
 
 **`sudo`** is used for exactly these: the five `install` commands of step 1
 (one password prompt), and `omarchy pkg add` in step 0 when a package is
@@ -548,7 +565,7 @@ and prints the first failing one otherwise. They test the checkout's helper;
 |---|---|---|---|
 | `node --test tests/agent-alerts.test.js` | the dot logic in `plugin/AgentAlerts.js`: state per workspace id in any monitor's block and on guest workspaces, severity, closed and half-created windows, acknowledgement, visible workspaces with a scratchpad, the state file and theme parsers | `node` | 0.1 s |
 | `tests/sync.sh` | `omarchy-workspace-dots-sync` against a scratch home: the patch fits the **installed** stock widget (red = upstream drift, before you notice it), a first build, no rebuild without a change, an upstream change elsewhere comes along, an upstream change at an anchor and a QML error after the restart both end on the stock widget with a notification | `patch`; fake `omarchy`/`notify-send`/`quickshell` | 1 s |
-| `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude`: backups next to the link target only when something changes (newest 2 kept), a foreign hook in a group of ours survives, the widget built into the plugin's `build/`, a refusal without the plugin folder, an old `<user>.workspaces` plugin swapped for this one | `jq`, `flock`, `patch` | 18 s |
+| `tests/install.sh` | `install.sh` / `uninstall.sh` against a scratch home with a symlinked `settings.json` and fake `sudo`/`omarchy`/`hyprctl`/`claude`: backups next to the link target only when something changes (newest 2 kept), the question before `settings.json` changes (n, Enter, y, `--yes`, no terminal), a foreign hook in a group of ours survives, the widget built into the plugin's `build/`, a refusal without the plugin folder, an old `<user>.workspaces` plugin swapped for this one | `jq`, `flock`, `patch`, `script` | 18 s |
 | `tests/helper.sh` | the helper's state machine with crafted hook payloads (batch race, subagents, fingerprints, `idle_prompt`, background tasks, prompts of background agents, Claude Code's own agents, compact, acknowledgement, window resolution with several windows and with an inherited `$HERDR_SOCKET_PATH` against a fake herdr, prune, fast path, which state changes ring which sound, silence in herdr, a detached player that holds neither the hook nor the lock, at most 9 programs started for a permission prompt, a 724 KB Write payload in under 3 s, the state file's mode 600, a notification type matched as one exact word, one record per claude process and `/clear` with background work, a busy lock waited for 5 s and then logged) | any terminal; `python3` for the herdr case (skipped without) | 29 s ¹ |
 | `tests/stress.sh` | three sessions × thirty events at once: never torn JSON, fast path counted, no temp files; prints the timing baseline | any terminal | 1 s |
 | `tests/replay.sh` | the helper replays 16 hook traces of real sessions (`tests/fixtures/`, Claude Code 2.1.284 and 2.1.336) and must hold five invariants after every event: no stale yellow, no false "finished", no lost yellow, no false white, one record per process | any terminal | 25 s |

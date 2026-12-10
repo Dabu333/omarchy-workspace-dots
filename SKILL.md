@@ -49,6 +49,11 @@ Workspace Dots is an Omarchy plugin (`manifest.json`, id
 `omarchy plugin add` clones it over HTTPS into
 `~/.config/omarchy/plugins/dabu333.workspace-dots`, so the code can be read
 before `install.sh` runs; `install.sh` refuses to run without that folder.
+Before it changes `~/.claude/settings.json`, `install.sh` says which hooks it
+adds and asks `Add the hooks? [y/N]` (Enter = no; "no" leaves the file alone,
+installs the rest and prints the block to paste). An agent has no terminal on
+stdin, and there the installer stops before any change: ask the user whether
+the hooks may be added, and on their yes run `install.sh --yes`.
 Update: `omarchy plugin update dabu333.workspace-dots`, then `install.sh`
 again (it refreshes the root-owned copies in `/usr/local`). An older install
 (plugin `<user>.workspaces` holding `.dots-sync`) is swapped for the new
