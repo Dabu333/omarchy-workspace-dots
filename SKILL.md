@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "Omarchy Workspace Dots" v1.4.0 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "Omarchy Workspace Dots" v1.5.0 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # Omarchy Workspace Dots — agent instructions
@@ -31,7 +31,9 @@ ten hook events in `hooks/claude-hooks.json` (`UserPromptSubmit`,
 `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`,
 `Notification`, `Stop`, `StopFailure`, `PostCompact`, `SessionEnd`; check
 with `grep -c PostToolUseFailure "$(readlink -f "$(command -v claude)")"` if
-in doubt), `patch`. Verified on Omarchy 4.5.0-3 / Hyprland 0.56.2 /
+in doubt), `patch`. Verified on Omarchy 4.6.0-1 / Hyprland 0.57.2 /
+Quickshell 0.3.2 / Claude Code 2.1.337, and installed by the README on a
+fresh Omarchy 4.6.1 (v1.5.0); on Omarchy 4.5.0-3 / Hyprland 0.56.2 /
 Quickshell 0.3.2 / Claude Code 2.1.336 with two monitors and herdr 0.9.5
 (v1.4.0); v1.3.0 on the same stack with Claude Code 2.1.319; v1.2.0 on
 Omarchy 4.0.4 / Quickshell 0.3.1 / Claude Code 2.1.288, with and without
