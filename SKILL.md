@@ -55,13 +55,17 @@ installs the rest and prints the block to paste). An agent has no terminal on
 stdin, and there the installer stops before any change: ask the user whether
 the hooks may be added, and on their yes run `install.sh --yes`.
 Update: `omarchy plugin update dabu333.workspace-dots`, then `install.sh`
-again (it refreshes the root-owned copies in `/usr/local`). An older install
+again (it rebuilds the widget and brings the hooks up to date; the helper
+runs from the plugin folder, so the update itself replaced it). Nothing is
+copied out of the plugin folder and `install.sh` uses no `sudo`; when an
+install up to v1.4.0 left root-owned copies in `/usr/local`, it prints the
+`sudo rm -rf …` command for the user to run. An older install
 (plugin `<user>.workspaces` holding `.dots-sync`) is swapped for the new
 plugin by `install.sh`, at the same place in the bar.
 
 If the user wants it done by hand, follow README "Install (A → Z)" exactly;
-the pieces are `bin/omarchy-agent-alert`, `assets/sounds/*.mp3` (into
-`/usr/local/share/omarchy-workspace-dots/sounds/`), the bar widget, and
+the pieces are `bin/omarchy-agent-alert` and `assets/sounds/*.mp3` (both
+used in place, in the plugin folder), the bar widget, and
 `hooks/claude-hooks.json` merged into `~/.claude/settings.json`. The bar
 widget is **generated**, never copied: `bin/omarchy-workspace-dots-sync`
 applies `plugin/workspaces-dots.patch` to the installed stock
@@ -124,10 +128,11 @@ records were keyed `sid@ws`; v1.1 keys by session id).
    Without `grim`/`magick`, seed a record from the user's terminal instead
    and look at the bar (`grim -g "$(hyprctl -j monitors | jq -r '.[] | select(.focused) | "\(.x),\(.y) 600x44"')" -s 3 /tmp/bar.png`, or ask):
    ```bash
-   echo '{"session_id":"test"}' | /usr/local/bin/omarchy-agent-alert running   # white dot on this workspace's pill
-   jq . ~/.local/state/omarchy/agent-alerts.json                                 # state running, win = this window's address, pid null
-   echo '{"session_id":"test"}' | /usr/local/bin/omarchy-agent-alert done       # green
-   echo '{"session_id":"test"}' | /usr/local/bin/omarchy-agent-alert clear
+   helper=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert
+   echo '{"session_id":"test"}' | $helper running   # white dot on this workspace's pill
+   jq . ~/.local/state/omarchy/agent-alerts.json     # state running, win = this window's address, pid null
+   echo '{"session_id":"test"}' | $helper done      # green
+   echo '{"session_id":"test"}' | $helper clear
    ```
    The helper resolves the window of whatever shell pipes into it, so this
    works from any terminal; a `pid: null` record is never pruned, hence the

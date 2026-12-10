@@ -281,12 +281,9 @@ walk_up() {
 }
 
 # herdr support lives in its own file, sourced only when herdr may be
-# involved (MAYBE_HERDR, see set_state): next to this script in a checkout
-# (lib/herdr.sh), in the root-owned share folder once installed.
-case $0 in
-/usr/local/bin/*) HERDR_LIB=/usr/local/share/omarchy-workspace-dots/herdr.sh ;;
-*) HERDR_LIB=${0%/*}/../lib/herdr.sh ;;
-esac
+# involved (MAYBE_HERDR, see set_state): lib/herdr.sh, next to this script's
+# folder in the plugin folder as in any checkout.
+HERDR_LIB=${0%/*}/../lib/herdr.sh
 MAYBE_HERDR=""
 
 # Sets RESOLVED_WS (one or more workspace ids, newline separated),
@@ -457,7 +454,7 @@ sound_on() { [ "$IN_HERDR" != 1 ] && [ "${AGENT_ALERT_SOUND:-}" != off ]; }
 # the file wins.
 # Test seams: AGENT_ALERT_SOUND_DIR holds the sounds, AGENT_ALERT_PLAYER
 # names one program to play them instead.
-SOUND_DIR="${AGENT_ALERT_SOUND_DIR:-/usr/local/share/omarchy-workspace-dots/sounds}"
+SOUND_DIR="${AGENT_ALERT_SOUND_DIR:-${0%/*}/../assets/sounds}"
 # shellcheck disable=SC2016 # $1 is the file, expanded by the player's bash
 PLAYERS='timeout 15 paplay "$1" ||
   timeout 15 pw-play "$1" ||

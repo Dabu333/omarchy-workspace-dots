@@ -24,7 +24,7 @@
 #       prompt turns it white; the turn ends green.
 #   (d) /exit: done before SessionEnd, record gone after it, no temp files.
 #
-#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/hooks.sh   # test the installed copy
+#   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/hooks.sh   # test the installed copy
 #   WSDOTS_MODEL=sonnet                                       # model for the session
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

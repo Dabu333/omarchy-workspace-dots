@@ -4,7 +4,7 @@
 # $WSDOTS_HELPER). Stops at the first that fails. About 75 s at load ~4.
 #
 #   tests/run-headless.sh
-#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/run-headless.sh   # the installed copy
+#   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/run-headless.sh   # the installed copy
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need node jq flock patch

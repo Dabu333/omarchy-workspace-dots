@@ -12,8 +12,6 @@ plugins="$HOME/.config/omarchy/plugins"
 old_plugin_id="${USER:-$(id -un)}.workspaces"
 settings="$HOME/.claude/settings.json"
 ts=$(date +%s)
-# What the bar plugin is built from (see bin/omarchy-workspace-dots-sync).
-plugin_files=(AgentAlerts.js AgentAlertState.qml AgentDot.qml workspaces-dots.patch)
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -72,14 +70,21 @@ if [ ${#missing[@]} -gt 0 ]; then
   omarchy pkg add "${missing[@]}" || fail "could not install: ${missing[*]}"
 fi
 
-# The bar plugin itself comes from `omarchy plugin add`, which clones this repo
-# into ~/.config/omarchy/plugins/<id>; this installer only builds it and wires
-# up the rest.
+# The plugin comes from `omarchy plugin add`, which clones this repo into
+# ~/.config/omarchy/plugins/<id>. Everything runs from that folder (helper,
+# sounds, widget builder); this installer builds the widget and wires up the
+# hooks. It copies nothing out of the folder and needs no sudo.
 plugin_id=$(jq -r .id "$here/manifest.json") || fail "cannot read the plugin id from $here/manifest.json"
 plugin_root="$plugins/$plugin_id"
 plugin_dir="$plugin_root/build"
 [ -f "$plugin_root/manifest.json" ] ||
   fail "the plugin $plugin_id is not installed; run 'omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots' first, then this installer from $plugin_root"
+# The hooks call the helper in the plugin folder, so that folder is what gets
+# installed: a copy of this installer elsewhere would wire up other files.
+[ "$(readlink -f "$here")" = "$(readlink -f "$plugin_root")" ] ||
+  fail "run the installer of the installed plugin: $plugin_root/install.sh (this one is in $here)"
+helper="$plugin_root/bin/omarchy-agent-alert"
+[ -x "$helper" ] || fail "$helper is missing or not executable; run 'omarchy plugin update $plugin_id'"
 
 # The hook set relies on PermissionRequest / StopFailure / PostCompact, which
 # exist from Claude Code 2.1.241. An older Claude Code installs fine but would
@@ -92,26 +97,16 @@ elif [ "$(printf '%s\n' "$claude_min" "$claude_ver" | sort -V | head -n1)" != "$
   warn "Claude Code $claude_ver is older than $claude_min: PermissionRequest/StopFailure/PostCompact hooks will not fire (no yellow/red dots) until you update it"
 fi
 
-# --- 1. helper --------------------------------------------------------------
-# Root-owned so no process running as the user can rewrite a script that every
-# Claude Code hook executes (hardening ticket 06). Needs sudo once per install.
-say "Installing /usr/local/bin/omarchy-agent-alert (root-owned; sudo)"
-sudo install -o root -g root -m 755 "$here/bin/omarchy-agent-alert" /usr/local/bin/omarchy-agent-alert
-# Its herdr support, sourced only for sessions that may run in herdr.
-sudo install -D -o root -g root -m 644 "$here/lib/herdr.sh" /usr/local/share/omarchy-workspace-dots/herdr.sh
-# Older installs put a user-writable copy in ~/.local/bin; remove it and its backups.
+# --- 1. leftovers of older installs ------------------------------------------
+# Up to v1.4.0 the helper, the builder and the sounds were root-owned copies in
+# /usr/local, and before that the helper lay in ~/.local/bin. Nothing uses them
+# once the hooks point at the plugin folder (step 3). Removing the root-owned
+# ones takes sudo, which this installer does not use: name the command.
 rm -f "$HOME/.local/bin/omarchy-agent-alert" "$HOME/.local/bin/omarchy-agent-alert.bak."*
-# herdr's two sounds, which the helper plays; root-owned like the helper.
-sounds=/usr/local/share/omarchy-workspace-dots/sounds
-say "Installing $sounds (root-owned; sudo)"
-sudo install -D -o root -g root -m 644 -t "$sounds" "$here/assets/sounds/done.mp3" "$here/assets/sounds/request.mp3"
-# The widget builder and what it builds from, root-owned like the helper, so
-# the Omarchy hooks rebuild from sources no user process can rewrite. The bar
-# itself loads the user-owned copies the builder writes into $plugin_dir.
-share=/usr/local/share/omarchy-workspace-dots
-say "Installing /usr/local/bin/omarchy-workspace-dots-sync and $share/plugin (root-owned; sudo)"
-sudo install -o root -g root -m 755 "$here/bin/omarchy-workspace-dots-sync" /usr/local/bin/omarchy-workspace-dots-sync
-sudo install -D -o root -g root -m 644 -t "$share/plugin" "${plugin_files[@]/#/$here/plugin/}"
+old_root=()
+for f in /usr/local/bin/omarchy-agent-alert /usr/local/bin/omarchy-workspace-dots-sync /usr/local/share/omarchy-workspace-dots; do
+  [ ! -e "$f" ] || old_root+=("$f")
+done
 
 # --- 2. bar plugin ----------------------------------------------------------
 # The plugin's committed Workspaces.qml only loads build/Workspaces.qml, which
@@ -174,7 +169,7 @@ confirm_hooks() {
 
 Dots and sounds need $(jq '[.[][].hooks[]] | length' "$here/hooks/claude-hooks.json") hooks in $settings, one for each of these Claude Code events:
   $(jq -r 'keys_unsorted | join(", ")' "$here/hooks/claude-hooks.json")
-Each one runs /usr/local/bin/omarchy-agent-alert, which sets the dot of that session's workspace.
+Each one runs $helper, which sets the dot of that session's workspace.
 Your other settings and hooks stay as they are.
 ASK
   if [ -f "$target" ]; then echo "A backup is written first: $target.bak.$ts"; fi
@@ -226,14 +221,12 @@ mkdir -p "$state_dir"
 ) 9>"$lock"
 
 # --- 5. build the widget, restart the shell, check it loaded ----------------
-# Run from this checkout (same files as the copies installed in step 1), so
-# the result does not depend on sudo having worked.
 say "Building $plugin_dir/Workspaces.qml and restarting the Omarchy shell"
 sync_rc=0
-WSDOTS_SHARE="$here" "$here/bin/omarchy-workspace-dots-sync" --force || sync_rc=$?
+"$plugin_root/bin/omarchy-workspace-dots-sync" --force || sync_rc=$?
 case $sync_rc in
 0) ;;
-3) warn "the dots patch does not fit this Omarchy's workspace widget; the bar runs the stock widget without dots (details: omarchy-workspace-dots-sync --check)" ;;
+3) warn "the dots patch does not fit this Omarchy's workspace widget; the bar runs the stock widget without dots (details: $plugin_root/bin/omarchy-workspace-dots-sync --check)" ;;
 *) fail "could not build the workspace widget (omarchy-workspace-dots-sync exit $sync_rc)" ;;
 esac
 
@@ -241,13 +234,17 @@ if [ "$hooks_added" = 1 ]; then hooks_line=$settings; else hooks_line="not added
 cat <<DONE
 
 Installed Omarchy Workspace Dots v1.4.0.
-  helper : /usr/local/bin/omarchy-agent-alert, herdr support in /usr/local/share/omarchy-workspace-dots/herdr.sh (root-owned)
-  sounds : $sounds (root-owned)
-  plugin : $plugin_root  (id $plugin_id; widget built into build/ from the stock widget + workspaces-dots.patch)
-  sync   : /usr/local/bin/omarchy-workspace-dots-sync, run by $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook
+  plugin : $plugin_root  (id $plugin_id; helper, sounds and widget builder run from here)
+  widget : $plugin_dir  (built from the stock widget + workspaces-dots.patch)
+  sync   : $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook  (rebuild the widget after an Omarchy update)
   hooks  : $hooks_line
   state  : $state   (reset; live sessions repopulate it on their next event)
 DONE
+
+if [ ${#old_root[@]} -gt 0 ]; then
+  warn "an older install left root-owned files that are no longer used. Remove them with:
+  sudo rm -rf ${old_root[*]}"
+fi
 
 if [ "$hooks_added" = 0 ]; then
   cat <<NOHOOKS

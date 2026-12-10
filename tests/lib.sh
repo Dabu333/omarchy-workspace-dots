@@ -2,7 +2,7 @@
 # Shared helpers for the omarchy-workspace-dots test scripts. Source it.
 #
 #   WSDOTS_HELPER   helper under test (default: this checkout's bin/omarchy-agent-alert;
-#                   /usr/local/bin/omarchy-agent-alert tests the installed one)
+#                   the one in ~/.config/omarchy/plugins/dabu333.workspace-dots/bin tests the installed one)
 #   XDG_STATE_HOME  where the helper writes agent-alerts.json (leave unset to
 #                   test against the real bar)
 #

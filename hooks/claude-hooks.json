@@ -4,7 +4,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert running || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert running || true",
           "timeout": 10
         }
       ]
@@ -15,7 +15,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert running || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert running || true",
           "timeout": 10
         }
       ]
@@ -26,7 +26,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert running || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert running || true",
           "timeout": 10
         }
       ]
@@ -37,7 +37,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert running || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert running || true",
           "timeout": 10
         }
       ]
@@ -48,7 +48,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert input || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert input || true",
           "timeout": 10
         }
       ]
@@ -60,7 +60,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert input || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert input || true",
           "timeout": 10
         }
       ]
@@ -71,7 +71,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert done || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert done || true",
           "timeout": 10
         }
       ]
@@ -82,7 +82,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert error || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert error || true",
           "timeout": 10
         }
       ]
@@ -93,7 +93,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert running || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert running || true",
           "timeout": 10
         }
       ]
@@ -104,7 +104,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert clear || true",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert clear || true",
           "timeout": 10
         }
       ]

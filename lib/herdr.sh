@@ -1,8 +1,8 @@
 # lib/herdr.sh — herdr support for omarchy-agent-alert. Sourced by the helper
 # only when herdr may be involved (a "herdr" ancestor, or $HERDR_SOCKET_PATH
 # set); a session without herdr never reads this file. Uses the helper's
-# walk_up and its WALK_* results. Installed root-owned, as the helper is, to
-# /usr/local/share/omarchy-workspace-dots/herdr.sh.
+# walk_up and its WALK_* results. The helper finds it relative to itself
+# (../lib/herdr.sh).
 #
 # herdr is a client/server multiplexer: every pane is a child of "herdr
 # server", which itself is a child of whichever terminal first launched it.

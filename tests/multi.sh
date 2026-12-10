@@ -23,7 +23,7 @@
 #       nor swallows anything.
 # Exit 0 when everything holds, 1 with the failing assertion printed.
 #
-#   WSDOTS_HELPER=/usr/local/bin/omarchy-agent-alert tests/multi.sh   # test the installed copy
+#   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/multi.sh   # test the installed copy
 #
 # The bar itself calls the *installed* helper to delete acknowledged records;
 # when that differs from WSDOTS_HELPER the file-level assertions are skipped.
@@ -39,11 +39,11 @@ SIDS="$A $B $C $D $S1 $S2 $S3"
 [ -x "$WSDOTS_HELPER" ] || fail "helper not found: $WSDOTS_HELPER"
 pgrep -x quickshell >/dev/null || fail "the Omarchy shell (quickshell) is not running"
 fullscreen_active && fail "cannot assert: a fullscreen window hides the bar"
-INSTALLED=/usr/local/bin/omarchy-agent-alert
+INSTALLED="$HOME/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert"
 FILE_CHECKS=1
 if ! cmp -s "$WSDOTS_HELPER" "$INSTALLED"; then
   FILE_CHECKS=0
-  note "installed helper differs from $WSDOTS_HELPER: the bar's own clear goes to the old one; file-level checks skipped (run ./install.sh)"
+  note "installed helper differs from $WSDOTS_HELPER: the bar's own clear goes to the old one; file-level checks skipped (update the plugin folder)"
 fi
 
 F=$(focused_ws)
