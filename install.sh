@@ -1,5 +1,7 @@
 #!/bin/bash
 # Omarchy Workspace Dots — installer. Idempotent; safe to re-run.
+# Asks before it changes settings.json (--yes answers yes; "no" leaves the
+# file alone and installs the rest).
 # settings.json is backed up as <file>.bak.<epoch> next to the file it
 # resolves to, only when the merge changes it; the newest two are kept.
 set -euo pipefail
@@ -24,20 +26,6 @@ backup_settings() { # backup_settings <target>
   cp "$1" "$1.bak.$ts" && chmod 600 "$1.bak.$ts"
   printf '%s\n' "$1".bak.* | sort -V | head -n -2 | while IFS= read -r f; do rm -f -- "$f"; done
 }
-# Write <tmp> over <target> only when it means something else; else keep the
-# file as it is (formatting included) and only make it private.
-replace_settings() { # replace_settings <tmp> <target>
-  if [ "$(jq -cS . "$1")" = "$(jq -cS . "$2")" ]; then
-    rm -f "$1"
-    chmod 600 "$2"
-    say "$settings already holds this; left as it is"
-    return 0
-  fi
-  backup_settings "$2"
-  chmod 600 "$1"   # the file holds hook commands: keep it private, as Claude Code does
-  mv -f "$1" "$2"
-  say "backup: $2.bak.$ts"
-}
 # Before v1.4 the backup was a plain copy beside the link, outside the
 # encrypted drive. Name such copies; they are the user's to delete.
 legacy_backups() {
@@ -48,7 +36,25 @@ legacy_backups() {
 $old"
 }
 
+assume_yes=0
+for arg in "$@"; do
+  case $arg in
+  --yes|-y) assume_yes=1 ;;
+  -h|--help)
+    cat <<USAGE
+Usage: install.sh [--yes]
+  --yes, -y   add the Claude Code hooks to $settings without asking
+USAGE
+    exit 0 ;;
+  *) fail "unknown option: $arg (see install.sh --help)" ;;
+  esac
+done
+
 # --- 0. preflight -----------------------------------------------------------
+# Step 3 asks before it changes settings.json. With nobody to ask, stop here,
+# before anything is installed.
+[ "$assume_yes" = 1 ] || [ -t 0 ] ||
+  fail "no terminal to ask on before changing $settings; run 'install.sh --yes' to add the Claude Code hooks without being asked"
 for c in omarchy hyprctl; do
   command -v "$c" >/dev/null 2>&1 || fail "missing '$c' — is this Omarchy?"
 done
@@ -136,19 +142,18 @@ for event in post-update post-boot; do
 done
 
 # --- 3. Claude Code hooks ---------------------------------------------------
-say "Merging hooks into $settings"
-mkdir -p "$(dirname "$settings")"
-[ -f "$settings" ] || { echo '{}' > "$settings"; chmod 600 "$settings"; }
+# settings.json is the user's: work out what the merge would write, and when
+# that differs from what is there, say what is added and ask first.
+say "Checking the Claude Code hooks in $settings"
 legacy_backups
 # settings.json may be a symlink (e.g. into an encrypted drive shared between
-# machines): write to the file it points at, so the link survives, and build
-# the new file next to it so the final mv is an atomic rename.
-target=$(readlink -f "$settings")
-tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
+# machines): write to the file it points at, so the link survives.
+target=$(readlink -f "$settings" 2>/dev/null) || target=$settings
 # Strip every hook group of ours (any command mentioning omarchy-agent-alert)
 # from every event, then append the current set. An upgrade therefore never
 # keeps a stale event wiring; hooks that are not ours are left untouched.
-jq --slurpfile ours "$here/hooks/claude-hooks.json" '
+merge_hooks() { # merge_hooks < settings  > settings with our hooks
+  jq --slurpfile ours "$here/hooks/claude-hooks.json" '
   def ours: .command | tostring | test("omarchy-agent-alert");
   # Our hooks out of every group, a group that held only ours out of every
   # event, an event left empty out of .hooks; a foreign hook that shares a
@@ -160,11 +165,44 @@ jq --slurpfile ours "$here/hooks/claude-hooks.json" '
     | with_entries(select(.value | length > 0));
   .hooks = (
     ((.hooks // {}) | strip_ours) as $cur
-    | reduce ($ours[0] | to_entries[]) as $e ($cur; .[$e.key] = ((.[$e.key] // []) + $e.value)))' "$target" > "$tmp" ||
-  { rm -f "$tmp"; fail "could not merge hooks; settings.json untouched"; }
-jq -e . "$tmp" >/dev/null ||
-  { rm -f "$tmp"; fail "generated settings.json is not valid JSON; settings.json untouched"; }
-replace_settings "$tmp" "$target"
+    | reduce ($ours[0] | to_entries[]) as $e ($cur; .[$e.key] = ((.[$e.key] // []) + $e.value)))'
+}
+# Say what would be added and ask; Enter means no. --yes answers for the user.
+confirm_hooks() {
+  local answer
+  cat <<ASK
+
+Dots and sounds need $(jq '[.[][].hooks[]] | length' "$here/hooks/claude-hooks.json") hooks in $settings, one for each of these Claude Code events:
+  $(jq -r 'keys_unsorted | join(", ")' "$here/hooks/claude-hooks.json")
+Each one runs /usr/local/bin/omarchy-agent-alert, which sets the dot of that session's workspace.
+Your other settings and hooks stay as they are.
+ASK
+  if [ -f "$target" ]; then echo "A backup is written first: $target.bak.$ts"; fi
+  if [ "$assume_yes" = 1 ]; then echo "Adding the hooks (--yes)."; return 0; fi
+  read -r -p "Add the hooks? [y/N] " answer || answer=
+  case $answer in y|Y|yes|Yes|YES) return 0 ;; *) return 1 ;; esac
+}
+if [ -f "$target" ]; then merged=$(merge_hooks <"$target"); else merged=$(merge_hooks <<<'{}'); fi ||
+  fail "could not merge hooks; settings.json untouched"
+jq -e . <<<"$merged" >/dev/null || fail "generated settings.json is not valid JSON; settings.json untouched"
+hooks_added=1
+if [ -f "$target" ] && [ "$(jq -cS . <<<"$merged")" = "$(jq -cS . "$target")" ]; then
+  # Nothing to add: keep the file as it is (formatting included).
+  chmod 600 "$target"
+  say "$settings already holds the hooks; left as it is"
+elif confirm_hooks; then
+  # Build the new file next to the target so the final mv is an atomic rename.
+  mkdir -p "$(dirname "$settings")"
+  tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
+  printf '%s\n' "$merged" >"$tmp"
+  chmod 600 "$tmp"   # the file holds hook commands: keep it private, as Claude Code does
+  if [ -f "$target" ]; then backup_settings "$target"; say "backup: $target.bak.$ts"; fi
+  mv -f "$tmp" "$target"
+  say "Added the hooks to $settings"
+else
+  hooks_added=0
+  say "Left $settings as it is"
+fi
 
 # --- 4. state + reload ------------------------------------------------------
 # The state file format changed in v1.1 (records are per session, not per
@@ -199,6 +237,7 @@ case $sync_rc in
 *) fail "could not build the workspace widget (omarchy-workspace-dots-sync exit $sync_rc)" ;;
 esac
 
+if [ "$hooks_added" = 1 ]; then hooks_line=$settings; else hooks_line="not added to $settings (see below)"; fi
 cat <<DONE
 
 Installed Omarchy Workspace Dots v1.4.0.
@@ -206,8 +245,22 @@ Installed Omarchy Workspace Dots v1.4.0.
   sounds : $sounds (root-owned)
   plugin : $plugin_root  (id $plugin_id; widget built into build/ from the stock widget + workspaces-dots.patch)
   sync   : /usr/local/bin/omarchy-workspace-dots-sync, run by $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook
-  hooks  : $settings
+  hooks  : $hooks_line
   state  : $state   (reset; live sessions repopulate it on their next event)
+DONE
+
+if [ "$hooks_added" = 0 ]; then
+  cat <<NOHOOKS
+
+Dots and sounds need these hooks, and you chose not to add them. To add them
+later, put this under "hooks" in $settings, or re-run install.sh and answer y:
+
+$(cat "$here/hooks/claude-hooks.json")
+NOHOOKS
+  exit 0
+fi
+
+cat <<DONE
 
 Claude Code sessions that were already running pick the hooks up via the
 settings watcher; if unsure, run /hooks inside them or restart them.
