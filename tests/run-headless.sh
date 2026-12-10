@@ -13,7 +13,7 @@ cd "$WSDOTS_TESTS_DIR/.." || exit 1
 echo "helper under test: $WSDOTS_HELPER"
 # For developers only: installing and using the plugin never needs shellcheck.
 if command -v shellcheck >/dev/null; then
-  shellcheck bin/omarchy-agent-alert bin/omarchy-workspace-dots-sync hooks/omarchy-workspace-dots.hook install.sh uninstall.sh lib/herdr.sh tests/*.sh || fail shellcheck
+  shellcheck bin/omarchy-agent-alert bin/omarchy-workspace-dots-sync hooks/omarchy-workspace-dots.hook install.sh uninstall.sh lib/herdr.sh lib/install-common.sh tests/*.sh || fail shellcheck
   ok shellcheck
 else
   note "shellcheck is not installed: skipped"
