@@ -1,6 +1,14 @@
 # Changelog
 
-- **v1.5.2** (this): housekeeping, nothing changes in the bar. The README
+- **v1.6.0** (this): the plugin is now called ai_dots, because a plugin
+  named "Workspace Dots" is already listed on the Omarchy plugin
+  marketplace. The plugin id `dabu333.workspace-dots`, the repository and
+  the file names stay, so an installed copy updates as before. The manifest
+  carries the text for the marketplace listing, and the README starts with
+  "Why ai_dots". `plugin/AgentAlertState.qml` reads the shell's colours as
+  `Commons.Color`, because Qt 6.12 ships a `Color` type of its own. The
+  dots behave as before.
+- **v1.5.2**: housekeeping, nothing changes in the bar. The README
   is cut to what a user needs; the installer's details, the design notes and
   the test notes moved to `docs/`, the version history to this file.
   `install.sh` and `uninstall.sh` share their common functions in
@@ -73,6 +81,9 @@ git clone -b v1.0 https://github.com/Dabu333/omarchy-workspace-dots.git ~/.local
 
 ## Verified on
 
+- **v1.6.0**: `tests/run-headless.sh` (installer included) and
+  `omarchy plugin validate .` on Omarchy 4.6.1-1 / Hyprland 0.57.2 /
+  Quickshell 0.3.2 / Claude Code 2.1.341.
 - **v1.5.2**: the widget, the helper and the hooks differ from v1.5.1 only in
   comments; `tests/run-headless.sh` (installer included) on Omarchy 4.6.1-1 /
   Claude Code 2.1.341.

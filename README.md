@@ -36,8 +36,8 @@ play a sound (see Sound).
 
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
-v1.5.2 is v1.5.1 with a shorter README and a tidier installer; what runs in
-the bar is unchanged. v1.5.1 was built and verified on **Omarchy 4.6.0-1 /
+v1.6.0 is v1.5.2 under its new name, ai_dots; the dots behave as before.
+v1.5.2 is v1.5.1 with a shorter README and a tidier installer. v1.5.1 was built and verified on **Omarchy 4.6.0-1 /
 Hyprland 0.57.2 / Quickshell 0.3.2 / Claude Code 2.1.337**, terminal `foot`.
 v1.5.0 was verified on the same stack and installed by this README alone on
 a fresh Omarchy 4.6.1 in a virtual machine. What changed in

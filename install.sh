@@ -209,7 +209,7 @@ esac
 if [ "$hooks_added" = 1 ]; then hooks_line=$settings; else hooks_line="not added to $settings (see below)"; fi
 cat <<DONE
 
-Installed ai_dots v1.5.2.
+Installed ai_dots v1.6.0.
   plugin : $plugin_root  (id $plugin_id; helper, sounds and widget builder run from here)
   widget : $plugin_dir  (built from the stock widget + workspaces-dots.patch)
   sync   : $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook  (rebuild the widget after an Omarchy update)
