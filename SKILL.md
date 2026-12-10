@@ -65,7 +65,7 @@ install up to v1.4.0 left root-owned copies in `/usr/local`, it prints the
 (plugin `<user>.workspaces` holding `.dots-sync`) is swapped for the new
 plugin by `install.sh`, at the same place in the bar.
 
-If the user wants it done by hand, follow README "Install (A → Z)" exactly;
+If the user wants it done by hand, follow `docs/install.md` exactly;
 the pieces are `bin/omarchy-agent-alert` and `assets/sounds/*.mp3` (both
 used in place, in the plugin folder), the bar widget, and
 `hooks/claude-hooks.json` merged into `~/.claude/settings.json`. The bar
@@ -347,5 +347,5 @@ Omarchy hooks, state file, temp files, lock), then
 `omarchy plugin remove dabu333.workspace-dots` for the folder. By hand:
 `omarchy plugin disable dabu333.workspace-dots` (the stock widget comes back
 in its place), delete the `hooks` entries containing `omarchy-agent-alert`
-from `~/.claude/settings.json`. To fall back to v1.0, see README "Versions"
+from `~/.claude/settings.json`. To fall back to v1.0, see `CHANGELOG.md`
 (v1.0 does not read v1.1 records).
