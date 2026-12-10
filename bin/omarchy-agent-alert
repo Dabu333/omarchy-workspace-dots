@@ -389,7 +389,7 @@ mutate() {
   exec 9>"$LOCK" 2>/dev/null || { drop "cannot open lock $LOCK"; return 0; }
   # A hook has 10 s in total; one read-modify-write takes well under 100 ms.
   # Nine background agents writing at once lost a SessionEnd behind a 1 s
-  # wait (issue #14); 5 s leaves the other half of the budget for the rest.
+  # wait; 5 s leaves the other half of the budget for the rest.
   flock -w 5 9 2>/dev/null || { drop "lock busy for 5 s"; return 0; }
 
   # One jq tells whether the file holds state documents only ("ok" per

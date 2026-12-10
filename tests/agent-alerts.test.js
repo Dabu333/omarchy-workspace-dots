@@ -136,7 +136,7 @@ test("leftScreen lists the workspaces that were visible and are not any more", (
   assert.deepEqual(A.leftScreen([1, 12], [12, 1]), [])
 })
 
-test("a running record without a hook event for 60 min shows as done (owner's D2, issue #14)", () => {
+test("a running record without a hook event for 60 min shows as done", () => {
   const T = 1_000_000
   const sessions = { s: { state: "running", at: T, win: ["aa"] } }
   const tops = [win("aa", 3)]

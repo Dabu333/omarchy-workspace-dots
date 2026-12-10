@@ -22,7 +22,7 @@ installs none of it.
 - **B — no false "finished":** a subagent runs (`SubagentStart` with an `agent_type`, no
   `SubagentStop` and no `<task-notification>` naming its id yet) → the record is neither `done`
   nor gone. An agent stopped from `/tasks` ends only by that notification. This encodes the
-  owner's decision D1 = (a) of Report 2. Background shells count as work too (D2 = yes), but B
+  owner's decision: a running subagent keeps the dot on running. Background shells count as work too, but B
   does not track them: a shell stopped from `/tasks` fires no hook, so a trace cannot show when
   it ends. `tests/helper.sh` §9b covers shells.
 - **C — no lost yellow:** a prompt is pending → the record is `input`.
@@ -32,7 +32,7 @@ installs none of it.
   while no subagent runs (as in B) and no prompt is pending. Claude Code's own agents (an
   `agent_id`, no `agent_type`: the prompt suggestion) are not work. After an Esc that ended the
   main turn, D waits for `idle_prompt`, as the helper must.
-- **E — one record per process** (added by issue #14): every event of a trace comes from one
+- **E — one record per process** (added with the stuck-white-dot fix, v1.4.0): every event of a trace comes from one
   claude process (the helper sees it as `AGENT_ALERT_CLAUDE_PID`), and a process is in one
   session at a time, so the state never holds two records. Where the event's session id has no
   record, A–D read the process's one record: right after `/clear` the dot still shows the old
@@ -79,9 +79,9 @@ were filled in, and the B < 1 s of `bg-deny-2.jsonl` and `bg-deny-nosuggest.json
 and 19ffdf4 was added (their first `Stop` writes `done` while B runs; the summary line rounds
 it to `B=0`).
 
-### Added for issue #14 (2026-12-03, Claude Code 2.1.336, sonnet)
+### Added for the stuck-white-dot fix (2026-12-03, Claude Code 2.1.336, sonnet)
 
-| Fixture | Scenario | fd003f6 (v1.3.0) | issue #14 fix |
+| Fixture | Scenario | fd003f6 (v1.3.0) | stuck-white-dot fix (v1.4.0) |
 |---|---|---|---|
 | `clear-with-bg.jsonl` | `capture.sh bg-clear`: one background agent (5 × `sleep 8`), `/clear` while it runs; `SessionEnd` fires with `reason: "clear"`, the agent's later events carry the new session id | RED B 6 s | GREEN |
 | `clear-with-bg-lost-end.jsonl` | the same trace without the `/clear` `SessionEnd` line: a lost write (lock busy, hook killed), as seen live on 2026-12-03 with 9 agents | RED E 45 s | GREEN |

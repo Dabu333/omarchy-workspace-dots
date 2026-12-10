@@ -684,7 +684,7 @@ ok "  in $ms ms"
   fail "the state file is mode $(stat -c %a "$WSDOTS_STATE") after a write under umask 022; 600 expected"
 ok "the state file stays mode 600"
 
-# 18. one record per claude process (issue #14, bug B). /clear, /resume or a
+# 18. one record per claude process. /clear, /resume or a
 # continued session switch the session id inside the same process; the old
 # record must not outlive the switch, whether SessionEnd came or not. And
 # /clear carries running background tasks over: the old record keeps the dot
@@ -718,7 +718,7 @@ has_record "$S" && fail "/clear without background tasks kept the record"
 ok "/clear without background tasks removes the record"
 
 # 19. a busy lock is waited for up to 5 s, then the drop is logged, never
-# silent (issue #14, review F3: a 1 s wait lost a SessionEnd)
+# silent (a 1 s wait lost a SessionEnd)
 reset
 # A runtime dir of its own: the real lock stays free for live sessions.
 RUN19=$(mktemp -d)
@@ -747,7 +747,7 @@ rm -rf "$ALOG" "$RUN19"
 
 # 20. REFRESH stays under the bar's 60 min running ceiling: an identical
 # event on a record 1100 s old leaves the file alone, on one 1300 s old it
-# moves at to now (D2 of issue #14: 60 min; REFRESH 20 min)
+# moves at to now (running ceiling 60 min; REFRESH 20 min)
 reset
 hook running "$(ev UserPromptSubmit)"
 age "$S" 1100
@@ -759,7 +759,7 @@ hook running "$(ev PreToolUse "$Z")"
 [ $(( $(date +%s) - $(jq -r .at <<<"$(record "$S")") )) -le 2 ] || fail "an identical event 1300 s after the last write left at: $(record "$S")"
 ok "an identical event refreshes at after 20 min, not before"
 
-# 20. the window is resolved once per claude process (issue #14, step 5): a
+# 20. the window is resolved once per claude process: a
 # later write of the same process keeps its record's ws and win without
 # asking the compositor, across /clear too; a session that may be in herdr,
 # another process, or a record older than the process resolve anew.

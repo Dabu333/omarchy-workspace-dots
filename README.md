@@ -29,7 +29,7 @@ shows its own block of workspaces, the second monitor's 11–20 as pills
 1–10) and with the `herdr` multiplexer (herdr 0.9.5). v1.3.0 was built and
 verified on the same stack with Claude Code 2.1.319. v1.2.0 was built and verified on Omarchy 4.0.4 / Hyprland 0.56.2 /
 Quickshell 0.3.1 / Claude Code 2.1.288, with and without the `herdr`
-multiplexer (herdr 0.8.2); it does not work on Omarchy 4.5 (issue #12). v1.1.1 was built and verified on the same stack
+multiplexer (herdr 0.8.2); it does not work on Omarchy 4.5. v1.1.1 was built and verified on the same stack
 with Claude Code 2.1.284; v1.1 on Omarchy 4.0.2 / Claude Code 2.1.258, v1.0
 on Omarchy 4.0.0.alpha / Claude Code 2.1.241.
 
@@ -564,7 +564,7 @@ and is not reused). Under `herdr` it walks every time. Two traps:
 | Widget edited but unchanged | Saving under `~/.config/omarchy/plugins/` logs a reload but the bar keeps the old code: `omarchy restart shell`. |
 | `omarchy plugin update` refuses (local edits, diverged, or a tag checked out) | `git -C ~/.config/omarchy/plugins/dabu333.workspace-dots status`; `checkout main`, stash or `reset --hard origin/main` there, then update again. `build/` is git-ignored and never the cause. |
 | Notification "Workspace dots are off" | An Omarchy update changed the stock workspace widget at one of the patch's two anchors, or the patched widget failed to load; the bar runs the stock widget without dots. `~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-workspace-dots-sync --check` shows the hunk that no longer fits. Fix: update the plugin (`omarchy plugin update dabu333.workspace-dots`, then re-run `install.sh`); as a developer, regenerate `plugin/workspaces-dots.patch` against the new stock file, run `tests/sync.sh`, refresh `tests/fixtures/stock-Workspaces-4.5.0.qml`. |
-| Every pill grey, no workspace marked, no dots (Omarchy ≥ 4.5 with v1.2.0 or older) | v1.2.0 kept a full copy of the Omarchy 4.0.1 widget, which knows only workspaces 1–10 (issue #12). Update to v1.3.0 or newer (see Install). |
+| Every pill grey, no workspace marked, no dots (Omarchy ≥ 4.5 with v1.2.0 or older) | v1.2.0 kept a full copy of the Omarchy 4.0.1 widget, which knows only workspaces 1–10. Update to v1.3.0 or newer (see Install). |
 | Installer warns about the Claude Code version | `PermissionRequest` / `StopFailure` / `PostCompact` / `PostToolUseFailure` need Claude Code ≥ 2.1.241; older versions never light yellow or red. Update Claude Code, the hooks are already in place. |
 
 ## Tests
@@ -622,7 +622,7 @@ scenario and which commit made it pass.
   question); on "no" it leaves the file alone and prints the block to paste.
   `uninstall.sh` needs no `sudo` either. An older install is moved over by
   the same two commands. New: "Feedback welcome" and issue templates.
-- **v1.4.0**: no more dots stuck on white (issue #14). One record
+- **v1.4.0**: no more dots stuck on white. One record
   per claude process: `/clear` replaces the old session's record instead of
   leaving an orphan. A session with no hook event for 60 minutes shows green.
   The helper waits up to 5 s for the lock instead of 1 s and logs every write
@@ -632,7 +632,7 @@ scenario and which commit made it pass.
   The bar starts the helper with `Quickshell.execDetached`, and the patch to
   the stock widget is two one-line insertions.
 - **v1.3.0**: works on Omarchy 4.5, where every monitor has its own
-  block of ten workspaces (issue #12). The plugin no longer keeps a copy of
+  block of ten workspaces. The plugin no longer keeps a copy of
   the stock widget: `omarchy-workspace-dots-sync` builds it from the
   installed one plus `plugin/workspaces-dots.patch`, after every `omarchy
   update` and at every login, and falls back to the stock widget with a
