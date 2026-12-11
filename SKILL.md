@@ -1,9 +1,9 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "Omarchy Workspace Dots" v1.5.2 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "ai_dots" v1.6.0 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
-# Omarchy Workspace Dots — agent instructions
+# ai_dots — agent instructions
 
 You are installing a known-good, already-verified feature. **Do not redesign
 it.** Copy the files, run the installer, run the tests, verify with the user.
@@ -46,7 +46,7 @@ omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots
 ~/.config/omarchy/plugins/dabu333.workspace-dots/install.sh
 ```
 
-Workspace Dots is an Omarchy plugin (`manifest.json`, id
+ai_dots is an Omarchy plugin (`manifest.json`, id
 `dabu333.workspace-dots`, `omarchy.clonedFrom: "omarchy.workspaces"`).
 `omarchy plugin add` clones it over HTTPS into
 `~/.config/omarchy/plugins/dabu333.workspace-dots`, so the code can be read

@@ -2,7 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
-import qs.Commons
+import qs.Commons as Commons
 import "AgentAlerts.js" as AgentAlerts
 
 // The Claude Code state of every workspace, for the workspace widget's pills.
@@ -42,9 +42,9 @@ Item {
 
   function colorFor(state) {
     if (state === "input") return root.yellow
-    if (state === "error") return root.bar ? root.bar.urgent : Color.urgent
+    if (state === "error") return root.bar ? root.bar.urgent : Commons.Color.urgent
     if (state === "done") return root.green
-    return root.bar ? root.bar.foreground : Color.foreground
+    return root.bar ? root.bar.foreground : Commons.Color.foreground
   }
 
   function pulseFor(state) {
@@ -142,7 +142,7 @@ Item {
 
   FileView {
     id: themeFile
-    path: Color.currentThemePath + "/colors.toml"
+    path: Commons.Color.currentThemePath + "/colors.toml"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -153,7 +153,7 @@ Item {
   // A theme switch also reaches the shell over IPC; reload then too, so the
   // dots never lag behind the rest of the bar.
   Connections {
-    target: Color
+    target: Commons.Color
     function onShellValuesChanged() { themeFile.reload() }
   }
 

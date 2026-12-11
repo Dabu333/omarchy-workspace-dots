@@ -65,7 +65,7 @@ omarchy plugin add file://$PWD/omarchy-workspace-dots
 ```
 
 `install.sh` backs up `settings.json` as `<file>.bak.<epoch>` when it changes
-it. It ends with `Installed Omarchy Workspace Dots v<version>.` and the paths it
+it. It ends with `Installed ai_dots v<version>.` and the paths it
 wrote. What it does, step by step — and what you would do by hand:
 
 ## 1. The helper — `bin/omarchy-agent-alert`

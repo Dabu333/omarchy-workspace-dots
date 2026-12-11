@@ -3,7 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Ui
 
-// Workspace Dots: the bar's entry point. It draws nothing itself. It loads
+// ai_dots: the bar's entry point. It draws nothing itself. It loads
 // the widget that omarchy-workspace-dots-sync builds into build/ (Omarchy's
 // stock workspace widget plus plugin/workspaces-dots.patch), and Omarchy's
 // stock widget unchanged while build/ is empty, so the bar always has

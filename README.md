@@ -1,6 +1,22 @@
-# Omarchy Workspace Dots
+# ai_dots
 
 ![Drawing of a bar with five pills and a legend: 1 white dot, working; 2 yellow dot, needs you; 3 green dot, finished; 4 red dot, failed; 5 no dot, no session. White and yellow pulse; green and red stay until you have seen the workspace.](preview.png)
+
+## Why ai_dots
+
+- **Know where you are needed.** A yellow dot means a Claude Code session is
+  blocked on your answer. You see it on the workspace number, from any
+  workspace.
+- **Multitask without checking.** Start work on several workspaces and stay
+  on the one in front of you. White is still working, green is finished, red
+  has failed.
+- **Hear it too.** A sound plays when a session finishes, fails or needs you.
+- **Dots that stay right.** Move a terminal to another workspace and its dot
+  moves with it. Works across several monitors.
+- **Fits your desktop.** The dots take your theme's colours, and
+  `uninstall.sh` removes what `install.sh` added.
+
+For Claude Code users on Omarchy.
 
 Workspace pills in the Omarchy bar carry a status light for the Claude Code
 sessions on that workspace — top-left of the pill, visible on the focused
@@ -20,8 +36,8 @@ play a sound (see Sound).
 
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
-v1.5.2 is v1.5.1 with a shorter README and a tidier installer; what runs in
-the bar is unchanged. v1.5.1 was built and verified on **Omarchy 4.6.0-1 /
+v1.6.0 is v1.5.2 under its new name, ai_dots; the dots behave as before.
+v1.5.2 is v1.5.1 with a shorter README and a tidier installer. v1.5.1 was built and verified on **Omarchy 4.6.0-1 /
 Hyprland 0.57.2 / Quickshell 0.3.2 / Claude Code 2.1.337**, terminal `foot`.
 v1.5.0 was verified on the same stack and installed by this README alone on
 a fresh Omarchy 4.6.1 in a virtual machine. What changed in
@@ -107,7 +123,7 @@ The sounds are herdr's (<https://github.com/herdrdev/herdr>, tag `v0.8.2`,
 
 ### On a new machine — two commands
 
-Workspace Dots is an Omarchy shell plugin. `omarchy plugin add` clones the
+ai_dots is an Omarchy shell plugin. `omarchy plugin add` clones the
 public repo over HTTPS into `~/.config/omarchy/plugins/dabu333.workspace-dots`
 (no GitHub account, no `gh`, no SSH key); `install.sh` from that folder then
 builds the widget and wires up the hooks. Everything runs from that one

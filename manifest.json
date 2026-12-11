@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "id": "dabu333.workspace-dots",
-  "name": "Workspace Dots",
-  "version": "1.5.2",
+  "name": "ai_dots",
+  "version": "1.6.0",
   "author": "Dabu333",
   "license": "MIT",
-  "description": "Omarchy's workspace widget with a dot per workspace that shows what Claude Code is doing there",
+  "description": "Multitask with Claude Code without losing track. Every workspace number in the bar gets a coloured status dot (working, needs you, finished, failed) and a sound plays when a session finishes, fails or needs you. Stop cycling through workspaces to check.",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
     "barWidget": "Workspaces.qml"
   },
   "barWidget": {
-    "displayName": "Workspace Dots",
+    "displayName": "ai_dots",
     "description": "Workspace numbers with Claude Code status dots",
     "category": "Compositor",
     "defaultSection": "left",

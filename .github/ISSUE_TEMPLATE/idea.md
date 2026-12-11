@@ -1,6 +1,6 @@
 ---
 name: Idea
-about: Something Workspace Dots should do, or do differently
+about: Something ai_dots should do, or do differently
 title: ''
 labels: enhancement
 ---
