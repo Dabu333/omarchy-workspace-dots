@@ -92,7 +92,8 @@ and is not reused). Under `herdr` it walks every time. Two traps:
   the helper.
 - **Dead sessions are pruned** on every write (`kill -0 pid`) plus a 12 h TTL,
   so a `kill -9`'d session cannot leave a permanent dot; and a record whose
-  window is gone shows nowhere even before that.
+  window is gone shows nowhere even before that. A record whose `at` is not a
+  plain decimal number counts as expired.
 - **Nothing is written that is already there.** The fast path skips the
   compositor and the file when the record would not change; a write that
   produces identical JSON leaves the file's inode and mtime alone.
@@ -100,11 +101,21 @@ and is not reused). Under `herdr` it walks every time. Two traps:
   `flock` on the state directory itself: no lock file exists, so none can be planted in its
   place, and Quickshell's directory watch is not woken (it listens for files that are created,
   moved, deleted or change attributes, not for a directory being opened).
+- **The state belongs to the helpers.** The installer deletes and overwrites nothing in the
+  state directory; it creates the state file only when it is missing (`ln`, which never
+  overwrites). An update therefore needs no coordination with a helper of any version, and
+  the dots of live sessions survive it. The uninstaller removes the state file, the staged
+  files and the drop log under the same lock, and nothing when it cannot get it in 10 s.
+  Two leftovers are accepted: a helper killed between staging and rename leaves its
+  `.agent-alerts.<pid>` (a few hundred bytes) until the uninstall, and a helper that finishes
+  after the uninstaller's cleanup creates the state file again (about 100 bytes).
 - **Text from the state file is data.** A record's `pid` and `at` reach `kill` and bash
-  arithmetic only when they are plain digits.
+  arithmetic only when they are plain decimal numbers (no leading zero, at most 18 digits),
+  in the pruning and in the fast path alike.
 - **No silent drops.** A write the helper gives up on (lock busy for 5 s, file not
   replaceable) is one line in `~/.local/state/omarchy/agent-alert.log` (mode 600, cut to its
-  newest 32 KB past 64 KB).
+  newest 32 KB past 64 KB). A drop has no lock, so it only appends; the cut is done by the
+  next write that holds the lock.
 - **One record per claude process.** `/clear`, `/resume` and a continued session switch the
   session id inside the same process; the new id's first write drops the old id's record, so
   a lost `SessionEnd` cannot leave a dot behind. `/clear` with background agents running keeps

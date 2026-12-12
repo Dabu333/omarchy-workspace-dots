@@ -13,14 +13,15 @@
 # it points at is mode 0600, exactly the ten events of hooks/claude-hooks.json
 # carry exactly one hook of ours each in the hardened form, the foreign hook
 # and everything else in the file survive, the state file is {"sessions":{}}
-# with no temp files next to it, an old ~/.local/bin copy is gone, the
+# (created, mode 600) with no temp files next to it, an old ~/.local/bin copy is gone, the
 # plugin's build/ holds the stock widget patched with the dots plus our three files,
 # the two Omarchy hooks that rebuild it after an update are in place, the
 # hooks name the helper in the plugin folder, and sudo was never called. Then
 # the uninstaller: our hooks gone, foreign hook and the rest intact, link
 # still a link, no sudo, stock widget
 # re-enabled, build/ / Omarchy hooks / state file / temp files gone, no
-# lock file in the runtime directory, a busy state left alone by the installer, the
+# lock file in the runtime directory, a live state and a staged file left byte
+# for byte by the installer, a busy state left alone by the uninstaller, the
 # plugin folder itself kept (that is `omarchy plugin remove`), a settings
 # backup left behind. Then: the installer refuses without the plugin folder
 # and from a folder that is not the plugin folder, and it swaps an old <user>.workspaces clone for the plugin. Before all that,
@@ -94,12 +95,11 @@ chmod 644 "$T/drive/settings.json"
 ln -s "$T/drive/settings.json" "$HOME/.claude/settings.json"
 SETTINGS="$HOME/.claude/settings.json"
 echo old >"$HOME/.local/bin/omarchy-agent-alert"; echo old >"$HOME/.local/bin/omarchy-agent-alert.bak.1"
+# Backups of the user's own next to the real file: never the installer's to prune.
+echo '{"mine":1}' >"$T/drive/settings.json.bak.mine"; echo '{"mine":2}' >"$T/drive/settings.json.bak.original"
 # A backup a pre-v1.4 installer left beside the link, outside the drive.
 echo '{}' >"$SETTINGS.bak.100"
-# A v1.0 state file plus a temp file a killed helper would leave behind.
-mkdir -p "$XDG_STATE_HOME/omarchy"
-echo '{"sid@3":{"state":"done"}}' >"$XDG_STATE_HOME/omarchy/agent-alerts.json"
-echo garbage >"$XDG_STATE_HOME/omarchy/.agent-alerts.zzz"
+# No state file yet: the first installer run creates it.
 
 EXPECTED=$(jq -r 'keys_unsorted[]' "$REPO/hooks/claude-hooks.json" | sort)
 # shellcheck disable=SC2088  # the hook text holds a literal ~
@@ -140,13 +140,13 @@ $lines"
   ! grep -q '^sudo' "$LOG" || fail "run $run: the installer called sudo: $(grep '^sudo' "$LOG")"
   [ -x "$PLUGIN/bin/omarchy-agent-alert" ] && [ -f "$PLUGIN/lib/herdr.sh" ] && [ -f "$PLUGIN/assets/sounds/done.mp3" ] || fail "run $run: the plugin folder lacks the helper, its herdr support or the sounds"
   grep -q "^  plugin : $PLUGIN " "$T/install.$run.out" || fail "run $run: the summary does not name the plugin folder"
-  [ "$(ls "$T/drive"/settings.json.bak.* 2>/dev/null | wc -l)" = 1 ] || fail "run $run: expected 1 backup next to the link target, got: $(ls "$T/drive")"
+  [ "$(ls "$T/drive"/settings.json.bak.[0-9]* 2>/dev/null | wc -l)" = 1 ] || fail "run $run: expected 1 backup next to the link target, got: $(ls "$T/drive")"
   [ "$(ls -d "$HOME/.claude"/settings.json.bak.* | paste -sd' ')" = "$SETTINGS.bak.100" ] || fail "run $run: a backup was written beside the link: $(ls "$HOME/.claude")"
   [ -f "$SETTINGS.bak.100" ] || fail "run $run: the pre-v1.4 backup beside the link was removed"
   grep -q "older backups of your linked settings.json" "$T/install.$run.out" || fail "run $run: no warning about the pre-v1.4 backup beside the link"
   [ "$(jq -r '[.hooks.Notification[].hooks[].command | select(test("notify-send"))] | length' "$SETTINGS")" = 1 ] ||
     fail "run $run: the foreign hook that shared a group with ours is gone: $(jq -c .hooks.Notification "$SETTINGS")"
-  ok "install run $run: symlink kept, mode 600, 10 hardened hooks, foreign hook intact, state reset, plugin built from stock + patch, update hooks in place, no sudo"
+  ok "install run $run: symlink kept, mode 600, 10 hardened hooks, foreign hook intact, state file empty and private, plugin built from stock + patch, update hooks in place, no sudo"
 }
 
 # --- no terminal to ask on, and no --yes: refuse before changing anything ------
@@ -157,7 +157,7 @@ $(cat "$T/install.notty.out")"
 cmp -s "$T/before.json" "$T/drive/settings.json" || fail "no terminal: settings.json changed"
 [ ! -s "$LOG" ] || fail "no terminal: the installer already acted: $(cat "$LOG")"
 [ -f "$HOME/.local/bin/omarchy-agent-alert" ] || fail "no terminal: the old helper copy was already removed"
-[ -z "$(ls "$T/drive"/settings.json.bak.* 2>/dev/null)" ] || fail "no terminal: a backup was written"
+[ -z "$(ls "$T/drive"/settings.json.bak.[0-9]* 2>/dev/null)" ] || fail "no terminal: a backup was written"
 ok "no terminal and no --yes: refused before any change, pointing at --yes"
 
 # --- asked on a terminal, answered n: settings.json stays, the rest installs --
@@ -173,7 +173,7 @@ grep -q "runs $PLUGIN/bin/omarchy-agent-alert" "$T/install.no.out" || fail "answ
 grep -q "backup.*$T/drive/settings.json.bak\." "$T/install.no.out" || fail "answer n: the text does not name the backup"
 cmp -s "$T/before.json" "$T/drive/settings.json" || fail "answer n: settings.json changed"
 [ "$(stat -c %a "$T/drive/settings.json")" = 644 ] || fail "answer n: settings mode changed"
-[ -z "$(ls "$T/drive"/settings.json.bak.* 2>/dev/null)" ] || fail "answer n: a backup was written"
+[ -z "$(ls "$T/drive"/settings.json.bak.[0-9]* 2>/dev/null)" ] || fail "answer n: a backup was written"
 [ "$(jq -c . "$WSDOTS_STATE")" = '{"sessions":{}}' ] && [ -f "$PLUGIN/build/Workspaces.qml" ] || fail "answer n: the install did not carry on (state, widget)"
 grep -q 're-run install.sh and answer y' "$T/install.no.out" || fail "answer n: the end does not say how to add the hooks later"
 # The block to paste: hooks/claude-hooks.json as it is, after that hint.
@@ -204,23 +204,33 @@ ok "second run: settings.json byte-identical to the first"
 [ "$(grep -c "^omarchy plugin enable $ID\$" "$LOG")" = 1 ] || fail "the plugin was not enabled exactly once over three runs"
 [ "$(grep -c '^omarchy restart shell$' "$LOG")" = 3 ] || fail "shell not restarted once per run (answer n, run 1, run 2)"
 
-# --- the state is busy: the installer leaves it alone ---------------------------
-# A helper holding the lock (a flock on the state directory) has its staged
-# file there; without the lock the installer touches neither.
+# --- the installer never deletes or overwrites state ---------------------------
+# No lock is held. A file a helper has staged and a state file with a live
+# session in it are both the helpers': the installer leaves them byte for byte.
 echo staged >"$XDG_STATE_HOME/omarchy/.agent-alerts.999"
-echo '{"sessions":{"live":{"state":"running","ws":2,"at":1}}}' >"$WSDOTS_STATE"
-( flock 9; exec sleep 60 ) 9<"$XDG_STATE_HOME/omarchy" & HOLD=$!   # exec: killing it frees the lock
-sleep 0.3
-"$PLUGIN/install.sh" --yes >"$T/install.busy.out" 2>&1 || fail "install.sh with a busy state failed:
-$(cat "$T/install.busy.out")"
-kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
-[ "$(cat "$XDG_STATE_HOME/omarchy/.agent-alerts.999")" = staged ] || fail "busy state: the installer removed a helper's staged file"
-jq -e '.sessions.live.state == "running"' "$WSDOTS_STATE" >/dev/null || fail "busy state: the installer reset the state file: $(cat "$WSDOTS_STATE")"
-grep -q "$WSDOTS_STATE is busy; left as it is" "$T/install.busy.out" || fail "busy state: no warning:
-$(cat "$T/install.busy.out")"
-grep -q "state  : $WSDOTS_STATE   (busy, left as it is)" "$T/install.busy.out" || fail "busy state: the summary still says reset:
-$(grep 'state  :' "$T/install.busy.out")"
-ok "busy state: staged file and state file untouched, warned, the install carried on"
+echo '{"sessions":{"live":{"state":"running","ws":[2],"at":1}}}' >"$WSDOTS_STATE"
+cp "$WSDOTS_STATE" "$T/state.before"
+"$PLUGIN/install.sh" --yes >"$T/install.keep.out" 2>&1 || fail "install.sh over a live state failed:
+$(cat "$T/install.keep.out")"
+cmp -s "$T/state.before" "$WSDOTS_STATE" || fail "live state: the installer changed the state file: $(cat "$WSDOTS_STATE")"
+[ "$(cat "$XDG_STATE_HOME/omarchy/.agent-alerts.999" 2>/dev/null)" = staged ] || fail "live state: the installer removed or changed a helper's staged file"
+[ "$(cd "$XDG_STATE_HOME/omarchy" && compgen -G '.agent-alerts.*' | paste -sd' ')" = .agent-alerts.999 ] ||
+  fail "live state: the installer left a file of its own: $(ls -A "$XDG_STATE_HOME/omarchy")"
+grep -q "state  : $WSDOTS_STATE   (kept as it is)" "$T/install.keep.out" || fail "live state: the summary does not say the state is kept:
+$(grep 'state  :' "$T/install.keep.out")"
+! grep -qiE 'reset|busy' "$T/install.keep.out" || fail "live state: the installer still talks of a reset or a busy state:
+$(grep -iE 'reset|busy' "$T/install.keep.out")"
+ok "live state: staged file and state file byte-identical after an install, nothing of the installer's left"
+# A missing state file is created empty, mode 600; the staged file stays.
+rm -f "$WSDOTS_STATE"
+"$PLUGIN/install.sh" --yes >"$T/install.new.out" 2>&1 || fail "install.sh without a state file failed:
+$(cat "$T/install.new.out")"
+[ "$(cat "$WSDOTS_STATE" 2>/dev/null)" = '{"sessions":{}}' ] || fail "no state file: the installer wrote '$(cat "$WSDOTS_STATE" 2>/dev/null)'"
+[ "$(stat -c %a "$WSDOTS_STATE")" = 600 ] || fail "no state file: created with mode $(stat -c %a "$WSDOTS_STATE")"
+[ "$(cd "$XDG_STATE_HOME/omarchy" && compgen -G '.agent-alerts.*' | paste -sd' ')" = .agent-alerts.999 ] ||
+  fail "no state file: staged files are now: $(ls -A "$XDG_STATE_HOME/omarchy")"
+ok "no state file: created as {\"sessions\":{}}, mode 600; the staged file stays"
+rm -f "$XDG_STATE_HOME/omarchy/.agent-alerts.999"
 
 # The uninstaller must also remove temp files a killed helper left behind.
 echo garbage >"$XDG_STATE_HOME/omarchy/.agent-alerts.left"   # for the uninstaller to remove
@@ -247,13 +257,63 @@ grep -q "omarchy plugin remove $ID" "$T/uninstall.out" || fail "uninstall: does 
 [ ! -e "$WSDOTS_STATE" ] || fail "uninstall: state file remains"
 ! compgen -G "$XDG_STATE_HOME/omarchy/.agent-alerts.*" >/dev/null || fail "uninstall: temp files remain"
 ! compgen -G "$XDG_RUNTIME_DIR/omarchy-agent-alert*" >/dev/null || fail "a lock file was created in the runtime directory"
-[ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "uninstall: expected 2 backups next to the link target (run 1, uninstall), got $(ls "$T/drive")"
+[ "$(ls "$T/drive"/settings.json.bak.[0-9]* | wc -l)" = 2 ] || fail "uninstall: expected 2 backups next to the link target (run 1, uninstall), got $(ls "$T/drive")"
 # A third change keeps the newest two.
 sleep 1; "$PLUGIN/install.sh" --yes >"$T/install.x.out" 2>&1 || fail "re-install failed: $(cat "$T/install.x.out")"
-[ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "a third change: expected the newest 2 backups, got $(ls "$T/drive")"
+[ "$(ls "$T/drive"/settings.json.bak.[0-9]* | wc -l)" = 2 ] || fail "a third change: expected the newest 2 backups, got $(ls "$T/drive")"
+[ "$(cat "$T/drive/settings.json.bak.mine" "$T/drive/settings.json.bak.original" 2>/dev/null | paste -sd' ')" = '{"mine":1} {"mine":2}' ] ||
+  fail "pruning the backups removed a .bak file that is not the installer's: $(ls "$T/drive")"
 "$PLUGIN/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed: $(cat "$T/uninstall.out")"
 grep -q '^omarchy restart shell$' "$LOG" || fail "uninstall: shell not restarted"
-ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, no sudo, build/Omarchy hooks/state/temp removed, no lock file, plugin folder kept, backups next to the target, newest 2 kept"
+ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, no sudo, build/Omarchy hooks/state/temp removed, no lock file, plugin folder kept, backups next to the target, newest 2 kept, the user's own .bak files left"
+
+# --- the uninstaller removes state only under the helpers' lock ----------------
+# A helper holding the lock (a flock on the state directory) has its staged
+# file there. The uninstaller waits 10 s for the lock; without it, it removes
+# nothing there, says so and names the command.
+"$PLUGIN/install.sh" --yes >"$T/install.y.out" 2>&1 || fail "re-install failed: $(cat "$T/install.y.out")"
+echo staged >"$XDG_STATE_HOME/omarchy/.agent-alerts.999"
+echo '{"sessions":{"live":{"state":"running","ws":[2],"at":1}}}' >"$WSDOTS_STATE"
+echo dropped >"$XDG_STATE_HOME/omarchy/agent-alert.log"
+( flock 9; exec sleep 60 ) 9<"$XDG_STATE_HOME/omarchy" & HOLD=$!   # exec: killing it frees the lock
+sleep 0.3
+"$PLUGIN/uninstall.sh" >"$T/uninstall.busy.out" 2>&1 || fail "uninstall.sh with a busy state failed:
+$(cat "$T/uninstall.busy.out")"
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+[ "$(cat "$XDG_STATE_HOME/omarchy/.agent-alerts.999" 2>/dev/null)" = staged ] || fail "busy state: the uninstaller removed a helper's staged file"
+jq -e '.sessions.live.state == "running"' "$WSDOTS_STATE" >/dev/null 2>&1 || fail "busy state: the uninstaller removed the state file"
+[ -f "$XDG_STATE_HOME/omarchy/agent-alert.log" ] || fail "busy state: the uninstaller removed the drop log"
+grep -q "is busy; nothing removed there" "$T/uninstall.busy.out" || fail "busy state: no warning:
+$(cat "$T/uninstall.busy.out")"
+grep -Fq "rm -f $XDG_STATE_HOME/omarchy/agent-alerts.json" "$T/uninstall.busy.out" || fail "busy state: the warning does not name the rm command:
+$(cat "$T/uninstall.busy.out")"
+[ -z "$(ours)" ] || fail "busy state: the uninstaller did not remove the hooks"
+ok "uninstall with a busy state: staged file, state file and drop log untouched, warned with the rm command, the rest removed"
+# The lock is free again: all three kinds go.
+"$PLUGIN/uninstall.sh" >"$T/uninstall.free.out" 2>&1 || fail "uninstall.sh failed: $(cat "$T/uninstall.free.out")"
+[ -z "$(ls -A "$XDG_STATE_HOME/omarchy")" ] || fail "free lock: left in the state directory: $(ls -A "$XDG_STATE_HOME/omarchy")"
+! grep -q 'is busy' "$T/uninstall.free.out" || fail "free lock: warned of a busy state"
+ok "uninstall with the lock free: state file, staged file and drop log removed"
+# No state directory at all: nothing to remove, nothing created, no warning.
+rmdir "$XDG_STATE_HOME/omarchy"
+"$PLUGIN/uninstall.sh" >"$T/uninstall.nodir.out" 2>&1 || fail "uninstall.sh without a state directory failed:
+$(cat "$T/uninstall.nodir.out")"
+[ ! -e "$XDG_STATE_HOME/omarchy" ] || fail "no state directory: the uninstaller created one"
+! grep -qE 'is busy|No such file' "$T/uninstall.nodir.out" || fail "no state directory: $(cat "$T/uninstall.nodir.out")"
+ok "uninstall without a state directory: skipped"
+# A manifest without an id: the uninstaller stops before it removes anything
+# (its rm -rf paths are built from the id).
+mkdir -p "$HOME/.config/omarchy/plugins/build" "$HOME/.config/omarchy/plugins/null/build"
+cp "$PLUGIN/manifest.json" "$T/manifest.keep"
+for id in '""' null; do
+  jq --argjson id "$id" '.id = $id' "$T/manifest.keep" >"$PLUGIN/manifest.json"
+  if "$PLUGIN/uninstall.sh" >"$T/uninstall.noid.out" 2>&1; then fail "uninstall.sh ran with the manifest id $id"; fi
+  grep -q 'cannot read the plugin id' "$T/uninstall.noid.out" || fail "manifest id $id: $(cat "$T/uninstall.noid.out")"
+done
+[ -d "$HOME/.config/omarchy/plugins/build" ] && [ -d "$HOME/.config/omarchy/plugins/null/build" ] || fail "a manifest without an id: the uninstaller removed a folder that is not the plugin's"
+cp "$T/manifest.keep" "$PLUGIN/manifest.json"
+rm -rf "$HOME/.config/omarchy/plugins/build" "$HOME/.config/omarchy/plugins/null"
+ok "uninstall with a manifest that has no id: refused, nothing removed"
 
 # --- the settings file is a plain file (laptop) ------------------------------
 rm -f "$SETTINGS"; echo '{}' >"$SETTINGS"; chmod 644 "$SETTINGS"
@@ -263,6 +323,19 @@ $(cat "$T/install.3.out")"
 [ "$(stat -c %a "$SETTINGS")" = 600 ] || fail "plain file: mode is $(stat -c %a "$SETTINGS")"
 [ "$(ours | wc -l)" = 10 ] || fail "plain file: expected 10 hooks, got $(ours | wc -l)"
 ok "install on a plain settings file: mode 600, 10 hooks"
+
+# --- settings.json changes while the question waits ----------------------------
+# Claude Code (or the user) writes the file between the installer's first read
+# and the answer: the hooks are merged into the file as it is then.
+echo '{"model":"opus"}' >"$SETTINGS"
+# shellcheck disable=SC2094  # on purpose: the left side waits for the question in the output
+( until grep -q 'Add the hooks?' "$T/install.race.out" 2>/dev/null; do sleep 0.1; done
+  echo '{"model":"sonnet","added":"meanwhile"}' >"$SETTINGS"; printf 'y\n' ) |
+  script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.race.out" 2>&1 || fail "install.sh with a changing settings file failed:
+$(cat "$T/install.race.out")"
+[ "$(jq -r '.model, .added' "$SETTINGS" | paste -sd,)" = sonnet,meanwhile ] || fail "a change made while the question waited was overwritten: $(jq -c 'del(.hooks)' "$SETTINGS")"
+[ "$(ours | wc -l)" = 10 ] || fail "changing settings: expected 10 hooks, got $(ours | wc -l)"
+ok "settings.json changed while the question waited: the change is kept, 10 hooks added"
 
 # --- no settings file at all --------------------------------------------------
 rm -f "$SETTINGS"

@@ -50,7 +50,7 @@ fi
 # ~/.config/omarchy/plugins/<id>. Everything runs from that folder (helper,
 # sounds, widget builder); this installer builds the widget and wires up the
 # hooks. It copies nothing out of the folder and needs no sudo.
-plugin_id=$(jq -r .id "$here/manifest.json") || fail "cannot read the plugin id from $here/manifest.json"
+read_plugin_id "$here/manifest.json"
 plugin_root="$plugins/$plugin_id"
 plugin_dir="$plugin_root/build"
 [ -f "$plugin_root/manifest.json" ] ||
@@ -100,7 +100,7 @@ if [ -f "$old_plugin_dir/.dots-sync" ]; then
   say "Replacing the old plugin $old_plugin_id with $plugin_id, at the same place in the bar"
   if plugin_enabled "$plugin_id"; then omarchy plugin disable "$plugin_id" || true; fi
   omarchy plugin disable "$old_plugin_id" || true
-  rm -rf -- "$old_plugin_dir"
+  rm -rf -- "${old_plugin_dir:?}"
   omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
 elif ! plugin_enabled "$plugin_id"; then
   say "Enabling $plugin_id in place of Omarchy's workspace widget"
@@ -153,15 +153,22 @@ ASK
   read -r -p "Add the hooks? [y/N] " answer || answer=
   case $answer in y|Y|yes|Yes|YES) return 0 ;; *) return 1 ;; esac
 }
-if [ -f "$target" ]; then merged=$(merge_hooks <"$target"); else merged=$(merge_hooks <<<'{}'); fi ||
-  fail "could not merge hooks; settings.json untouched"
-jq -e . <<<"$merged" >/dev/null || fail "generated settings.json is not valid JSON; settings.json untouched"
+# The file as it is now with our hooks merged in, into $merged.
+merge_now() {
+  if [ -f "$target" ]; then merged=$(merge_hooks <"$target"); else merged=$(merge_hooks <<<'{}'); fi ||
+    fail "could not merge hooks; settings.json untouched"
+  jq -e . <<<"$merged" >/dev/null || fail "generated settings.json is not valid JSON; settings.json untouched"
+}
+merge_now
 hooks_added=1
 if [ -f "$target" ] && [ "$(jq -cS . <<<"$merged")" = "$(jq -cS . "$target")" ]; then
   # Nothing to add: keep the file as it is (formatting included).
   chmod 600 "$target"
   say "$settings already holds the hooks; left as it is"
 elif confirm_hooks; then
+  # Claude Code or the user may have written the file while the question
+  # waited: merge into what is there now, not into what was read before.
+  merge_now
   # Build the new file next to the target so the final mv is an atomic rename.
   mkdir -p "$(dirname "$settings")"
   tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
@@ -175,25 +182,25 @@ else
   say "Left $settings as it is"
 fi
 
-# --- 4. state + reload ------------------------------------------------------
-# The state file format changed in v1.1 (records are per session, not per
-# workspace), so start from an empty v1.1 document. Live sessions write
-# themselves back on their next hook event. Done under the helper's lock (a
-# flock on the state directory itself) so an event landing right now is not
-# torn, and its leftovers (.agent-alerts.* temp files from a killed helper) go
-# with it. Without the lock nothing is touched: the helper prunes dead and
-# expired records on its own.
+# --- 4. state -----------------------------------------------------------------
+# The state file and the .agent-alerts.* files next to it belong to the
+# helpers of the live sessions, of whatever version: the installer deletes and
+# overwrites nothing there, so there is nothing to coordinate with them. A
+# record an older version wrote is read by this one, and the helper prunes
+# dead and expired records on its own. Only a missing state file is created:
+# staged under a name no helper uses, then linked into place, which fails
+# instead of overwriting when a helper has created the file meanwhile.
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 state="$state_dir/agent-alerts.json"
-say "Resetting $state"
 mkdir -p "$state_dir"
-state_reset=1
-(
-  flock -w 10 9 || exit 1
-  rm -f "$state_dir"/.agent-alerts.* &&
-    tmp=$(mktemp "$state_dir/.agent-alerts.XXXXXX") &&
-    printf '{"sessions":{}}\n' > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$state"
-) 9<"$state_dir" || { state_reset=0; warn "$state is busy; left as it is (live sessions keep their records)"; }
+if [ ! -e "$state" ]; then
+  say "Creating $state"
+  tmp=$(mktemp "$state_dir/.agent-alerts.new.XXXXXX")
+  printf '{"sessions":{}}\n' >"$tmp"
+  chmod 600 "$tmp"
+  ln "$tmp" "$state" 2>/dev/null || true
+  rm -f "$tmp"
+fi
 
 # --- 5. build the widget, restart the shell, check it loaded ----------------
 say "Building $plugin_dir/Workspaces.qml and restarting the Omarchy shell"
@@ -206,15 +213,14 @@ case $sync_rc in
 esac
 
 if [ "$hooks_added" = 1 ]; then hooks_line=$settings; else hooks_line="not added to $settings (see below)"; fi
-if [ "$state_reset" = 1 ]; then state_line="reset; live sessions repopulate it on their next event"; else state_line="busy, left as it is"; fi
 cat <<DONE
 
-Installed ai_dots v1.6.1.
+Installed ai_dots v1.6.2.
   plugin : $plugin_root  (id $plugin_id; helper, sounds and widget builder run from here)
   widget : $plugin_dir  (built from the stock widget + workspaces-dots.patch)
   sync   : $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook  (rebuild the widget after an Omarchy update)
   hooks  : $hooks_line
-  state  : $state   ($state_line)
+  state  : $state   (kept as it is)
 DONE
 
 if [ ${#old_root[@]} -gt 0 ]; then

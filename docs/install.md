@@ -14,7 +14,7 @@ time.
 | 1 | Leftovers of older installs: removes the helper copy from `~/.local/bin`; looks for the root-owned copies that installs up to v1.4.0 left, and when there are any, ends with the `sudo rm -rf …` command that removes them | `~/.local/bin/omarchy-agent-alert`; `/usr/local/bin/omarchy-agent-alert`, `/usr/local/bin/omarchy-workspace-dots-sync`, `/usr/local/share/omarchy-workspace-dots` | no (the printed command is yours to run) |
 | 2 | Swaps an old `<user>.workspaces` plugin of ours for this one, or enables this one; installs the two Omarchy hooks that rebuild the widget | `~/.config/omarchy/shell.json` (via `omarchy plugin`), `~/.config/omarchy/hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook` | no |
 | 3 | Asks, then merges ten hooks into Claude Code's settings, backup beside the real file | `~/.claude/settings.json` | no |
-| 4 | Resets the state file under the helper's lock; leaves it alone when the lock is busy for 10 s | `~/.local/state/omarchy/agent-alerts.json` | no |
+| 4 | Creates the state file when it is missing; an existing one, and the files helpers stage next to it, are never deleted or overwritten, so the dots of live sessions survive an update | `~/.local/state/omarchy/agent-alerts.json` | no |
 | 5 | Builds the widget, restarts the shell, checks its log | `~/.config/omarchy/plugins/dabu333.workspace-dots/build/` | no |
 
 **The question in step 3.** `~/.claude/settings.json` is yours, so the
@@ -207,8 +207,8 @@ yellow record, never on a green, red or acknowledged one.
 The installer strips every hook group that mentions `omarchy-agent-alert`
 and appends the current set, so re-running it after an upgrade never leaves
 a stale wiring behind; hooks that are not ours are untouched. It writes
-through a symlinked `settings.json` onto the real file (mode 600) and resets
-the state file to the v1.1 shape (under the helper's lock; a busy file is left as it is). By hand:
+through a symlinked `settings.json` onto the real file (mode 600). The state
+file it only creates when missing; it never resets it. By hand:
 `jq --slurpfile h hooks/claude-hooks.json '.hooks = $h[0]' ~/.claude/settings.json`
 (only if you have no other hooks).
 

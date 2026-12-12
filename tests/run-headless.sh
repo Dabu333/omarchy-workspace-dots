@@ -1,7 +1,7 @@
 #!/bin/bash
 # tests/run-headless.sh — the six suites that need no bar, no window and no
 # Claude session, one after the other, against the checkout's helper (or
-# $WSDOTS_HELPER). Stops at the first that fails. About 75 s at load ~4.
+# $WSDOTS_HELPER). Stops at the first that fails. About 140 s at load ~4.
 #
 #   tests/run-headless.sh
 #   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/run-headless.sh   # the installed copy

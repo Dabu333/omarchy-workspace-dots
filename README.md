@@ -36,7 +36,7 @@ play a sound (see Sound).
 
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
-v1.6.1 hardens the helper's lock and the installer; v1.6.0 is v1.5.2 under its new name, ai_dots. The dots behave as before.
+v1.6.2 makes an update keep the dots of live sessions: the installer no longer resets the state. v1.6.1 hardened the helper's lock; v1.6.0 is v1.5.2 under its new name, ai_dots. The dots behave as before.
 v1.5.2 is v1.5.1 with a shorter README and a tidier installer. v1.5.1 was built and verified on **Omarchy 4.6.0-1 /
 Hyprland 0.57.2 / Quickshell 0.3.2 / Claude Code 2.1.337**, terminal `foot`.
 v1.5.0 was verified on the same stack and installed by this README alone on
@@ -263,7 +263,9 @@ omarchy plugin remove dabu333.workspace-dots
 the hooks first (settings backed up, written through a symlink onto the real
 file), disables the plugin (Omarchy's own workspace widget comes back in its
 place) and an old `<user>.workspaces` plugin of ours, removes `build/`, the
-two Omarchy hooks, the state file, its temp files and the drop log.
+two Omarchy hooks, the state file, its temp files and the drop log (these
+three under the helper's lock; if a session is writing for 10 s on end, it
+leaves them and prints the `rm -f` command).
 `omarchy plugin remove` then deletes the plugin folder, and with it the
 helper, the builder and the sounds.
 
