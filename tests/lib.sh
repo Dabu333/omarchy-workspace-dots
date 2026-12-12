@@ -242,8 +242,8 @@ claude_untrust() {
 
 # --- scratch state dir (unit tests) -----------------------------------------
 
-# Point the helper at a throw-away XDG_STATE_HOME. Never touches
-# XDG_RUNTIME_DIR (the lock lives there and is shared with the real helper).
+# Point the helper at a throw-away XDG_STATE_HOME. The helper's lock is a
+# flock on the state directory in it, so live sessions are not held up.
 scratch_state() {
   export XDG_STATE_HOME
   XDG_STATE_HOME=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-state.XXXXXX")

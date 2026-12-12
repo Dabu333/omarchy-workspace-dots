@@ -96,8 +96,12 @@ and is not reused). Under `herdr` it walks every time. Two traps:
 - **Nothing is written that is already there.** The fast path skips the
   compositor and the file when the record would not change; a write that
   produces identical JSON leaves the file's inode and mtime alone.
-- **Atomic writes** (a temporary file of mode 600, then `mv`) under `flock -w 5`; the lock lives in
-  `$XDG_RUNTIME_DIR` so Quickshell's directory watch is not woken by it.
+- **Atomic writes** (a temporary file of mode 600, then `mv`) under `flock -w 5`. The lock is a
+  `flock` on the state directory itself: no lock file exists, so none can be planted in its
+  place, and Quickshell's directory watch is not woken (it listens for files that are created,
+  moved, deleted or change attributes, not for a directory being opened).
+- **Text from the state file is data.** A record's `pid` and `at` reach `kill` and bash
+  arithmetic only when they are plain digits.
 - **No silent drops.** A write the helper gives up on (lock busy for 5 s, file not
   replaceable) is one line in `~/.local/state/omarchy/agent-alert.log` (mode 600, cut to its
   newest 32 KB past 64 KB).

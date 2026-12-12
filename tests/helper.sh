@@ -720,22 +720,22 @@ ok "/clear without background tasks removes the record"
 # 19. a busy lock is waited for up to 5 s, then the drop is logged, never
 # silent (a 1 s wait lost a SessionEnd)
 reset
-# A runtime dir of its own: the real lock stays free for live sessions.
-RUN19=$(mktemp -d)
-LOCKF="$RUN19/omarchy-agent-alert.lock"
-ALOG="$(dirname "$WSDOTS_STATE")/agent-alert.log"
+# The lock is a flock on the state directory itself; this one is the scratch
+# directory, so the real one stays free for live sessions.
+LOCKD=$(dirname "$WSDOTS_STATE")
+ALOG="$LOCKD/agent-alert.log"
 rm -f "$ALOG"
-flock "$LOCKF" sleep 2 & HOLD=$!
+flock "$LOCKD" sleep 2 & HOLD=$!
 sleep 0.3
-XDG_RUNTIME_DIR=$RUN19 hook running "$(ev UserPromptSubmit)"
+hook running "$(ev UserPromptSubmit)"
 wait "$HOLD"
 state_is running || fail "a lock held for 2 s lost the write"
 [ ! -e "$ALOG" ] || fail "a write that waited 2 s was logged as a drop: $(cat "$ALOG")"
 ok "a lock held for 2 s is waited for"
-flock "$LOCKF" sleep 7 & HOLD=$!
+( flock 9; exec sleep 7 ) 9<"$LOCKD" & HOLD=$!   # exec: killing it frees the lock
 sleep 0.3
 t0=$EPOCHREALTIME
-XDG_RUNTIME_DIR=$RUN19 hook done "$(ev Stop)"
+hook done "$(ev Stop)"
 ms=$(( (${EPOCHREALTIME/./} - ${t0/./}) / 1000 ))
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
 state_is running || fail "the Stop was written although the lock was busy"
@@ -743,7 +743,19 @@ grep -q "Stop done sid=$S: lock busy for 5 s" "$ALOG" || fail "the dropped Stop 
 [ "$(stat -c %a "$ALOG")" = 600 ] || fail "the log is mode $(stat -c %a "$ALOG"); 600 expected"
 [ "$ms" -lt 8000 ] || fail "the dropped Stop took $ms ms"
 ok "a lock busy for 5 s: the Stop is dropped after $ms ms and logged (mode 600)"
-rm -rf "$ALOG" "$RUN19"
+rm -f "$ALOG"
+[ -z "$(find "$LOCKD" -name '*lock*')" ] || fail "a lock file inside the state directory: $(find "$LOCKD" -name '*lock*')"
+ok "locking leaves no file in the state directory"
+
+# 19b. text from the state file is never evaluated: bash arithmetic would run
+# a command substitution hidden in an array subscript of "at"
+reset
+PWNED="$XDG_STATE_HOME/PWNED"
+jq -n --arg at "x[\$(touch $PWNED)]" '{sessions: {evil: {state: "done", ws: 2, at: $at}}}' >"$WSDOTS_STATE"
+hook running "$(ev UserPromptSubmit)"
+[ ! -e "$PWNED" ] || fail "a command hidden in a record's \"at\" was run"
+state_is running || fail "a record with a crafted \"at\" lost the write of another session"
+ok "a command hidden in a record's \"at\" is not run; the write lands"
 
 # 20. REFRESH stays under the bar's 60 min running ceiling: an identical
 # event on a record 1100 s old leaves the file alone, on one 1300 s old it

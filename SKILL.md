@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "ai_dots" v1.6.0 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "ai_dots" v1.6.1 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # ai_dots — agent instructions
@@ -87,7 +87,8 @@ to which pills exist belongs to upstream.
 Never hand-edit `~/.config/omarchy/shell.json`; `omarchy plugin enable/disable`
 own it. Back up before touching `~/.claude/settings.json` (no git here).
 The installer resets the state file to `{"sessions":{}}` on purpose (v1.0
-records were keyed `sid@ws`; v1.1 keys by session id).
+records were keyed `sid@ws`; v1.1 keys by session id). It does so under the
+helper's lock; if it cannot get the lock in 10 s it leaves the file alone and says so.
 
 ## 3. Verify — do not report success without this
 
@@ -269,8 +270,10 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   (state file, screenshots, `tests/bar-dots.sh`).
 - **Test entries need a live `pid` or `pid: null`**; a dead pid is reaped on
   the next write.
-- **The Quickshell FileView watches the state directory** — keep the flock
-  file out of it (it is in `$XDG_RUNTIME_DIR`). Write to a temporary file
+- **The Quickshell FileView watches the state directory** — create no lock
+  file in it. The lock is a `flock` on the directory itself (`exec 9<"$STATE_DIR"`),
+  which creates nothing and does not wake the watch; never write the state
+  without it. Write to a temporary file
   and `mv` it into place, and skip the `mv` when the JSON is unchanged, so
   the widget is not woken. The temporary file is created under `umask 077`:
   the state file stays mode 600, as `install.sh` writes it and §3 checks
@@ -298,7 +301,7 @@ records were keyed `sid@ws`; v1.1 keys by session id).
   volume it plays at. Repair: README, Troubleshooting, the row after "No sound".
 - **The helper runs on every `PreToolUse`/`PostToolUse`.** Its fast path
   answers an unchanged record from one unlocked `jq` read; every guard is
-  re-evaluated inside the `flock -w 1` write. Keep hooks synchronous — an
+  re-evaluated inside the `flock -w 5` write. Keep hooks synchronous — an
   `async` hook would race `Stop`.
 - **Every process start counts.** A hook's time goes almost entirely into
   starting processes. With one `jq` per payload field and `cat` + two `awk`
@@ -343,7 +346,7 @@ records were keyed `sid@ws`; v1.1 keys by session id).
 
 `~/.config/omarchy/plugins/dabu333.workspace-dots/uninstall.sh` (hooks first,
 then helper, sync and sounds, plugin disabled and `build/` removed, its two
-Omarchy hooks, state file, temp files, lock), then
+Omarchy hooks, state file, temp files), then
 `omarchy plugin remove dabu333.workspace-dots` for the folder. By hand:
 `omarchy plugin disable dabu333.workspace-dots` (the stock widget comes back
 in its place), delete the `hooks` entries containing `omarchy-agent-alert`

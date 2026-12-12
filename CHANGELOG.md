@@ -1,6 +1,20 @@
 # Changelog
 
-- **v1.6.0** (this): the plugin is now called ai_dots, because a plugin
+- **v1.6.1** (this): hardening after the marketplace review; the dots behave
+  as before. (1) The installer no longer touches the state when it cannot
+  get the helper's lock: it used to warn and then delete staged files and
+  reset the state file anyway. It now waits up to 10 s, and on a busy lock
+  leaves everything as it is and says so. (2) The lock is no longer a file.
+  Without `XDG_RUNTIME_DIR` it was `/tmp/omarchy-agent-alert.$UID.lock`, a
+  predictable name in shared storage, opened without a check of owner or
+  type; another local user could plant a FIFO, a link or a file there. The
+  helper, the installer and the uninstaller now take a `flock` on the state
+  directory itself (`~/.local/state/omarchy`): nothing is created, so there
+  is nothing to plant, check or delete. (3) A record's `pid` and `at` from
+  the state file are used as numbers only when they are plain digits; bash
+  arithmetic on other text could run a command written into the file.
+  New tests cover all three.
+- **v1.6.0**: the plugin is now called ai_dots, because a plugin
   named "Workspace Dots" is already listed on the Omarchy plugin
   marketplace. The plugin id `dabu333.workspace-dots`, the repository and
   the file names stay, so an installed copy updates as before. The manifest
