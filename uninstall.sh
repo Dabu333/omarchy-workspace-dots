@@ -6,7 +6,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/install-common.sh
 . "$here/lib/install-common.sh"
-plugin_id=$(jq -r .id "$here/manifest.json")
+read_plugin_id "$here/manifest.json"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 
 # Write <tmp> over <target> only when it means something else; else keep the
@@ -71,13 +71,26 @@ if [ -f "$plugins/$old_plugin_id/.dots-sync" ]; then
   rm -rf -- "${plugins:?}/$old_plugin_id"
 fi
 omarchy plugin enable omarchy.workspaces left 2>/dev/null || true
-rm -rf -- "$plugins/$plugin_id/build"
+rm -rf -- "${plugins:?}/${plugin_id:?}/build"
 rm -f "$HOME/.config/omarchy/hooks/post-update.d/omarchy-workspace-dots.hook" \
       "$HOME/.config/omarchy/hooks/post-boot.d/omarchy-workspace-dots.hook"
 
 # --- 4. state file, its temp files, the drop log -----------------------------
-say "Removing $state_dir/agent-alerts.json"
-rm -f "$state_dir/agent-alerts.json" "$state_dir"/.agent-alerts.* "$state_dir"/agent-alert.log*
+# Under the helpers' lock (a flock on the state directory itself), so a helper
+# that is between staging its file and renaming it finishes first. The hooks
+# are gone since step 1, so no new helper starts; one already running holds
+# the lock for well under a second. Without the lock nothing is removed.
+if [ -d "$state_dir" ]; then
+  say "Removing $state_dir/agent-alerts.json"
+  (
+    flock -w 10 9 || exit 1
+    rm -f "$state_dir/agent-alerts.json" "$state_dir"/.agent-alerts.* "$state_dir"/agent-alert.log*
+  ) 9<"$state_dir" || {
+    q=$(printf '%q' "$state_dir")
+    warn "$state_dir is busy; nothing removed there. Once no Claude Code session is writing, remove the files with:
+  rm -f $q/agent-alerts.json $q/.agent-alerts.* $q/agent-alert.log*"
+  }
+fi
 
 omarchy restart shell >/dev/null 2>&1 || true
 if [ ${#old_root[@]} -gt 0 ]; then

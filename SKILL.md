@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "ai_dots" v1.6.1 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "ai_dots" v1.6.2 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # ai_dots — agent instructions
@@ -86,9 +86,13 @@ to which pills exist belongs to upstream.
 
 Never hand-edit `~/.config/omarchy/shell.json`; `omarchy plugin enable/disable`
 own it. Back up before touching `~/.claude/settings.json` (no git here).
-The installer resets the state file to `{"sessions":{}}` on purpose (v1.0
-records were keyed `sid@ws`; v1.1 keys by session id). It does so under the
-helper's lock; if it cannot get the lock in 10 s it leaves the file alone and says so.
+The installer deletes and overwrites nothing in the state directory: the
+state file and the `.agent-alerts.*` files next to it belong to the helpers of
+the live sessions, so their dots survive an update. It only creates
+`{"sessions":{}}` when the file is missing (staged, then `ln`, which never
+overwrites). Records of an older version are read as they are and pruned by
+the helper. Keep it that way: a reset or a cleanup there needs every writer
+of every version coordinated, and wipes the dots of sessions waiting for input.
 
 ## 3. Verify — do not report success without this
 
@@ -346,7 +350,8 @@ helper's lock; if it cannot get the lock in 10 s it leaves the file alone and sa
 
 `~/.config/omarchy/plugins/dabu333.workspace-dots/uninstall.sh` (hooks first,
 then helper, sync and sounds, plugin disabled and `build/` removed, its two
-Omarchy hooks, state file, temp files), then
+Omarchy hooks; state file, temp files and drop log under the helper's lock,
+left alone with the `rm -f` command printed when the lock is busy for 10 s), then
 `omarchy plugin remove dabu333.workspace-dots` for the folder. By hand:
 `omarchy plugin disable dabu333.workspace-dots` (the stock widget comes back
 in its place), delete the `hooks` entries containing `omarchy-agent-alert`

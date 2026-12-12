@@ -743,6 +743,24 @@ grep -q "Stop done sid=$S: lock busy for 5 s" "$ALOG" || fail "the dropped Stop 
 [ "$(stat -c %a "$ALOG")" = 600 ] || fail "the log is mode $(stat -c %a "$ALOG"); 600 expected"
 [ "$ms" -lt 8000 ] || fail "the dropped Stop took $ms ms"
 ok "a lock busy for 5 s: the Stop is dropped after $ms ms and logged (mode 600)"
+# The log is cut only under the lock: a drop (which has no lock) appends to a
+# log past 64 KB and replaces nothing; the next locked write cuts it to its
+# newest half.
+head -c 70000 /dev/zero | tr '\0' 'x' >"$ALOG"; echo >>"$ALOG"
+ino=$(stat -c %i "$ALOG")
+( flock 9; exec sleep 7 ) 9<"$LOCKD" & HOLD=$!
+sleep 0.3
+hook done "$(ev Stop)"
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+[ "$(stat -c %i "$ALOG")" = "$ino" ] && [ "$(stat -c %s "$ALOG")" -gt 70000 ] ||
+  fail "a drop without the lock replaced the log (inode $(stat -c %i "$ALOG"), was $ino; $(stat -c %s "$ALOG") bytes)"
+[ -z "$(find "$LOCKD" -name 'agent-alert.log.*')" ] || fail "a drop left a staged log file"
+hook done "$(ev Stop)"
+state_is done || fail "the write after the drop did not land"
+[ "$(stat -c %s "$ALOG")" -le 32768 ] || fail "a locked write left the log at $(stat -c %s "$ALOG") bytes"
+tail -n 1 "$ALOG" | grep -q "Stop done sid=$S: lock busy for 5 s" || fail "the cut lost the newest line: $(tail -c 200 "$ALOG")"
+[ "$(stat -c %a "$ALOG")" = 600 ] || fail "the cut log is mode $(stat -c %a "$ALOG")"
+ok "a log past 64 KB: a drop only appends; the next locked write cuts it to its newest half"
 rm -f "$ALOG"
 [ -z "$(find "$LOCKD" -name '*lock*')" ] || fail "a lock file inside the state directory: $(find "$LOCKD" -name '*lock*')"
 ok "locking leaves no file in the state directory"
@@ -756,6 +774,38 @@ hook running "$(ev UserPromptSubmit)"
 [ ! -e "$PWNED" ] || fail "a command hidden in a record's \"at\" was run"
 state_is running || fail "a record with a crafted \"at\" lost the write of another session"
 ok "a command hidden in a record's \"at\" is not run; the write lands"
+
+# 19c. a record whose "at" is not a plain decimal number counts as expired:
+# without a pid nothing else would ever prune it. Text, a leading zero (bash
+# would read it as octal), a number too long for bash arithmetic and an empty
+# string all go on the next write of another session; a current one stays.
+reset
+jq -n --argjson now "$(date +%s)" '{sessions: {
+  text:  {state: "done", ws: [2], at: "abc", pid: null},
+  octal: {state: "done", ws: [2], at: "08", pid: null},
+  huge:  {state: "done", ws: [2], at: "99999999999999999999999999", pid: null},
+  empty: {state: "done", ws: [2], at: "", pid: null},
+  fresh: {state: "done", ws: [2], at: $now, pid: null}}}' >"$WSDOTS_STATE"
+hook running "$(ev UserPromptSubmit)"
+for r in text octal huge empty; do
+  [ -z "$(record "$r")" ] || fail "a record whose \"at\" is not a plain number ($r) was not pruned: $(record "$r")"
+done
+has_record fresh || fail "a record with a current \"at\" was pruned: $(jq -c . "$WSDOTS_STATE")"
+state_is running || fail "records with a bad \"at\" lost the write of another session"
+ok "a record whose \"at\" is not a plain number is pruned on the next write; a current one stays"
+
+# 19d. the session's own record with such an "at": the fast path must not
+# hand it to bash arithmetic ("08" is an octal error that ends the helper);
+# the identical event writes the record anew
+reset
+hook running "$(ev UserPromptSubmit)"
+for bad in '"08"' '"abc"' '99999999999999999999999999'; do
+  jq --arg s "$S" --argjson at "$bad" '.sessions[$s].at = $at' "$WSDOTS_STATE" >"$WSDOTS_STATE.t" && mv "$WSDOTS_STATE.t" "$WSDOTS_STATE"
+  hook running "$(ev UserPromptSubmit)"
+  [ "$(jq -r '.at | type' <<<"$(record "$S")")" = number ] && [ $(( $(date +%s) - $(jq -r .at <<<"$(record "$S")") )) -le 2 ] ||
+    fail "an identical event on a record with \"at\" $bad did not write it anew: $(record "$S")"
+done
+ok "the session's own record with a bad \"at\": the helper survives and writes it anew"
 
 # 20. REFRESH stays under the bar's 60 min running ceiling: an identical
 # event on a record 1100 s old leaves the file alone, on one 1300 s old it

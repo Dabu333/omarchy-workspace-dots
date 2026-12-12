@@ -363,12 +363,16 @@ lists_json() {
 # the document before and after.
 # A write the helper gives up on is logged, never silent: one line per drop
 # in $STATE_DIR/agent-alert.log (mode 600), cut to its newest half past 64 KB.
+# A drop has no lock, so it only appends; the log is cut by the next write
+# that holds the lock (trim_log, called from mutate when a log exists).
 LOG="$STATE_DIR/agent-alert.log"
+trim_log() {
+  [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -lt 65536 ] ||
+    { tail -c 32768 "$LOG" >"$LOG.$$" && mv -f "$LOG.$$" "$LOG"; } 2>/dev/null
+}
 drop() {
   (
     umask 077
-    [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -lt 65536 ] ||
-      { tail -c 32768 "$LOG" >"$LOG.$$" && mv -f "$LOG.$$" "$LOG"; }
     printf '%s %s %s sid=%s: %s\n' "$(date '+%F %T')" "${P_EVENT:-?}" "${cmd:-?}" "${P_SID:-?}" "$1" >>"$LOG"
   ) 2>/dev/null
 }
@@ -390,6 +394,7 @@ mutate() {
   # Nine background agents writing at once lost a SessionEnd behind a 1 s
   # wait; 5 s leaves the other half of the budget for the rest.
   flock -w 5 9 2>/dev/null || { drop "lock busy for 5 s"; return 0; }
+  [ ! -e "$LOG" ] || trim_log
 
   # One jq tells whether the file holds state documents only ("ok" per
   # document, "bad" for anything else) and lists each record's "sid pid at"
@@ -400,7 +405,8 @@ mutate() {
   [ -f "$FILE" ] && { raw=$(<"$FILE"); } 2>/dev/null
   if listing=$(jq -r 'if type == "object" and (.sessions | type == "object")
       then "ok", (.sessions | to_entries[] | select(.value | type == "object")
-        | [.key, (.value.pid // null | tostring), (.value.at // 0 | tostring)] | @tsv)
+        | [.key, (.value.pid // null | tostring | if . == "" then "-" else . end),
+           (.value.at // 0 | tostring | if . == "" then "-" else . end)] | @tsv)
       else "bad" end' <<<"$raw" 2>/dev/null) &&
     [ "${listing%%$'\n'*}" = ok ] && [[ $'\n'$listing$'\n' != *$'\n'bad$'\n'* ]]; then
     cur=$raw
@@ -411,15 +417,20 @@ mutate() {
 
   # pid is "null" (never empty) when the session has no claude ancestor, e.g.
   # a test seed: an empty field would collapse under the tab IFS and the
-  # timestamp would be tested as a pid. The "ok" lines name no pid and no at.
+  # timestamp would be tested as a pid; an empty string in the file is listed
+  # as "-" for the same reason. The "ok" lines name no pid and no at, and are
+  # skipped by that.
   local dead=() sid pid at
   while IFS=$'\t' read -r sid pid at; do
-    [ -n "$sid" ] || continue
+    [ -n "$at" ] || continue
     # Both are text from the state file: only digits reach kill and $((...)),
     # which would run a command substitution hidden in an array subscript.
     if [[ $pid =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$pid" 2>/dev/null; then
       dead+=("$sid")
-    elif [[ $at =~ ^[0-9]+$ ]] && [ $((NOW - at)) -gt "$TTL" ]; then
+    elif ! [[ $at =~ ^(0|[1-9][0-9]{0,17})$ ]] || [ $((NOW - at)) -gt "$TTL" ]; then
+      # Expired, or no plain decimal number at all (text, a leading zero bash
+      # would read as octal, more digits than bash can count): a record the
+      # helper never writes, and without a pid nothing else would prune it.
       dead+=("$sid")
     fi
   done <<<"$listing"
@@ -569,9 +580,11 @@ set_state() {
 
   # Fast path (see header): nothing to do when the record already says this.
   # Whether the guard would hold or not, the outcome is the same record.
+  # cur_at is text from the state file: only a plain decimal number reaches
+  # $((...)), as in mutate; anything else is written anew.
   IFS=$US read -r same cur_at home_ws home_win < <(current "$sid" "$c" "$state" "$fp" "$bg" "$own_pid" "$STARTED")
   if [ "$same" = true ] &&
-    [ "${cur_at:-0}" -eq "${cur_at:-0}" ] 2>/dev/null && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
+    [[ $cur_at =~ ^(0|[1-9][0-9]{0,17})$ ]] && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
     return 0
   fi
 

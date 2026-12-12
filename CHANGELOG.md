@@ -1,6 +1,38 @@
 # Changelog
 
-- **v1.6.1** (this): hardening after the marketplace review; the dots behave
+- **v1.6.2** (this): second round of the marketplace review. (1) The
+  installer has no destructive step left. It used to delete the
+  `.agent-alerts.*` files and reset the state file under the lock v1.6.1
+  introduced, but a helper of v1.6.0 or older still running in a live
+  session holds the old lock, so its staged write could be deleted under
+  it. The reset also wiped the dots of every live session on each update,
+  lock or no lock; a session waiting for input sends no further event, so
+  its dot stayed away. The installer now deletes and overwrites nothing in
+  the state directory and creates the state file only when it is missing;
+  records of older versions are read as they are and pruned by the helper.
+  (2) The uninstaller removes the state file, the staged files and the
+  drop log under the helper's lock; when the lock is busy for 10 s it
+  removes nothing there and prints the `rm -f` command. (3) A record whose
+  `at` is not a plain decimal number counts as expired; v1.6.1 never pruned
+  such a record when it had no `pid`. (4) Found in our own sweep for the
+  same classes: the fast path handed the session's own `at` to bash
+  arithmetic after a weaker check, so a hand-edited `"08"` ended the helper
+  with an octal error; it now uses the same test as the pruning. The
+  uninstaller's `rm -rf` of `build/` is built from the plugin id; an empty
+  or missing id in `manifest.json` now stops both scripts first. The drop
+  log was cut to its newest half by a helper that had just failed to get
+  the lock; a drop now only appends, and the next write that holds the lock
+  cuts the log. The installer merged the hooks into `settings.json` as it
+  was before the question; a change Claude Code or you made while the
+  question waited was overwritten (it survived in the backup). It now
+  merges into the file as it is after the answer. Pruning the settings
+  backups to the newest two also removed `.bak` files under other names,
+  such as a `settings.json.bak.mine` of your own; only
+  `settings.json.bak.<number>` is pruned now. Known leftovers: a helper killed
+  between staging and rename leaves a `.agent-alerts.<pid>` file until the
+  uninstall; a helper that finishes after the uninstaller's cleanup creates
+  the state file again. New tests cover every point.
+- **v1.6.1**: hardening after the marketplace review; the dots behave
   as before. (1) The installer no longer touches the state when it cannot
   get the helper's lock: it used to warn and then delete staged files and
   reset the state file anyway. It now waits up to 10 s, and on a busy lock
