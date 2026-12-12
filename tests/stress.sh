@@ -9,7 +9,7 @@
 # runs from any terminal. Asserts: the reader never sees invalid JSON, the
 # final records are exactly the expected three, the compositor was asked
 # only when a record actually changed (the fast path), no temp files remain,
-# and the lock lives outside the state directory. Prints the wall time of the
+# and locking creates no file anywhere. Prints the wall time of the
 # ninety events as the performance baseline. Exit 0 when everything holds.
 #
 #   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/stress.sh   # test the installed copy
@@ -23,6 +23,8 @@ scratch_state
 FAKE=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-fake.XXXXXX")
 cleanup() { scratch_state_cleanup; rm -rf "$FAKE"; }
 trap cleanup EXIT
+# A runtime dir of its own, to show that the helper leaves it empty.
+export XDG_RUNTIME_DIR="$FAKE/run"; mkdir -p "$XDG_RUNTIME_DIR"
 
 # The fake compositor: every call appends one byte to a counter file.
 COUNT="$FAKE/hyprctl.calls"; : >"$COUNT"
@@ -133,7 +135,10 @@ ok "compositor asked $calls times for 90 events"
 # 4. housekeeping
 [ -z "$(ls "$XDG_STATE_HOME"/omarchy/.agent-alerts.* 2>/dev/null)" ] || fail "temp files left behind: $(ls "$XDG_STATE_HOME"/omarchy/.agent-alerts.*)"
 [ -z "$(find "$XDG_STATE_HOME" -name '*lock*' 2>/dev/null)" ] || fail "a lock file inside the state directory: $(find "$XDG_STATE_HOME" -name '*lock*')"
-[ -e "${XDG_RUNTIME_DIR:-/tmp}/omarchy-agent-alert.lock" ] || fail "no lock file in ${XDG_RUNTIME_DIR:-/tmp}"
-ok "no temp files; the lock lives in ${XDG_RUNTIME_DIR:-/tmp}"
+# The lock is a flock on the state directory itself: no file, here or in /tmp
+# (-newer: a file another user planted before this run is not ours to judge).
+made=$(find "$XDG_RUNTIME_DIR" /tmp -maxdepth 1 -name 'omarchy-agent-alert*' -newer "$COUNT" 2>/dev/null)
+[ -z "$made" ] || fail "the helper created a lock file: $made"
+ok "no temp files; no lock file in the state directory, the runtime directory or /tmp"
 
 echo "PASS: tests/stress.sh (${WALL} ms)"

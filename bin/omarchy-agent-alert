@@ -122,11 +122,8 @@ trap 'exit 0' EXIT
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 FILE="$STATE_DIR/agent-alerts.json"
-# The lock lives outside STATE_DIR on purpose: Quickshell's FileView watches
-# that directory, and lock churn there would wake it for nothing.
-# Without XDG_RUNTIME_DIR the fallback in /tmp is per user: a
-# lock shared by all users would let one user's hooks stall another's.
-if [ -n "${XDG_RUNTIME_DIR:-}" ]; then LOCK=$XDG_RUNTIME_DIR/omarchy-agent-alert.lock; else LOCK=/tmp/omarchy-agent-alert.$UID.lock; fi
+# The lock is a flock on STATE_DIR itself: it creates no file, so nothing can
+# be planted in its place and Quickshell's FileView watch is not woken.
 TTL=43200 # 12h; nothing legitimately waits that long
 NOW=$(date +%s) # not $EPOCHSECONDS: tests/replay.sh hands NOW in through a date shim
 
@@ -385,10 +382,10 @@ mutate() {
   MUTATE_AFTER=""
 
   [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR" 2>/dev/null || return 0
-  # Lock and temporary file mode 600, as install.sh writes the state file:
-  # a redirection would otherwise take the caller's umask, usually 022.
+  # Temporary file mode 600, as install.sh writes the state file: a
+  # redirection would otherwise take the caller's umask, usually 022.
   umask 077
-  exec 9>"$LOCK" 2>/dev/null || { drop "cannot open lock $LOCK"; return 0; }
+  exec 9<"$STATE_DIR" 2>/dev/null || { drop "cannot open $STATE_DIR"; return 0; }
   # A hook has 10 s in total; one read-modify-write takes well under 100 ms.
   # Nine background agents writing at once lost a SessionEnd behind a 1 s
   # wait; 5 s leaves the other half of the budget for the rest.
@@ -418,9 +415,11 @@ mutate() {
   local dead=() sid pid at
   while IFS=$'\t' read -r sid pid at; do
     [ -n "$sid" ] || continue
-    if [ -n "$pid" ] && [ "$pid" != "null" ] && ! kill -0 "$pid" 2>/dev/null; then
+    # Both are text from the state file: only digits reach kill and $((...)),
+    # which would run a command substitution hidden in an array subscript.
+    if [[ $pid =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$pid" 2>/dev/null; then
       dead+=("$sid")
-    elif [ -n "$at" ] && [ "$at" != "null" ] && [ $((NOW - at)) -gt "$TTL" ]; then
+    elif [[ $at =~ ^[0-9]+$ ]] && [ $((NOW - at)) -gt "$TTL" ]; then
       dead+=("$sid")
     fi
   done <<<"$listing"

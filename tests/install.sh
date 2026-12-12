@@ -19,7 +19,8 @@
 # hooks name the helper in the plugin folder, and sudo was never called. Then
 # the uninstaller: our hooks gone, foreign hook and the rest intact, link
 # still a link, no sudo, stock widget
-# re-enabled, build/ / Omarchy hooks / state file / temp files / lock gone, the
+# re-enabled, build/ / Omarchy hooks / state file / temp files gone, no
+# lock file in the runtime directory, a busy state left alone by the installer, the
 # plugin folder itself kept (that is `omarchy plugin remove`), a settings
 # backup left behind. Then: the installer refuses without the plugin folder
 # and from a folder that is not the plugin folder, and it swaps an old <user>.workspaces clone for the plugin. Before all that,
@@ -203,6 +204,24 @@ ok "second run: settings.json byte-identical to the first"
 [ "$(grep -c "^omarchy plugin enable $ID\$" "$LOG")" = 1 ] || fail "the plugin was not enabled exactly once over three runs"
 [ "$(grep -c '^omarchy restart shell$' "$LOG")" = 3 ] || fail "shell not restarted once per run (answer n, run 1, run 2)"
 
+# --- the state is busy: the installer leaves it alone ---------------------------
+# A helper holding the lock (a flock on the state directory) has its staged
+# file there; without the lock the installer touches neither.
+echo staged >"$XDG_STATE_HOME/omarchy/.agent-alerts.999"
+echo '{"sessions":{"live":{"state":"running","ws":2,"at":1}}}' >"$WSDOTS_STATE"
+( flock 9; exec sleep 60 ) 9<"$XDG_STATE_HOME/omarchy" & HOLD=$!   # exec: killing it frees the lock
+sleep 0.3
+"$PLUGIN/install.sh" --yes >"$T/install.busy.out" 2>&1 || fail "install.sh with a busy state failed:
+$(cat "$T/install.busy.out")"
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+[ "$(cat "$XDG_STATE_HOME/omarchy/.agent-alerts.999")" = staged ] || fail "busy state: the installer removed a helper's staged file"
+jq -e '.sessions.live.state == "running"' "$WSDOTS_STATE" >/dev/null || fail "busy state: the installer reset the state file: $(cat "$WSDOTS_STATE")"
+grep -q "$WSDOTS_STATE is busy; left as it is" "$T/install.busy.out" || fail "busy state: no warning:
+$(cat "$T/install.busy.out")"
+grep -q "state  : $WSDOTS_STATE   (busy, left as it is)" "$T/install.busy.out" || fail "busy state: the summary still says reset:
+$(grep 'state  :' "$T/install.busy.out")"
+ok "busy state: staged file and state file untouched, warned, the install carried on"
+
 # The uninstaller must also remove temp files a killed helper left behind.
 echo garbage >"$XDG_STATE_HOME/omarchy/.agent-alerts.left"   # for the uninstaller to remove
 : >"$LOG"; sleep 1
@@ -227,14 +246,14 @@ grep -q "omarchy plugin remove $ID" "$T/uninstall.out" || fail "uninstall: does 
 [ -z "$(ls "$HOME/.config/omarchy/hooks"/*.d/omarchy-workspace-dots.hook 2>/dev/null)" ] || fail "uninstall: Omarchy hooks remain"
 [ ! -e "$WSDOTS_STATE" ] || fail "uninstall: state file remains"
 ! compgen -G "$XDG_STATE_HOME/omarchy/.agent-alerts.*" >/dev/null || fail "uninstall: temp files remain"
-[ ! -e "$XDG_RUNTIME_DIR/omarchy-agent-alert.lock" ] || fail "uninstall: lock file remains"
+! compgen -G "$XDG_RUNTIME_DIR/omarchy-agent-alert*" >/dev/null || fail "a lock file was created in the runtime directory"
 [ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "uninstall: expected 2 backups next to the link target (run 1, uninstall), got $(ls "$T/drive")"
 # A third change keeps the newest two.
 sleep 1; "$PLUGIN/install.sh" --yes >"$T/install.x.out" 2>&1 || fail "re-install failed: $(cat "$T/install.x.out")"
 [ "$(ls "$T/drive"/settings.json.bak.* | wc -l)" = 2 ] || fail "a third change: expected the newest 2 backups, got $(ls "$T/drive")"
 "$PLUGIN/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed: $(cat "$T/uninstall.out")"
 grep -q '^omarchy restart shell$' "$LOG" || fail "uninstall: shell not restarted"
-ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, no sudo, build/Omarchy hooks/state/temp/lock removed, plugin folder kept, backups next to the target, newest 2 kept"
+ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, no sudo, build/Omarchy hooks/state/temp removed, no lock file, plugin folder kept, backups next to the target, newest 2 kept"
 
 # --- the settings file is a plain file (laptop) ------------------------------
 rm -f "$SETTINGS"; echo '{}' >"$SETTINGS"; chmod 644 "$SETTINGS"

@@ -178,23 +178,22 @@ fi
 # --- 4. state + reload ------------------------------------------------------
 # The state file format changed in v1.1 (records are per session, not per
 # workspace), so start from an empty v1.1 document. Live sessions write
-# themselves back on their next hook event. Done under the helper's lock so an
-# event landing right now is not torn, and its leftovers (.agent-alerts.*
-# temp files from a killed helper) go with it.
+# themselves back on their next hook event. Done under the helper's lock (a
+# flock on the state directory itself) so an event landing right now is not
+# torn, and its leftovers (.agent-alerts.* temp files from a killed helper) go
+# with it. Without the lock nothing is touched: the helper prunes dead and
+# expired records on its own.
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 state="$state_dir/agent-alerts.json"
-# The helper's lock (see LOCK there): per user, also without XDG_RUNTIME_DIR.
-if [ -n "${XDG_RUNTIME_DIR:-}" ]; then lock=$XDG_RUNTIME_DIR/omarchy-agent-alert.lock; else lock=/tmp/omarchy-agent-alert.$UID.lock; fi
 say "Resetting $state"
 mkdir -p "$state_dir"
+state_reset=1
 (
-  flock -w 2 9 || warn "state file busy; resetting it anyway"
-  rm -f "$state_dir"/.agent-alerts.*
-  tmp=$(mktemp "$state_dir/.agent-alerts.XXXXXX")
-  printf '{"sessions":{}}\n' > "$tmp"
-  chmod 600 "$tmp"
-  mv -f "$tmp" "$state"
-) 9>"$lock"
+  flock -w 10 9 || exit 1
+  rm -f "$state_dir"/.agent-alerts.* &&
+    tmp=$(mktemp "$state_dir/.agent-alerts.XXXXXX") &&
+    printf '{"sessions":{}}\n' > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$state"
+) 9<"$state_dir" || { state_reset=0; warn "$state is busy; left as it is (live sessions keep their records)"; }
 
 # --- 5. build the widget, restart the shell, check it loaded ----------------
 say "Building $plugin_dir/Workspaces.qml and restarting the Omarchy shell"
@@ -207,14 +206,15 @@ case $sync_rc in
 esac
 
 if [ "$hooks_added" = 1 ]; then hooks_line=$settings; else hooks_line="not added to $settings (see below)"; fi
+if [ "$state_reset" = 1 ]; then state_line="reset; live sessions repopulate it on their next event"; else state_line="busy, left as it is"; fi
 cat <<DONE
 
-Installed ai_dots v1.6.0.
+Installed ai_dots v1.6.1.
   plugin : $plugin_root  (id $plugin_id; helper, sounds and widget builder run from here)
   widget : $plugin_dir  (built from the stock widget + workspaces-dots.patch)
   sync   : $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook  (rebuild the widget after an Omarchy update)
   hooks  : $hooks_line
-  state  : $state   (reset; live sessions repopulate it on their next event)
+  state  : $state   ($state_line)
 DONE
 
 if [ ${#old_root[@]} -gt 0 ]; then

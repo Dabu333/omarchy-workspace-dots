@@ -8,8 +8,6 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib/install-common.sh"
 plugin_id=$(jq -r .id "$here/manifest.json")
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
-# The helper's lock: per user, also without XDG_RUNTIME_DIR.
-if [ -n "${XDG_RUNTIME_DIR:-}" ]; then lock=$XDG_RUNTIME_DIR/omarchy-agent-alert.lock; else lock=/tmp/omarchy-agent-alert.$UID.lock; fi
 
 # Write <tmp> over <target> only when it means something else; else keep the
 # file as it is (formatting included) and only make it private.
@@ -77,9 +75,9 @@ rm -rf -- "$plugins/$plugin_id/build"
 rm -f "$HOME/.config/omarchy/hooks/post-update.d/omarchy-workspace-dots.hook" \
       "$HOME/.config/omarchy/hooks/post-boot.d/omarchy-workspace-dots.hook"
 
-# --- 4. state file, its temp files, the drop log, the lock -------------------
+# --- 4. state file, its temp files, the drop log -----------------------------
 say "Removing $state_dir/agent-alerts.json"
-rm -f "$state_dir/agent-alerts.json" "$state_dir"/.agent-alerts.* "$state_dir"/agent-alert.log* "$lock"
+rm -f "$state_dir/agent-alerts.json" "$state_dir"/.agent-alerts.* "$state_dir"/agent-alert.log*
 
 omarchy restart shell >/dev/null 2>&1 || true
 if [ ${#old_root[@]} -gt 0 ]; then
