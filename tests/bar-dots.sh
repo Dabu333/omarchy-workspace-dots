@@ -18,12 +18,12 @@
 #
 # Calibration seeds a green (done) record from a scratch window that opens
 # directly on a workspace off screen, walks the window across the workspaces
-# and records where the new green dot shows up for each pill, as "ws x y"
-# lines in $XDG_RUNTIME_DIR/wsdots-test/calibration below a first line
+# and records where the green dot that comes and goes with the window shows
+# up for each pill, as "ws x y" lines in
+# $XDG_RUNTIME_DIR/wsdots-test/calibration below a first line
 # "monitor <name>".
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-need grim magick jq hyprctl
 
 CALIB="$WSDOTS_RUN/calibration"
 STRIP_W=600
@@ -72,45 +72,65 @@ blobs() {
     }'
 }
 
-# One new green blob relative to $1 after the scratch window sat on ws $2 for
-# a moment; prints "x y" of that dot or nothing.
-new_dot_on() {
-  local before=$1 ws=$2 after new
-  move_window "$SCRATCH_ADDR" "$ws"
-  sleep 1.2
-  after=$(shot | pixels | blobs "$(theme_color green)")
-  new=$(comm -13 <(sort <<<"$before") <(sort <<<"$after"))
+# The scratch window's dot among the green blobs of three shots in a row:
+# $1 before the window came to the pill, $2 with the window on it, $3 after
+# the window left again. The dot is in $2 only. A pill that turned green by
+# itself in the meantime (a session of the user's finished) is new in $2 as
+# well, but it stays in $3, so it is not taken for the dot. Prints "x y" of
+# the dot or nothing.
+moved_dot() {
+  local new minx miny
+  new=$(comm -23 <(sort <<<"$2") <(printf '%s\n%s\n' "$1" "$3" | sort))
   [ -n "$new" ] || return 1
-  # The dot is the leftmost new blob; the pill's green label may follow as a
+  # The dot is the leftmost such blob; the pill's green label may follow as a
   # second one when the glyph sits more than 3 px away from the dot.
   read -r minx miny _ <<<"$(sort -n <<<"$new" | head -1)"
   # The dot is 4 px with antialiased edges; its solid core is 1 px in.
   echo "$((minx + 1)) $((miny + 1))"
 }
 
+# "ws x y" lines on stdin: the first x that two pills share, or nothing.
+shared_x() { awk 'seen[$2]++ { print $2; exit }'; }
+
+green_blobs() { shot | pixels | blobs "$(theme_color green)"; }
+
 # Measure every pill the scratch window can visit: "ws x y" per line. A
 # workspace on any monitor's screen is skipped (nothing may change on the
 # user's screen), as is a pill that already shows done/input/error (no new
 # blob appears there).
 calibrate() {
-  local before dot ws n=0
+  local dot ws x i n=0
+  local -a seq=() lists=()
   use_monitor "${1:-$(focused_monitor)}"
   fullscreen_active "$MON" && { echo cannot-assert; exit 2; }
-  before=$(shot | pixels | blobs "$(theme_color green)")
+  lists[0]=$(green_blobs)
   ws=$(candidate_workspaces "$MON" | head -1)
   [ -n "$ws" ] || fail "calibration: every one of the first five workspaces of $MON's block is on a monitor's screen"
   scratch_open "$ws"
   trap 'scratch_cleanup wsdots-calib' EXIT
   scratch_seed wsdots-calib done
   has_record wsdots-calib || fail "calibration: the helper wrote no record (helper: $WSDOTS_HELPER)"
+  # One shot per pill with the window on it, then one with the window gone.
+  for ws in $(candidate_workspaces "$MON" | sort -n); do
+    move_window "$SCRATCH_ADDR" "$ws"
+    sleep 1.2
+    seq+=("$ws")
+    lists+=("$(green_blobs)")
+  done
+  scratch_cleanup wsdots-calib
+  sleep 1.2
+  lists+=("$(green_blobs)")
   mkdir -p "$WSDOTS_RUN"
   echo "monitor $MON" >"$CALIB.tmp"
-  for ws in $(candidate_workspaces "$MON" | sort -n); do
-    dot=$(new_dot_on "$before" "$ws") || { note "pill $ws: no new green dot (already coloured?)"; continue; }
+  for i in "${!seq[@]}"; do
+    ws=${seq[i]}
+    dot=$(moved_dot "${lists[i]}" "${lists[i + 1]}" "${lists[i + 2]}") || { note "pill $ws: no new green dot (already coloured?)"; continue; }
     echo "$ws $dot" >>"$CALIB.tmp"
     n=$((n + 1))
   done
   [ "$n" -gt 0 ] || fail "calibration: no new green dot appeared on any pill of the bar on $MON at $ORIGIN"
+  x=$(sed 1d "$CALIB.tmp" | shared_x)
+  [ -z "$x" ] || fail "calibration: two pills measured at the same x=$x ($(sed 1d "$CALIB.tmp" | tr '\n' ';')); the bar changed during the run, run it again"
   mv -f "$CALIB.tmp" "$CALIB"
   echo "calibrated $n pills on $MON at $ORIGIN (ws x y): $(sed 1d "$CALIB" | tr '\n' ';')"
 }
@@ -148,6 +168,10 @@ classify() {
   elif [ $hit_other = 1 ]; then echo running
   else echo none; fi
 }
+
+# Sourced (tests/calibration.sh): the functions only.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+need grim magick jq hyprctl
 
 case ${1:-} in
 calibrate) calibrate "${2:-}" ;;

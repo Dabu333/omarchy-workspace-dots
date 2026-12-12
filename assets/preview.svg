@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <!-- Source of preview.png (marketplace card and detail picture). Render: rsvg-convert -w 1600 -h 900 assets/preview.svg -o preview.png -->
+  <rect width="1600" height="900" fill="#1a1b26"/>
+  <text x="800" y="185" text-anchor="middle" font-family="JetBrainsMono Nerd Font, monospace" font-weight="700" font-size="76" fill="#c0caf5">ai_dots</text>
+  <text x="800" y="242" text-anchor="middle" font-family="Noto Sans, sans-serif" font-size="30" fill="#565f89">Claude Code status on every workspace number</text>
+  <rect x="120" y="330" width="1360" height="140" rx="18" fill="#16161e" stroke="#2c2f43" stroke-width="2"/>
+  <text x="280" y="436" text-anchor="middle" font-family="JetBrainsMono Nerd Font, monospace" font-size="96" fill="#a9b1d6">1</text>
+  <circle cx="222" cy="342" r="15" fill="#a9b1d6"/>
+  <line x1="280" y1="492" x2="280" y2="532" stroke="#414868" stroke-width="2"/>
+  <text x="280" y="582" text-anchor="middle" font-family="Noto Sans, sans-serif" font-weight="700" font-size="36" fill="#a9b1d6">white</text>
+  <text x="280" y="628" text-anchor="middle" font-family="Noto Sans, sans-serif" font-size="31" fill="#a9b1d6">working</text>
+  <text x="540" y="436" text-anchor="middle" font-family="JetBrainsMono Nerd Font, monospace" font-size="96" fill="#e0af68">2</text>
+  <circle cx="482" cy="342" r="15" fill="#e0af68"/>
+  <line x1="540" y1="492" x2="540" y2="532" stroke="#414868" stroke-width="2"/>
+  <text x="540" y="582" text-anchor="middle" font-family="Noto Sans, sans-serif" font-weight="700" font-size="36" fill="#e0af68">yellow</text>
+  <text x="540" y="628" text-anchor="middle" font-family="Noto Sans, sans-serif" font-size="31" fill="#a9b1d6">needs you</text>
+  <text x="800" y="436" text-anchor="middle" font-family="JetBrainsMono Nerd Font, monospace" font-size="96" fill="#9ece6a">3</text>
+  <circle cx="742" cy="342" r="15" fill="#9ece6a"/>
+  <line x1="800" y1="492" x2="800" y2="532" stroke="#414868" stroke-width="2"/>
+  <text x="800" y="582" text-anchor="middle" font-family="Noto Sans, sans-serif" font-weight="700" font-size="36" fill="#9ece6a">green</text>
+  <text x="800" y="628" text-anchor="middle" font-family="Noto Sans, sans-serif" font-size="31" fill="#a9b1d6">finished</text>
+  <text x="1060" y="436" text-anchor="middle" font-family="JetBrainsMono Nerd Font, monospace" font-size="96" fill="#f7768e">4</text>
+  <circle cx="1002" cy="342" r="15" fill="#f7768e"/>
+  <line x1="1060" y1="492" x2="1060" y2="532" stroke="#414868" stroke-width="2"/>
+  <text x="1060" y="582" text-anchor="middle" font-family="Noto Sans, sans-serif" font-weight="700" font-size="36" fill="#f7768e">red</text>
+  <text x="1060" y="628" text-anchor="middle" font-family="Noto Sans, sans-serif" font-size="31" fill="#a9b1d6">failed</text>
+  <text x="1320" y="436" text-anchor="middle" font-family="JetBrainsMono Nerd Font, monospace" font-size="96" fill="#a9b1d6">5</text>
+  <line x1="1320" y1="492" x2="1320" y2="532" stroke="#414868" stroke-width="2"/>
+  <text x="1320" y="582" text-anchor="middle" font-family="Noto Sans, sans-serif" font-weight="700" font-size="36" fill="#565f89">no dot</text>
+  <text x="1320" y="628" text-anchor="middle" font-family="Noto Sans, sans-serif" font-size="31" fill="#a9b1d6">no session</text>
+  <text x="800" y="748" text-anchor="middle" font-family="Noto Sans, sans-serif" font-size="27" fill="#565f89">white and yellow pulse (slow / fast) · green and red stay until you have seen the workspace</text>
+</svg>
