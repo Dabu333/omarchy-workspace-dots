@@ -182,6 +182,64 @@ else
   say "Left $settings as it is"
 fi
 
+# --- 3b. Codex hooks ----------------------------------------------------------
+# Only when Codex is installed. hooks.json is the user's: one group of ours is
+# appended to the end of each event's list, and only where that exact group is
+# not there yet. Codex remembers its review of a hook by the hook's place in
+# the list, so nothing that is not ours is moved or rewritten, and a file this
+# cannot read as a hooks file is left exactly as it is. Codex runs a hook only
+# after the user has confirmed it in Codex's own review; nothing here touches
+# that.
+codex_state=absent
+merge_codex() { # merge_codex < hooks.json  > hooks.json with our entries
+  jq --slurpfile ours "$here/hooks/codex-hooks.json" "$codex_jq"'
+  if codex_hooks_ok | not then error("not a hooks file") else . end
+  | .hooks = (reduce ($ours[0] | to_entries[]) as $e (
+      (.hooks // {}) | strip_events($ours[0] | keys);
+      .[$e.key] = ((.[$e.key] // []) | if any(.[]; . == $e.value[0]) then . else strip + $e.value end)))'
+}
+if command -v codex >/dev/null 2>&1; then
+  say "Checking the Codex hooks in $codex_hooks"
+  codex_target=$(readlink -f "$codex_hooks" 2>/dev/null) || codex_target=$codex_hooks
+  merge_codex_now() {
+    if [ -f "$codex_target" ]; then codex_merged=$(merge_codex <"$codex_target" 2>/dev/null); else codex_merged=$(merge_codex <<<'{}'); fi
+  }
+  if ! merge_codex_now; then
+    codex_state=unreadable
+    warn "$codex_hooks is not a hooks file this installer can read; left exactly as it is, no Codex hooks added"
+  elif [ -f "$codex_target" ] && [ "$(jq -cS . <<<"$codex_merged")" = "$(jq -cS . "$codex_target")" ]; then
+    codex_state=added
+    say "$codex_hooks already holds the hooks; left as it is"
+  else
+    cat <<ASK
+
+Dots for Codex sessions need $(jq '[.[][].hooks[]] | length' "$here/hooks/codex-hooks.json") hooks in $codex_hooks, one for each of these Codex events:
+  $(jq -r 'keys_unsorted | join(", ")' "$here/hooks/codex-hooks.json")
+Each one runs $helper. Your other hooks stay as they are, in their places.
+ASK
+    if [ -f "$codex_target" ]; then echo "A backup is written first: $codex_target.bak.$ts"; fi
+    if [ "$assume_yes" = 1 ]; then echo "Adding the hooks (--yes)."; answer=y; else read -r -p "Add the hooks? [y/N] " answer || answer=; fi
+    case $answer in
+    y|Y|yes|Yes|YES)
+      # Merge into the file as it is now, not as it was before the question.
+      if merge_codex_now; then
+        mkdir -p "$(dirname "$codex_target")"
+        tmp=$(mktemp "$(dirname "$codex_target")/.hooks.json.XXXXXX")
+        printf '%s\n' "$codex_merged" >"$tmp"
+        chmod 600 "$tmp"
+        if [ -f "$codex_target" ]; then backup_settings "$codex_target"; say "backup: $codex_target.bak.$ts"; fi
+        mv -f "$tmp" "$codex_target"
+        codex_state=added
+        say "Added the hooks to $codex_hooks"
+      else
+        codex_state=unreadable
+        warn "$codex_hooks changed into something this installer cannot read; left exactly as it is"
+      fi ;;
+    *) codex_state=declined; say "Left $codex_hooks as it is" ;;
+    esac
+  fi
+fi
+
 # --- 4. state -----------------------------------------------------------------
 # The state file and the .agent-alerts.* files next to it belong to the
 # helpers of the live sessions, of whatever version: the installer deletes and
@@ -226,6 +284,16 @@ DONE
 if [ ${#old_root[@]} -gt 0 ]; then
   warn "an older install left root-owned files that are no longer used. Remove them with:
   sudo rm -rf ${old_root[*]}"
+fi
+
+if [ "$codex_state" = added ]; then
+  cat <<CODEX
+
+Codex runs a hook only once you have confirmed it: at its next start Codex
+asks you to review the new hooks (later: /hooks inside Codex). They are the
+nine entries titled "ai_dots: update the workspace dot". Until then Codex
+sessions show no dot.
+CODEX
 fi
 
 if [ "$hooks_added" = 0 ]; then

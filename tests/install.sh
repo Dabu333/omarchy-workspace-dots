@@ -76,6 +76,16 @@ case "\$1 \$2" in
 esac
 FAKE
 chmod +x "$T"/fake/*
+# No Codex until the Codex part at the end: a codex on this machine's PATH
+# would add a second question to every run above it.
+unset CODEX_HOME
+# A PATH folder that holds codex is replaced by one of links to all else in it.
+PATH=$(n=0; tr ':' '\n' <<<"$PATH" | while IFS= read -r d; do
+  if [ -x "$d/codex" ]; then
+    n=$((n + 1)); mkdir "$T/path$n"; cp -s "$d"/* "$T/path$n/" 2>/dev/null; rm -f "$T/path$n/codex"; d="$T/path$n"
+  fi
+  printf '%s\n' "$d"
+done | paste -sd:)
 export PATH="$T/fake:$PATH"
 
 # --- scratch settings: symlink, foreign hook, stale v1.0 wiring of ours ------
@@ -392,5 +402,98 @@ mkdir -p "$OLD"; echo '// the user'"'"'s own clone' >"$OLD/Workspaces.qml"
 [ -f "$OLD/Workspaces.qml" ] || fail "migration: removed a <user>.workspaces clone that was not ours"
 ! grep -q '^omarchy plugin disable wsdots.workspaces' "$LOG" || fail "migration: disabled a clone that was not ours"
 ok "old install: the <user>.workspaces clone holding .dots-sync is disabled and removed, the plugin takes its place; a foreign clone stays"
+
+# --- Codex: hooks.json in the Codex home ----------------------------------------
+# Without codex on PATH (every run above) the installer touches no Codex file.
+[ ! -e "$HOME/.codex" ] || fail "without codex on PATH the installer made $HOME/.codex"
+printf '#!/bin/bash\necho codex-cli 0.175.0\n' >"$T/fake/codex"; chmod +x "$T/fake/codex"
+CX="$HOME/.codex/hooks.json"
+OURS_CX="$REPO/hooks/codex-hooks.json"
+cx_ours() { jq '[.hooks // {} | .[][] | .hooks[]? | select(.command | tostring | test("omarchy-agent-alert"))] | length' "$1"; }
+# no hooks.json yet: created, mode 600, the nine entries and nothing else
+"$PLUGIN/install.sh" --yes >"$T/cx.1.out" 2>&1 || fail "install.sh with codex failed: $(cat "$T/cx.1.out")"
+[ "$(jq -cS .hooks "$CX")" = "$(jq -cS . "$OURS_CX")" ] || fail "codex, no file: hooks.json is $(cat "$CX")"
+[ "$(jq -c 'keys' "$CX")" = '["hooks"]' ] || fail "codex: top-level keys $(jq -c keys "$CX") (Codex drops a file with any but description and hooks)"
+[ "$(stat -c %a "$CX")" = 600 ] || fail "codex: hooks.json mode is $(stat -c %a "$CX")"
+grep -q 'review the new hooks' "$T/cx.1.out" || fail "codex: the end does not name Codex's review"
+ok "codex, no hooks.json: created with the nine entries, mode 600; the review in Codex is named"
+# a foreign file: entries before ours-to-be, a matcher group, a stale entry of
+# ours on an event no longer wired (alone, and sharing a group), a description
+cat >"$CX" <<'JSON'
+{
+  "description": "mine",
+  "hooks": {
+    "Stop": [ { "hooks": [ { "type": "command", "command": "notify-send stop" } ] } ],
+    "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "audit", "timeout": 5 } ] },
+                    { "hooks": [ { "type": "command", "command": "~/x/omarchy-agent-alert --agent codex running", "timeout": 10 } ] },
+                    { "hooks": [ { "type": "command", "command": "later" } ] } ],
+    "SessionStart": [ { "hooks": [ { "type": "command", "command": "omarchy-agent-alert --agent codex running" },
+                                   { "type": "command", "command": "greet" } ] } ],
+    "PreCompact": [ { "hooks": [ { "type": "command", "command": "omarchy-agent-alert --agent codex running" } ] } ],
+    "PostCompact": []
+  }
+}
+JSON
+"$PLUGIN/install.sh" --yes >"$T/cx.2.out" 2>&1 || fail "install.sh over a foreign hooks.json failed: $(cat "$T/cx.2.out")"
+cx_foreign() { # the file's foreign entries, in their order
+  jq -c '[.description, (.hooks.Stop[0]), (.hooks.PreToolUse | map(select(.hooks[0].command | test("omarchy-agent-alert") | not))),
+          .hooks.SessionStart, .hooks.PostCompact]' "$1"; }
+WANT_FOREIGN='["mine",{"hooks":[{"type":"command","command":"notify-send stop"}]},[{"matcher":"Bash","hooks":[{"type":"command","command":"audit","timeout":5}]},{"hooks":[{"type":"command","command":"later"}]}],[{"hooks":[{"type":"command","command":"greet"}]}],[]]'
+[ "$(cx_foreign "$CX")" = "$WANT_FOREIGN" ] || fail "codex: foreign entries changed: $(cx_foreign "$CX")"
+[ "$(jq -c '[.hooks.Stop[0].hooks[0].command, .hooks.PreToolUse[0].matcher]' "$CX")" = '["notify-send stop","Bash"]' ] || fail "codex: a foreign entry lost its place at the head of its list"
+for e in $(jq -r 'keys[]' "$OURS_CX"); do
+  [ "$(jq -c --arg e "$e" '.hooks[$e][-1]' "$CX")" = "$(jq -c --arg e "$e" '.[$e][0]' "$OURS_CX")" ] || fail "codex: the last $e entry is not ours: $(jq -c --arg e "$e" '.hooks[$e]' "$CX")"
+done
+[ "$(cx_ours "$CX")" = 9 ] || fail "codex: $(cx_ours "$CX") hooks of ours, want 9 (stale ones out)"
+jq -e '.hooks | has("PreCompact") | not' "$CX" >/dev/null || fail "codex: an event that held only a stale hook of ours stayed"
+ls "$CX".bak.* >/dev/null 2>&1 || fail "codex: no backup of the changed hooks.json"
+ok "codex, foreign hooks.json: ours appended last on nine events, stale ones of ours out, foreign entries and their places kept, backup written"
+cp "$CX" "$T/cx.before"
+"$PLUGIN/install.sh" --yes >"$T/cx.3.out" 2>&1 || fail "second install.sh with codex failed"
+cmp -s "$CX" "$T/cx.before" || fail "codex, second run: hooks.json changed"
+grep -q 'already holds the hooks' "$T/cx.3.out" || fail "codex, second run: not reported as already there"
+ok "codex, second run: hooks.json byte-identical, nothing added twice"
+# asked on a terminal: Claude Code's hooks are in place, so the one question is Codex's
+rm -f "$CX"
+printf 'n\n' | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/cx.no.out" 2>&1 || fail "install.sh, codex answered n, failed"
+[ ! -e "$CX" ] || fail "codex, answer n: hooks.json was created"
+printf 'y\n' | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/cx.yes.out" 2>&1 || fail "install.sh, codex answered y, failed"
+[ "$(cx_ours "$CX")" = 9 ] || fail "codex, answer y: $(cx_ours "$CX") hooks"
+ok "codex, asked: n leaves no hooks.json, y adds the nine entries"
+# a file the installer cannot read as a hooks file: byte-identical afterwards
+for bad in '{ "hooks": { "Stop": [ ' '{"hooks":[]}' '{"hooks":{"Stop":{}}}' '{"hooks":{"Stop":["x"]}}' '[]'; do
+  printf '%s' "$bad" >"$CX"; cp "$CX" "$T/cx.bad"
+  "$PLUGIN/install.sh" --yes >"$T/cx.bad.out" 2>&1 || fail "install.sh failed over the hooks.json '$bad'"
+  cmp -s "$CX" "$T/cx.bad" || fail "codex: the installer changed the unreadable hooks.json '$bad'"
+  grep -q 'left exactly as it is' "$T/cx.bad.out" || fail "codex: no warning for '$bad'"
+  "$PLUGIN/uninstall.sh" >"$T/cx.bad.out" 2>&1 || fail "uninstall.sh failed over the hooks.json '$bad'"
+  cmp -s "$CX" "$T/cx.bad" || fail "codex: the uninstaller changed the unreadable hooks.json '$bad'"
+  grep -q 'left exactly as it is' "$T/cx.bad.out" || fail "codex: no uninstall warning for '$bad'"
+done
+ok "codex, a hooks.json that is no hooks file: installer and uninstaller leave it byte-identical and say so"
+# the uninstaller: exactly ours go
+cp "$T/cx.before" "$CX"
+"$PLUGIN/uninstall.sh" >"$T/cx.un.out" 2>&1 || fail "uninstall.sh with codex failed: $(cat "$T/cx.un.out")"
+[ "$(cx_ours "$CX")" = 0 ] || fail "codex, uninstall: $(cx_ours "$CX") hooks of ours left"
+[ "$(cx_foreign "$CX")" = "$WANT_FOREIGN" ] || fail "codex, uninstall: foreign entries changed: $(cx_foreign "$CX")"
+[ "$(jq -c '.hooks | keys' "$CX")" = '["PostCompact","PreToolUse","SessionStart","Stop"]' ] || fail "codex, uninstall: events left: $(jq -c '.hooks | keys' "$CX")"
+ok "codex, uninstall: our entries gone, foreign entries and their order kept"
+rm -f "$CX" "$CX".bak.*
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install with codex failed"
+"$PLUGIN/uninstall.sh" >"$T/cx.un2.out" 2>&1 || fail "uninstall.sh with codex failed"
+[ ! -e "$CX" ] || fail "codex, uninstall: a hooks.json that held only ours stayed: $(cat "$CX")"
+ok "codex, uninstall: a hooks.json that held only ours is removed"
+# a hooks.json of the user's that holds no hook at all is not ours to remove
+printf '{"hooks":{}}\n' >"$CX"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh with an empty codex hooks.json failed"
+[ "$(cat "$CX")" = '{"hooks":{}}' ] || fail "codex, uninstall: a hooks.json without any hook was removed or changed"
+rm -f "$CX"
+ok "codex, uninstall: a hooks.json that holds no hook stays as it is"
+# CODEX_HOME names the home
+CODEX_HOME="$T/cxhome" "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "install.sh with CODEX_HOME failed"
+{ [ "$(cx_ours "$T/cxhome/hooks.json")" = 9 ] && [ ! -e "$CX" ]; } || fail "codex: CODEX_HOME not honoured"
+CODEX_HOME="$T/cxhome" "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh with CODEX_HOME failed"
+[ ! -e "$T/cxhome/hooks.json" ] || fail "codex: the uninstaller left \$CODEX_HOME/hooks.json"
+ok "codex: \$CODEX_HOME names the home for installer and uninstaller"
 
 echo PASS
