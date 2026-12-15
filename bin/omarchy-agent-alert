@@ -461,14 +461,20 @@ chime() {
 }
 
 # The part of a record an event decides, as a jq expression over the stored
-# record $r with one %s for the open-expr: the new "open" list (the open-expr,
-# evaluated with $open bound to the stored list), the state ("input" while
-# that list is non-empty, else $st) and "bg" ($bg, or the stored list when
-# $bg is null). A record from before "open" existed holds its prompt in
-# "tool": one main-thread prompt.
+# record $r with one %s for the open-expr and one for the bg-expr: the new
+# "open" list (the open-expr, evaluated with $open bound to the stored list),
+# the new "bg" (the bg-expr; $tasks is the stored "bg" in both; BG_KEPT
+# when the adapter names none: $bg, or the stored list when $bg is null) and
+# the state: "input" while "open" is non-empty, else $st, except that a
+# session with work left in "bg" is not done but running. A record from
+# before "open" existed holds its prompt in "tool": one main-thread prompt.
 # shellcheck disable=SC2016 # jq's variables, not bash's
-DECIDED='(($r.open // (if $r != null and $r.state == "input" then [{by: "", tool: ($r.tool // ""), at: ($r.at // 0)}] else [] end)) as $open | (%s)) as $o
-    | {state: (if ($o | length) > 0 then "input" else $st end), open: $o, bg: ($bg // $r.bg // [])}'
+DECIDED='(($r.bg | arrays) // []) as $tasks
+    | (($r.open // (if $r != null and $r.state == "input" then [{by: "", tool: ($r.tool // ""), at: ($r.at // 0)}] else [] end)) as $open | (%s)) as $o
+    | (%s) as $b
+    | {state: (if ($o | length) > 0 then "input" elif $st == "done" and ($b | length) > 0 then "running" else $st end), open: $o, bg: $b}'
+# shellcheck disable=SC2016
+BG_KEPT='$bg // $r.bg // []'
 # The stored records, read once without the lock, as one line of four fields
 # separated by US (which `read` never collapses the way it does whitespace):
 #   1. whether $1 (DECIDED with its open-expr) is what the session's record already
@@ -524,17 +530,22 @@ started_at() {
 REFRESH=1200
 
 # Record an event for the session. The adapter's way to write:
-#   write_state <state> [open-expr] [guard] [bg] [jq option ...]
+#   write_state <state> [open-expr] [guard] [bg] [bg-expr] [jq option ...]
 # A write also drops every other record of the same agent process: one
 # process is in one session at a time, and an agent may switch its session
 # id without a reliable end event for the old one.
-#   state      what the record says when no prompt is open
+#   state      what the record says when no prompt is open; "done" while
+#              the new "bg" names work is written as "running"
 #   open-expr  jq expression for the new "open" list over $open (the stored
-#              list), $at (now), $bg. Default: $open.
+#              list), $at (now), $bg, $tasks (the stored "bg"). Default: $open.
 #   guard      jq boolean over $r (the stored record or null), $at; the
 #              record is written only when it holds. Default true.
 #   bg         JSON array for the new "bg" field; default null keeps the
 #              stored list.
+#   bg-expr    jq expression for the new "bg" list over $tasks (the stored
+#              list), $bg and $at, for an agent whose payloads name one task
+#              at a time. Default: bg, as above. An argument that starts
+#              with "-" is no bg-expr but the first jq option.
 #   jq option  `--arg name value` / `--argjson name value`, naming the
 #              adapter's own variables for its two expressions. The values
 #              come from the payload and stay data; the expressions are the
@@ -546,11 +557,15 @@ REFRESH=1200
 # The names the core's jq programs use. An adapter's variable under one of
 # them would replace the core's value (of two options with one name jq keeps
 # the first) or be hidden by it.
-CORE_NAMES=" key sid legacy agent st bg at pid since wss wins dead r open o c home "
+CORE_NAMES=" key sid legacy agent st bg at pid since wss wins dead r open o c home tasks b "
 write_state() {
-  local state=${1:-} openexpr=${2:-'$open'} guard=${3:-true} bg=${4:-null} c
+  local state=${1:-} openexpr=${2:-'$open'} guard=${3:-true} bg=${4:-null} bgexpr=$BG_KEPT c
   local same cur_at i
   shift $(($# < 4 ? $# : 4))
+  if [ $# -gt 0 ] && [[ $1 != -* ]]; then
+    bgexpr=${1:-$BG_KEPT}
+    shift
+  fi
   [ -n "$KEY" ] || return 0
   local -a own=("$@")
   [ $((${#own[@]} % 3)) = 0 ] || { drop "adapter: a jq option without a name or a value"; return 0; }
@@ -562,7 +577,7 @@ write_state() {
     [[ $CORE_NAMES != *" ${own[i + 1]} "* ]] || { drop "adapter: a jq variable under a name of the core's"; return 0; }
   done
   # shellcheck disable=SC2059 # DECIDED is the format
-  printf -v c "$DECIDED" "$openexpr" # not $(...): no fork
+  printf -v c "$DECIDED" "$openexpr" "$bgexpr" # not $(...): no fork
   local -a vars=("$@" "${STORED_ARGS[@]}" --arg st "$state" --argjson bg "$bg" --argjson at "$NOW")
 
   # The agent process above this hook, from /proc alone (no client list:
