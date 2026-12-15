@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "dabu333.workspace-dots",
   "name": "ai_dots",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "author": "Dabu333",
   "license": "MIT",
-  "description": "Multitask with Claude Code without losing track. Every workspace number in the bar gets a coloured status dot (working, needs you, finished, failed) and a sound plays when a session finishes, fails or needs you. Stop cycling through workspaces to check.",
+  "description": "Multitask with your AI coding agents without losing track. Works with Claude Code and Codex. Every workspace number in the bar gets a coloured status dot (working, needs you, finished, failed) and a sound plays when a session finishes, fails or needs you. Stop cycling through workspaces to check.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "ai_dots",
-    "description": "Workspace numbers with Claude Code status dots",
+    "description": "Workspace numbers with AI agent status dots",
     "category": "Compositor",
     "defaultSection": "left",
     "allowMultiple": false
