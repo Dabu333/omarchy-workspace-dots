@@ -1041,4 +1041,35 @@ rm -rf "$LINKD" "$ALOG"
 ok "through a symlink the helper uses its own plugin folder; by its bare name it sources nothing"
 reset
 
+# 21i. what an adapter hands to write_state for jq is `--arg name value` or
+# `--argjson name value` under names of its own: another jq option, a name
+# the core's programs use, or an option cut short writes one log line and no
+# record. An adapter that names no process (AGENT_COMM) is none. Run with a
+# copy of the plugin folder whose adapter passes on what STUB_OPTS holds.
+STUBD=$(mktemp -d)
+cp -r "$(dirname "$REAL")/../bin" "$(dirname "$REAL")/../lib" "$STUBD/"
+cat >"$STUBD/lib/agents/claude.sh" <<'STUB'
+AGENT_COMM=${STUB_COMM-claude}
+agent_read() { SID=unit-test EVENT=Stop; }
+# shellcheck disable=SC2086 # the options, one word each
+agent_event() { write_state done '' '' '' $STUB_OPTS; }
+STUB
+stub() { STUB_OPTS=$1 "$STUBD/bin/omarchy-agent-alert" done </dev/null || fail "the stub adapter exited non-zero for '$1'"; }
+for bad in "--arg key evil" "--arg sid evil" "--argjson legacy true" "--arg agent evil" "--argjson at 1" "--argjson pid 1" \
+  "--arg r x" "--rawfile mine /etc/hostname" "--slurpfile mine /etc/hostname" "-f /etc/hostname x" "--arg mine" "--arg mine 1 --arg"; do
+  rm -f "$ALOG"
+  stub "$bad"
+  [ ! -e "$WSDOTS_STATE" ] || fail "an adapter passing '$bad' wrote: $(cat "$WSDOTS_STATE")"
+  { [ "$(loglines)" = 1 ] && grep -q 'Stop done sid=unit-test: adapter: a jq ' "$ALOG"; } || fail "an adapter passing '$bad': log is '$(cat "$ALOG" 2>/dev/null)'"
+done
+rm -f "$ALOG"
+stub "--arg mine 1 --argjson more [2]"
+{ state_is done && [ ! -e "$ALOG" ]; } || fail "an adapter's own two variables: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+reset
+STUB_COMM="" stub ""
+{ [ ! -e "$WSDOTS_STATE" ] && grep -q 'not a whole one' "$ALOG"; } || fail "an adapter without AGENT_COMM: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+rm -rf "$STUBD" "$ALOG"
+ok "write_state passes on an adapter's own --arg/--argjson variables only; an adapter without AGENT_COMM is none"
+reset
+
 echo "PASS: tests/helper.sh"

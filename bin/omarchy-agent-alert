@@ -535,18 +535,32 @@ REFRESH=1200
 #              record is written only when it holds. Default true.
 #   bg         JSON array for the new "bg" field; default null keeps the
 #              stored list.
-#   jq option  --arg / --argjson pairs naming the adapter's own variables for
-#              its two expressions. The values come from the payload and stay
-#              data; the expressions are the adapter's own constant text.
-#              Taken by the core: $key $sid $legacy $agent $st $bg $at $pid
-#              $since $wss $wins $dead $r $open $o $c $home.
+#   jq option  `--arg name value` / `--argjson name value`, naming the
+#              adapter's own variables for its two expressions. The values
+#              come from the payload and stay data; the expressions are the
+#              adapter's own constant text. Nothing else is passed on to jq:
+#              another option, or a name the core's programs use (CORE_NAMES),
+#              ends the call with one log line and no write.
 # Always written when the guard holds, even when its workspace is focused:
 # the dot is a status light, not only an alert.
+# The names the core's jq programs use. An adapter's variable under one of
+# them would replace the core's value (of two options with one name jq keeps
+# the first) or be hidden by it.
+CORE_NAMES=" key sid legacy agent st bg at pid since wss wins dead r open o c home "
 write_state() {
   local state=${1:-} openexpr=${2:-'$open'} guard=${3:-true} bg=${4:-null} c
-  local same cur_at
+  local same cur_at i
   shift $(($# < 4 ? $# : 4))
   [ -n "$KEY" ] || return 0
+  local -a own=("$@")
+  [ $((${#own[@]} % 3)) = 0 ] || { drop "adapter: a jq option without a name or a value"; return 0; }
+  for ((i = 0; i < ${#own[@]}; i += 3)); do
+    case ${own[i]} in
+    --arg | --argjson) ;;
+    *) drop "adapter: a jq option that is neither --arg nor --argjson"; return 0 ;;
+    esac
+    [[ $CORE_NAMES != *" ${own[i + 1]} "* ]] || { drop "adapter: a jq variable under a name of the core's"; return 0; }
+  done
   # shellcheck disable=SC2059 # DECIDED is the format
   printf -v c "$DECIDED" "$openexpr" # not $(...): no fork
   local -a vars=("$@" "${STORED_ARGS[@]}" --arg st "$state" --argjson bg "$bg" --argjson at "$NOW")
@@ -662,7 +676,8 @@ fi
 # session id it read. One that fails valid_id is emptied before the log line.
 # shellcheck source=../lib/agents/claude.sh
 . "$LIB/agents/$AGENT.sh" 2>/dev/null
-declare -F agent_read agent_event >/dev/null || { drop "no adapter lib/agents/$AGENT.sh"; exit 0; }
+{ declare -F agent_read agent_event >/dev/null && [ -n "$AGENT_COMM" ]; } ||
+  { drop "no adapter lib/agents/$AGENT.sh, or not a whole one"; exit 0; }
 agent_read
 valid_id "$SID" || { SID=""; drop "no session id, or not one of [A-Za-z0-9._-]{1,128}"; exit 0; }
 KEY=$AGENT:$SID
