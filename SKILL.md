@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "ai_dots" v1.6.2 — a per-workspace status light in the Omarchy bar for Claude Code sessions (white = working, yellow = needs input, green = finished, red = turn failed; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "ai_dots" v1.7.0 — a per-workspace status light in the Omarchy bar for Claude Code and Codex sessions (white = working, yellow = needs input, green = finished, red = turn failed, Claude Code only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # ai_dots — agent instructions
@@ -56,6 +56,14 @@ adds and asks `Add the hooks? [y/N]` (Enter = no; "no" leaves the file alone,
 installs the rest and prints the block to paste). An agent has no terminal on
 stdin, and there the installer stops before any change: ask the user whether
 the hooks may be added, and on their yes run `install.sh --yes`.
+When `codex` is on the `PATH`, the installer puts the same question for
+Codex's `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when set; nine hooks,
+`hooks/codex-hooks.json`), and `--yes` answers both: ask the user about both
+files first. Codex then runs the hooks only after the user has confirmed
+them in Codex's own review (at its next start, or `/hooks`); never write a
+trust record or skip that review, and never change `hooks/codex-hooks.json`
+(a changed entry makes every user review it again; `tests/codex.sh` holds
+the hashes). Rules and limits: `docs/design.md`, "Codex".
 Update: `omarchy plugin update dabu333.workspace-dots`, then `install.sh`
 again (it rebuilds the widget and brings the hooks up to date; the helper
 runs from the plugin folder, so the update itself replaced it). Nothing is

@@ -1,6 +1,6 @@
 # Changelog
 
-- **Unreleased**: Codex sessions get dots too, with the same colours, in
+- **v1.7.0** (this): Codex sessions get dots too, with the same colours, in
   the same pills. When `codex` is installed, `install.sh` asks and then
   appends nine hooks to `~/.codex/hooks.json` (`$CODEX_HOME` when set); your
   own hooks there keep their places, and `uninstall.sh` removes exactly
@@ -12,6 +12,7 @@
   outside plan mode shows yellow until the next event; a subagent that ends
   without reporting it keeps the dot white until your next prompt. Rules
   and event table: `docs/design.md`, "Codex", and `docs/install.md`, "3b".
+  Checked with Codex 0.175.0.
   For Codex the core's `write_state` takes one more optional argument, a jq
   expression for the list of who is at work, and writes `done` as `running`
   while that list names anyone; Claude Code's adapter does not use it, and
@@ -39,7 +40,7 @@
   rule reads it, one fork instead of two around each `jq`. A tool event that
   changes nothing took 14.1 ms with v1.6.2 and takes 11.7 ms now (medians
   of 8 rounds of 100 calls).
-- **v1.6.2** (this): second round of the marketplace review. (1) The
+- **v1.6.2**: second round of the marketplace review. (1) The
   installer has no destructive step left. It used to delete the
   `.agent-alerts.*` files and reset the state file under the lock v1.6.1
   introduced, but a helper of v1.6.0 or older still running in a live

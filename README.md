@@ -4,8 +4,8 @@
 
 ## Why ai_dots
 
-- **Know where you are needed.** A yellow dot means a Claude Code session is
-  blocked on your answer. You see it on the workspace number, from any
+- **Know where you are needed.** A yellow dot means a Claude Code or Codex
+  session is blocked on your answer. You see it on the workspace number, from any
   workspace.
 - **Multitask without checking.** Start work on several workspaces and stay
   on the one in front of you. White is still working, green is finished, red
@@ -13,13 +13,15 @@
 - **Hear it too.** A sound plays when a session finishes, fails or needs you.
 - **Dots that stay right.** Move a terminal to another workspace and its dot
   moves with it. Works across several monitors.
+- **Claude Code and Codex, side by side.** Sessions of both show in the same
+  pills, with the same colours.
 - **Fits your desktop.** The dots take your theme's colours, and
   `uninstall.sh` removes what `install.sh` added.
 
-For Claude Code users on Omarchy.
+For Claude Code and Codex users on Omarchy.
 
 Workspace pills in the Omarchy bar carry a status light for the Claude Code
-sessions on that workspace — top-left of the pill, visible on the focused
+and Codex sessions on that workspace — top-left of the pill, visible on the focused
 workspace too.
 
 | Dot | Meaning | Colour | Pulse | Goes away when |
@@ -34,11 +36,17 @@ white. For yellow, green and red the workspace number takes the same colour;
 a merely running session leaves the number alone. Green, red and yellow also
 play a sound (see Sound).
 
+The table describes Claude Code. A Codex session shows white, yellow and
+green in the same way, by Codex's own events
+([docs/design.md](docs/design.md), "Codex"); it never shows red, because
+Codex reports no failed turn (see Known limits).
+
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
 ![Animation of the ai_dots card: in the bar and on a glass plate the workspace numbers 1 to 4 carry a white, a yellow, a green and a red dot; white pulses slowly, yellow twice as fast. A spotlight moves through the states in turn: waiting, done, failed, working. The dot on the i of the ai_dots lettering takes that state's colour, its number, dot and word are lit, the other three dimmed.](assets/readme/card.gif)
 
-v1.6.2 makes an update keep the dots of live sessions: the installer no longer resets the state. v1.6.1 hardened the helper's lock; v1.6.0 is v1.5.2 under its new name, ai_dots. The dots behave as before.
+v1.7.0 adds Codex: its sessions get dots in the same pills (checked with **Codex 0.175.0**). For Claude Code nothing visible changes, and its hooks are the ones v1.6.2 wrote.
+v1.6.2 made an update keep the dots of live sessions: the installer no longer resets the state. v1.6.1 hardened the helper's lock; v1.6.0 is v1.5.2 under its new name, ai_dots. The dots behave as before.
 v1.5.2 is v1.5.1 with a shorter README and a tidier installer. v1.5.1 was built and verified on **Omarchy 4.6.0-1 /
 Hyprland 0.57.2 / Quickshell 0.3.2 / Claude Code 2.1.337**, terminal `foot`.
 v1.5.0 was verified on the same stack and installed by this README alone on
@@ -50,8 +58,8 @@ each version, and what the older ones were verified on:
 
 ## Several sessions
 
-Each Claude Code session has its own record, keyed by session id, and each
-record holds the **window address(es)** of the terminal the session runs in.
+Each session, Claude Code's or Codex's, has its own record, keyed by agent
+and session id, and each record holds the **window address(es)** of the terminal the session runs in.
 The bar maps those addresses to workspaces live:
 
 - **Most pressing state wins.** When several sessions share a workspace the
@@ -111,7 +119,7 @@ herdr's two notification sounds:
   files live in the plugin folder, in `assets/sounds/`; without
   them, or without any of the players, there is no sound and nothing else
   changes.
-- **To mute,** set `AGENT_ALERT_SOUND=off` for Claude Code's hooks, in
+- **To mute Claude Code's sessions,** set `AGENT_ALERT_SOUND=off` for its hooks, in
   `~/.claude/settings.json`: `"env": { "AGENT_ALERT_SOUND": "off" }`.
   Sessions started after the change are muted.
 
@@ -145,6 +153,17 @@ question**, before it changes Claude Code's settings, and asks for **no
 `sudo` password** unless one of three small packages is missing (see
 [What the installer does](docs/install.md#what-the-installer-does)).
 
+**With Codex** (`codex` on your `PATH`) the installer puts a **second
+question**, before it appends nine hooks to `~/.codex/hooks.json`
+(`$CODEX_HOME/hooks.json` when that is set). Your own hooks there keep their
+places; an existing file is backed up first. Then one step is yours: Codex
+runs a hook only after you have confirmed it in its own review. At its next
+start Codex asks you to review the new hooks (later: `/hooks` inside Codex);
+ours are the nine entries titled `ai_dots: update the workspace dot`. Until
+you confirm them, Codex sessions show no dot. The installer writes no trust
+record and skips no review. Answering no leaves the file as it is; Claude
+Code's dots work without it.
+
 **Update:**
 
 ```bash
@@ -155,7 +174,10 @@ omarchy plugin update dabu333.workspace-dots
 `omarchy plugin update` fast-forwards the plugin folder, and with it the
 helper the hooks call. `install.sh` then rebuilds the widget and brings the
 hooks in `settings.json` up to date; it asks only when they changed. Without
-`install.sh` the widget is rebuilt at your next login.
+`install.sh` the widget is rebuilt at your next login. Codex's nine hooks stay
+byte for byte the same from release to release, so an update asks for no new
+review in Codex. Coming from v1.6.2 or older with Codex installed,
+`install.sh` puts the Codex question once.
 
 **Coming from an older install** (the one-line `git clone` into
 `~/.local/share/omarchy-workspace-dots`, plugin `<user>.workspaces`): run the
@@ -172,7 +194,7 @@ by printing the one `sudo rm -rf …` command that removes them.
 
 - [docs/install.md](docs/install.md): every step of the installer, the
   question it asks, dependencies, installing from a checkout, each step by
-  hand, the ten hooks, the state file, and how to verify an install.
+  hand, Claude Code's ten hooks and Codex's nine, the state file, and how to verify an install.
 - [docs/design.md](docs/design.md): how the helper finds the workspace of a
   session, and the design rules behind the dots.
 - [docs/tests.md](docs/tests.md): the test scripts, what each checks and
@@ -229,6 +251,16 @@ by printing the one `sudo rm -rf …` command that removes them.
   (verified on Claude Code 2.1.284). Without it the dot turns green at the
   end of the turn while background agents still work, as before, and a
   background agent's open prompt closes with the turn.
+- **Codex: no red dot.** Codex reports no failed turn, so a Codex session
+  never shows red.
+- **Codex: a refused question shows yellow.** Outside plan mode Codex
+  refuses its own `request_user_input` after the hook has fired, and no
+  payload says which mode is on. The dot is yellow until that session's next
+  event.
+- **Codex: a subagent that ends without `SubagentStop`** (it failed, was
+  interrupted or was closed) keeps the dot white until your next prompt. Esc
+  stops the main thread only, no subagent.
+- **Codex was checked with 0.175.0**; the limits above are that version's.
 - **`claude --agent` sessions are not captured.** Claude Code then puts the
   session's `agent_type` on main-thread events too. If the prompt
   suggestion's events carry it as well, they count as a subagent's, and the
@@ -239,6 +271,7 @@ by printing the one `sudo rm -rf …` command that removes them.
 | Symptom | Check |
 |---|---|
 | No dot ever | `cat ~/.local/state/omarchy/agent-alerts.json` right after sending a prompt. Empty → hooks not active (`/hooks` in that session, or restart it). Has an entry → widget: `omarchy restart shell`. |
+| No dot for Codex sessions, while Claude Code's dots work | Codex has not run the hooks yet: `/hooks` inside Codex, and confirm the nine entries titled `ai_dots: update the workspace dot`. None listed there → `jq 'keys' ~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when that is set); no file or none of the nine events → re-run `install.sh` and answer y to the Codex question. |
 | Workspace numbers are there, but no dots (for example after dragging the workspaces off the bar and putting them back) | `omarchy plugin list \| grep -iE 'dots\|workspaces'`. `omarchy.workspaces enabled` and `dabu333.workspace-dots disabled` means the bar shows Omarchy's stock widget, which has no dots. Removing ai_dots from the bar takes the dots with it; putting back `omarchy.workspaces` brings the numbers back without them. Fix: `omarchy plugin enable dabu333.workspace-dots`; it takes the stock widget's place. |
 | Entry has `"win": []` or the dot is on the wrong workspace | The window was not resolved; you are probably in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
 | Yellow never turns white after approval | Check the approved tool has finished; then `jq '.sessions[].open' ~/.local/state/omarchy/agent-alerts.json` — an entry that never clears means `PostToolUse` / `PostToolUseFailure` are not hooked (`/hooks`, or re-run `install.sh`). |
@@ -264,7 +297,9 @@ omarchy plugin remove dabu333.workspace-dots
 
 `uninstall.sh` removes what `install.sh` added, without `sudo`: it strips
 the hooks first (settings backed up, written through a symlink onto the real
-file), disables the plugin (Omarchy's own workspace widget comes back in its
+file), takes our nine hooks out of Codex's `hooks.json` (backed up; removed
+when it held nothing else; what Codex noted about its review in
+`config.toml` stays), disables the plugin (Omarchy's own workspace widget comes back in its
 place) and an old `<user>.workspaces` plugin of ours, removes `build/`, the
 two Omarchy hooks, the state file, its temp files and the drop log (these
 three under the helper's lock; if a session is writing for 10 s on end, it
@@ -273,8 +308,8 @@ leaves them and prints the `rm -f` command).
 helper, the builder and the sounds.
 
 **Keep that order.** `omarchy plugin remove` runs no script of the plugin.
-Run alone, it leaves the ten hooks in `~/.claude/settings.json`, the two
-Omarchy hook files and the state file behind. They do nothing once the folder
+Run alone, it leaves the ten hooks in `~/.claude/settings.json`, the nine in
+Codex's `hooks.json`, the two Omarchy hook files and the state file behind. They do nothing once the folder
 is gone (each hook first checks that its script exists), but they stay until
 you remove them.
 
@@ -289,7 +324,7 @@ was not tried on (another terminal, another multiplexer, another agent): please
 tell me.
 
 - **Bug:** [open a bug report](https://github.com/Dabu333/omarchy-workspace-dots/issues/new?template=bug.md).
-  It asks for your Omarchy and Claude Code versions, your terminal, what the
+  It asks for your Omarchy, Claude Code and Codex versions, your terminal, what the
   dot did and what you expected.
 - **Idea:** [open an idea](https://github.com/Dabu333/omarchy-workspace-dots/issues/new?template=idea.md).
 
