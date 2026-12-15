@@ -237,3 +237,34 @@ as `WSDOTS_WIRING`.
   "Common input fields": `agent_type` is also present when the session uses `--agent`. Not
   captured: whether the fork carries the session's `agent_type` in a `claude --agent` session
   (README "Known limits").
+
+## Codex traces (`codex/`, 2026-12-15, Codex 0.175.0, gpt-6.3-astra)
+
+Hook traces of real interactive Codex sessions, in the same line format
+(`{"t_ns", "payload"}` per hook event, `{"t_ns", "key"}` per keystroke).
+`tests/codex.sh` replays them through the helper as `hooks/codex-hooks.json`
+wires it and checks invariants A to E after every event; `tests/replay.sh`
+does not read this folder. One capture run with a hook on every Codex event,
+split by Codex process into three traces. Scrubbed before they entered git:
+the capture's record of the hook's ancestor processes is dropped, the user
+name in every path is replaced by `user`, and the encrypted task text Codex
+puts into `spawn_agent`'s `tool_input.message` is replaced by a placeholder
+(the same one in the call's `PreToolUse` and `PostToolUse`).
+
+| Fixture | Scenario |
+|---|---|
+| `codex/plain.jsonl` | one prompt answered without a tool, then the session ends: `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` |
+| `codex/new.jsonl` | one Codex process with two `SessionStart`s under one session id, a prompt and a `Stop` after each, no `SessionEnd` |
+| `codex/session.jsonl` | 51 events in one session: a shell command approved; one declined with Esc at the dialog (`Interrupt`); a running `sleep 40` stopped with Esc; `request_user_input` refused outside plan mode, then answered; a subagent the main thread waits for; a subagent that outlives the main turn (`Stop` first, `SubagentStop` later); a compact; the end |
+
+Facts these traces established (Codex 0.175.0):
+
+- A subagent's events carry the main session's `session_id` plus its own
+  `agent_id` and `agent_type`. `Stop` and `Interrupt` carry no `agent_id`.
+- `PermissionRequest` carries no `tool_use_id`, and its `tool_input` has a
+  `description` that the call's `PreToolUse` and `PostToolUse` lack.
+- Esc at an approval dialog fires `Interrupt` and no `PostToolUse`.
+- Outside plan mode `request_user_input` fires its `PreToolUse` and nothing
+  else; the turn's `Stop` follows.
+- `SessionStart`, `PreCompact` and `PostCompact` fire and are not wired: the
+  helper has no use for them.

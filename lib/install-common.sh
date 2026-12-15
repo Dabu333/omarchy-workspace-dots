@@ -7,6 +7,25 @@ plugins="$HOME/.config/omarchy/plugins"
 # shellcheck disable=SC2034
 old_plugin_id="${USER:-$(id -un)}.workspaces"
 settings="$HOME/.claude/settings.json"
+# Codex reads its hooks from hooks.json in its home. One home per run: the
+# one this shell names, else the default.
+# shellcheck disable=SC2034
+codex_hooks="${CODEX_HOME:-$HOME/.codex}/hooks.json"
+# jq, for that file. Ours is a hook whose command calls the helper for
+# Codex; strip takes ours out of one event's list (a group that held only
+# ours goes, a foreign hook sharing a group with ours stays); strip_events
+# does so for every event but those named, and drops an event that held
+# nothing but ours. codex_hooks_ok says whether a file has the shape these
+# can edit: anything else is left exactly as it is.
+# shellcheck disable=SC2034,SC2016
+codex_jq='def ours: .command? | tostring | test("omarchy-agent-alert --agent codex");
+  def strip: map(if (.hooks | type) == "array" and any(.hooks[]; ours)
+      then .hooks |= map(select(ours | not)) | select(.hooks | length > 0) else . end);
+  def strip_events($keep): with_entries(if .key | IN($keep[]) then . else
+      (.value | length) as $n | .value |= strip | select((.value | length) > 0 or $n == 0) end);
+  def codex_hooks_ok: type == "object" and ((.hooks // {}) | type) == "object"
+    and all((.hooks // {})[]; type == "array" and all(.[]; type == "object"
+      and ((.hooks // []) | type) == "array" and all(.hooks[]?; type == "object")));'
 
 # The plugin id from manifest.json <1>, into plugin_id. Paths that get removed
 # are built from it, so it must be a plain folder name: never empty, "null",

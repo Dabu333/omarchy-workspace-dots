@@ -52,6 +52,35 @@ if [ -f "$settings" ]; then
   replace_settings "$tmp" "$target"
 fi
 
+# --- 1b. our Codex hooks -------------------------------------------------------
+# Exactly our entries go; everything else in hooks.json keeps its place. A
+# file that held nothing but ours is removed. What Codex noted about its
+# review of the hooks stays in its config.toml: that file is Codex's.
+if [ -f "$codex_hooks" ]; then
+  say "Removing our hooks from $codex_hooks"
+  codex_target=$(readlink -f "$codex_hooks")
+  if left=$(jq "$codex_jq"'
+      if codex_hooks_ok | not then error("not a hooks file") else . end
+      | if .hooks then (.hooks | strip_events([])) as $h
+          | if $h == .hooks then . elif $h == {} then del(.hooks) else .hooks = $h end else . end' "$codex_target" 2>/dev/null); then
+    if [ "$(jq -cS . <<<"$left")" = "$(jq -cS . "$codex_target")" ]; then
+      say "$codex_hooks holds none of our hooks; left as it is"
+    elif [ "$(jq -c . <<<"$left")" = '{}' ]; then
+      rm -f -- "$codex_target"
+      say "$codex_hooks held nothing else; removed"
+    else
+      tmp=$(mktemp "$(dirname "$codex_target")/.hooks.json.XXXXXX")
+      printf '%s\n' "$left" >"$tmp"
+      chmod 600 "$tmp"
+      backup_settings "$codex_target"
+      mv -f "$tmp" "$codex_target"
+      say "backup: $codex_target.bak.$ts"
+    fi
+  else
+    warn "$codex_hooks is not a hooks file this script can read; left exactly as it is. If it holds hooks that call omarchy-agent-alert, remove them by hand"
+  fi
+fi
+
 # --- 2. copies older installs left outside the plugin folder ----------------
 # The helper, the builder and the sounds live in the plugin folder and go with
 # `omarchy plugin remove`. Up to v1.4.0 they were root-owned copies in

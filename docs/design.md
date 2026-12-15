@@ -46,8 +46,9 @@ The helper is two parts. `bin/omarchy-agent-alert` is the **core** and knows
 no agent: the state file and its lock, window resolution, liveness pruning,
 the sound, the bar's acknowledgement and the log. What one agent's hook
 payload means is in that agent's **adapter**, `lib/agents/<agent>.sh`, which
-the core sources. Claude Code's is `lib/agents/claude.sh`, the only one so
-far; its rules are the ones the next section describes.
+the core sources. Claude Code's is `lib/agents/claude.sh`; its rules are the
+ones the next section describes. Codex's is `lib/agents/codex.sh`; its rules
+are under "Codex" at the end of this section.
 
 A call is `omarchy-agent-alert --agent <agent> <running|input|done|error|clear>`
 with the payload on stdin. Without `--agent` the agent is `claude`, and
@@ -72,17 +73,17 @@ this order:
 
 | The core provides | What it does |
 |---|---|
-| `write_state <state> [open-expr] [guard] [bg] [--arg name value …]` | one write of the session's record under the lock: `state` is what the record says while no prompt is open; `open-expr` is a jq expression for the new `open` list over `$open` (the stored list), `$at` (now) and `$bg`; `guard` is a jq boolean over `$r` (the stored record or `null`) and `$at`, and nothing is written unless it holds; `bg` is a JSON array for the new `bg`, `null` keeps the stored one. `--arg name value` and `--argjson name value` name the adapter's own variables for its two expressions; nothing else is passed on to jq. |
+| `write_state <state> [open-expr] [guard] [bg] [bg-expr] [--arg name value …]` | one write of the session's record under the lock: `state` is what the record says while no prompt is open; `open-expr` is a jq expression for the new `open` list over `$open` (the stored list), `$at` (now), `$bg` and `$tasks` (the stored `bg`); `guard` is a jq boolean over `$r` (the stored record or `null`) and `$at`, and nothing is written unless it holds; `bg` is a JSON array for the new `bg`, `null` keeps the stored one; `bg-expr`, for an agent whose payloads name one task at a time, is a jq expression for the new `bg` over `$tasks`, `$bg` and `$at`, and takes the place of `bg` (an argument that starts with `-` is the first option, not a bg-expr). While the new `bg` names work, `done` is written as `running`. `--arg name value` and `--argjson name value` name the adapter's own variables for its expressions; nothing else is passed on to jq. |
 | `clear_record [true]` | removes the session's record; with `true` one with tasks in `bg` stays. |
 | `$payload`, `$US` | the hook payload as it came, and the unit separator for splitting jq output. |
 
 The core owns the record (`agent`, `state`, `at`, `pid`, `ws`, `win`,
 `open`, `bg`), the fast path, the window, the pruning and the sound; an
 adapter gets all of that by calling `write_state`. Of the core's jq names
-an adapter's expressions read four: `$open`, `$at`, `$bg` and `$r`. Its own
+an adapter's expressions read five: `$open`, `$at`, `$bg`, `$tasks` and `$r`. Its own
 variables go under any other name, and the core checks that: a variable
 named like one of the core's (`CORE_NAMES`: `$key $sid $legacy $agent $st
-$bg $at $pid $since $wss $wins $dead $r $open $o $c $home`) is refused, so
+$bg $at $pid $since $wss $wins $dead $r $open $o $c $home $tasks $b`) is refused, so
 an adapter's author need not know the list.
 
 **What keeps the seam safe.**
@@ -99,7 +100,7 @@ an adapter's author need not know the list.
   The event's name and the subcommand reach the log as their first 32
   bytes, with every other character replaced by `?`.
 - Payload values stay data: they reach jq as `--arg` values, never as part
-  of an expression, a path or a command line. The two expressions an
+  of an expression, a path or a command line. The expressions an
   adapter hands to `write_state` are its own constant text.
 - `write_state` passes on to jq only `--arg name value` and `--argjson name
   value`, under names the core's programs do not use. Any other jq option
@@ -117,10 +118,51 @@ stays as it is:
    `shellcheck source` line above the place where the core sources it).
 2. Write `lib/agents/<name>.sh`: `AGENT_COMM`, `agent_read`, `agent_event`.
 3. Wire the agent's hooks to `omarchy-agent-alert --agent <name> <state>`.
-   The installer wires Claude Code's only.
+   The installer wires Claude Code's and Codex's.
 4. Tests: crafted payloads in the manner of `tests/helper.sh`, and a
    recorded trace for `tests/replay.sh` when the agent can be captured.
    Case 21f covers the new file by itself.
+
+### Codex
+
+`lib/agents/codex.sh`, wired by `hooks/codex-hooks.json` (nine events; the
+table is in [install.md](install.md), "3b. Codex hooks"). The rules come from
+a capture of Codex 0.175.0 (`tests/fixtures/codex/`) and from its source at
+that tag; the adapter's header states every one.
+
+- **Who works is in `bg`.** A Codex payload names one thread, and no `Stop`
+  lists what still runs. So the record's `bg` holds who is at work: `""`
+  while the main thread's turn is on, and the id of every running subagent.
+  Each event adds or removes its own thread (the `bg-expr`), and the core
+  writes `done` as `running` while the list names anyone: the dot turns
+  green when the last of them has stopped, whichever that is.
+- **Prompts.** `PermissionRequest` opens an approval prompt for its thread,
+  stored with the call's fingerprint: `sha1(tool_name, tool_input)` without
+  the `description` Codex adds to `tool_input` in that event only. It closes
+  with the thread's `PostToolUse` of that fingerprint, with the thread's
+  next `PreToolUse` 2 s or more after it (a decline that lets the turn go on
+  fires no hook; a younger prompt is a sibling's of the same batch), with
+  your next prompt, and with the end of the thread's turn. The main thread's
+  `request_user_input` is a question: yellow from its `PreToolUse` until
+  the main thread's next event.
+- **Interrupt.** Esc fires `Interrupt` for the main thread only and stops no
+  subagent. The main thread's prompts close; the dot is green once no
+  subagent is listed.
+- **Limits.** Outside plan mode Codex refuses `request_user_input` after its
+  `PreToolUse`, and no payload says which mode is on: the dot is yellow
+  until the thread's next event. Codex reports no failed turn, so a Codex
+  session never shows red. A subagent that fails, is interrupted or is
+  closed fires no `SubagentStop`: it stays listed, and the dot white, until
+  your next prompt, which starts the list afresh; a subagent still at work
+  then is listed again by its next tool event.
+- **Codex's review, and why the wiring is frozen.** Codex runs a hook only
+  after you have confirmed it in Codex's own review, and remembers the
+  review as a hash over the entry: event, matcher, command, timeout, async
+  flag, status message. The installer writes `hooks.json` and nothing else:
+  no trust record, no flag that skips the review. A change to one of the
+  nine entries would make every user review that hook again, so
+  `tests/codex.sh` holds their hashes, computed as Codex 0.175.0 computes
+  them, and fails when one moves.
 
 ## Design rules that keep it from being annoying
 
