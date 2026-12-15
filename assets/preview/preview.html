@@ -1,0 +1,95 @@
+<!doctype html>
+<!-- Source of preview.png (marketplace card and detail picture) and of assets/readme/card.gif.
+     Render both with assets/preview/render.sh. Opened plainly, the page is the still picture;
+     with ?t=<milliseconds> it shows that moment of the 12 s animation loop.
+     The card crops about 55 px from the top and bottom: keep all content in y 60-840. -->
+<html><head><meta charset="utf-8"><style>
+:root{--bg:#11111b;--muted:#565f89;--fg:#c0caf5;--fg2:#a9b1d6;--w:#c0caf5;--y:#e0af68;--g:#9ece6a;--r:#f7768e;
+  --mono:"JetBrainsMono Nerd Font",monospace;--sans:"Noto Sans",sans-serif;
+  --pw:1;--py:1;--dot:var(--y);--pdot:1;--lw:1;--ly:1;--lg:1;--lr:1} /* pulse opacities, the i-dot's colour, each state's spotlight: set by the script below */
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1600px;height:900px;overflow:hidden;background:var(--bg);color:var(--fg);font-family:var(--sans)}
+.stage{position:relative;width:1600px;height:900px;overflow:hidden}
+.wall{position:absolute;inset:0 0 0 560px;background:url(liftoff.jpg) center/cover;filter:saturate(1.15)}
+.fade{position:absolute;inset:0;background:linear-gradient(90deg,#11111b 0,#11111b 36%,rgba(17,17,27,.75) 48%,rgba(17,17,27,0) 72%)}
+
+/* the bar, top left */
+.bar{position:absolute;left:44px;top:62px;width:440px;height:46px;border-radius:14px;background:rgba(22,22,30,.94);border:1px solid rgba(255,255,255,.06);
+  box-shadow:0 10px 30px rgba(0,0,0,.45);display:flex;align-items:center;padding:0 22px;gap:24px;font-family:var(--mono);font-size:20px}
+.logo{width:20px;height:20px;border:2px solid #7aa2f7;border-radius:3px;margin-right:6px}
+.ws{position:relative;width:26px;text-align:center;color:var(--fg)}
+.ws.off{color:var(--muted)}
+.ws.active{color:transparent}
+.ws.active::after{content:"";position:absolute;left:3px;top:-1px;width:20px;height:24px;border-radius:5px;background:var(--fg2)}
+.ws i{position:absolute;left:-4px;top:-6px;width:8px;height:8px;border-radius:50%;box-shadow:0 0 10px currentColor}
+
+/* state colours and pulses */
+.w{color:var(--w)}.y{color:var(--y)}.g{color:var(--g)}.r{color:var(--r)}
+i.w,i.y,i.g,i.r{background:currentColor}
+i.w{opacity:var(--pw)}i.y{opacity:var(--py)}
+.sw{opacity:var(--lw)}.sy{opacity:var(--ly)}.sg{opacity:var(--lg)}.sr{opacity:var(--lr)} /* spotlight: number, dot and word of one state */
+
+/* lettering */
+h1{position:absolute;left:68px;top:172px;font-family:var(--mono);font-weight:800;font-size:178px;line-height:1;letter-spacing:-5px;color:#fdf1dc;white-space:nowrap;
+  text-shadow:0 5px 0 #9ece6a,0 10px 0 #3d6b2a,0 18px 34px rgba(0,0,0,.65),0 0 70px rgba(255,120,200,.28)}
+.i{position:relative}
+.i::before{content:"";position:absolute;left:50%;top:20px;width:40px;height:40px;margin-left:-20px;border-radius:50%;color:var(--dot);background:currentColor;
+  box-shadow:0 0 36px 10px currentColor;opacity:var(--pdot)}
+
+.acc{position:absolute;left:84px;top:440px;width:200px;height:6px;border-radius:3px;background:linear-gradient(90deg,#7aa2f7,#bb9af7)}
+.kick{position:absolute;left:304px;top:428px;font-family:var(--mono);font-size:24px;letter-spacing:5px;color:var(--muted);text-transform:uppercase}
+p{position:absolute;left:84px;top:476px;width:660px;font-size:35px;line-height:1.36}
+p b{font-weight:700}
+
+/* agents */
+.foot{position:absolute;left:84px;top:690px;display:flex;align-items:center;gap:12px;font-family:var(--mono);font-size:21px;color:var(--muted)}
+.chip{display:flex;align-items:center;gap:10px;padding:7px 15px;border-radius:20px;border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.02)}
+.chip.on{color:#e6eaff;border-color:rgba(158,206,106,.55);background:rgba(158,206,106,.1)}
+.chip.on i{width:10px;height:10px;border-radius:50%;background:var(--g);box-shadow:0 0 10px 2px rgba(158,206,106,.8)}
+.soon{margin:0 2px 0 12px;font-size:17px;letter-spacing:3px;text-transform:uppercase}
+
+/* glass plate */
+.glass,.glass2{position:absolute;width:620px;height:210px;border-radius:30px;transform:perspective(1400px) rotateY(-16deg) rotateX(6deg)}
+.glass2{left:940px;top:280px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18)}
+.glass{left:880px;top:330px;background:linear-gradient(135deg,rgba(30,30,50,.55),rgba(20,20,35,.35));border:1.5px solid rgba(255,255,255,.4);
+  backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 40px 90px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.5);
+  display:flex;justify-content:space-around;align-items:center;font-family:var(--mono);font-size:110px;color:#fff}
+.n{position:relative;text-shadow:0 4px 20px rgba(0,0,0,.4)}
+.n i{position:absolute;left:-20px;top:6px;width:34px;height:34px;border-radius:50%;box-shadow:0 0 30px 8px currentColor}
+.n i.y::after,.n i.y::before{content:"";position:absolute;border-radius:50%;border:2.5px solid rgba(224,175,104,.75);inset:-13px}
+.n i.y::before{inset:-27px;border:2px solid rgba(224,175,104,.32)}
+</style></head><body><div class="stage"><div class="wall"></div><div class="fade"></div>
+<div class="bar"><div class="logo"></div>
+ <div class="ws sw"><i class="w"></i>1</div><div class="ws sy"><i class="y"></i>2</div><div class="ws sg"><i class="g"></i>3</div><div class="ws sr"><i class="r"></i>4</div>
+ <div class="ws active">5</div><div class="ws off">6</div></div>
+<h1>a<span class="i">ı</span>_dots</h1>
+<div class="acc"></div><div class="kick">for Omarchy</div>
+<p>A coloured dot on every workspace number where an AI agent runs: <b class="w sw">working</b>, <b class="y sy">waiting</b>, <b class="g sg">done</b> or <b class="r sr">failed</b>.</p>
+<div class="foot"><span class="chip on"><i></i>Claude Code</span><span class="soon">soon</span><span class="chip">Codex</span><span class="chip">Qwen Code</span><span class="chip">Hermes</span></div>
+<div class="glass2"></div>
+<div class="glass"><span class="n sw"><i class="w"></i>1</span><span class="n sy"><i class="y"></i>2</span><span class="n sg"><i class="g"></i>3</span><span class="n sr"><i class="r"></i>4</span></div>
+</div>
+<script>
+// Animation, one 12 s loop, slower and shallower than the real plugin so the picture stays calm.
+// White pulses in 3 s, yellow in 1.5 s, opacity 0.5-1, in step in the bar, on the plate and on the i-dot; green and red stay.
+// The spotlight holds each state for 3 s (yellow, green, red, white: the numbers 2, 3, 4, 1) and fades into the next
+// over the last 0.5 s: the i-dot takes that state, its number, dot and word are lit, the other three dimmed to 0.55.
+const q = new URLSearchParams(location.search).get("t");
+if (q !== null) {
+  const SLOT = 3000, FADE = 500, DIM = 0.55, states = ["y", "g", "r", "w"];
+  const t = Number(q) % (SLOT * states.length);
+  const pulse = period => 0.75 + 0.25 * Math.cos(2 * Math.PI * t / period);
+  const p = {w: pulse(3000), y: pulse(1500), g: 1, r: 1};
+  const cur = Math.floor(t / SLOT), next = (cur + 1) % states.length;
+  const x = Math.max(0, (t % SLOT - (SLOT - FADE)) / FADE), k = x * x * (3 - 2 * x); // 0 = current state, 1 = next
+  const root = document.documentElement.style;
+  root.setProperty("--pw", p.w.toFixed(3));
+  root.setProperty("--py", p.y.toFixed(3));
+  root.setProperty("--dot", `color-mix(in oklab, var(--${states[next]}) ${(k * 100).toFixed(1)}%, var(--${states[cur]}))`);
+  root.setProperty("--pdot", (p[states[cur]] + (p[states[next]] - p[states[cur]]) * k).toFixed(3));
+  states.forEach((c, n) => {
+    const lit = n === cur ? 1 - k : n === next ? k : 0;
+    root.setProperty(`--l${c}`, (DIM + (1 - DIM) * lit).toFixed(3));
+  });
+}
+</script></body></html>
