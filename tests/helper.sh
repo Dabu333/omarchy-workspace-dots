@@ -1012,11 +1012,18 @@ jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | "$LINKD/
 state_is running || fail "called through a symlink: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
 [ ! -e "$PWNED" ] || fail "called through a symlink, the helper sourced the adapter next to the symlink"
 reset
-jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" |
-  (cd "$LINKD/cwd" && PATH="$(dirname "$REAL"):$PATH" bash omarchy-agent-alert running) ||
-  fail "called by its bare name, the helper exited non-zero"
-[ ! -e "$PWNED" ] || fail "called by its bare name, the helper sourced an adapter from the working directory"
-[ ! -e "$WSDOTS_STATE" ] || fail "called by its bare name, the helper wrote: $(cat "$WSDOTS_STATE")"
+# by its bare name, found through PATH: nothing in the working directory
+# counts, neither a lib/ there nor a symlink of the helper's name (dangling,
+# pointing at a planted folder), nor a folder of that name
+mkdir -p "$LINKD/evil/bin" "$LINKD/evil/lib/agents" "$LINKD/cwd2/omarchy-agent-alert" "$LINKD/cwd2/lib/agents"
+echo "touch '$PWNED'" | tee "$LINKD/evil/lib/agents/claude.sh" >"$LINKD/cwd2/lib/agents/claude.sh"
+ln -s "$LINKD/evil/bin/x" "$LINKD/cwd/omarchy-agent-alert"
+for d in cwd cwd2; do
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" |
+    (cd "$LINKD/$d" && PATH="$(dirname "$REAL"):$PATH" bash omarchy-agent-alert running) 2>/dev/null || true
+  [ ! -e "$PWNED" ] || fail "called by its bare name in $d, the helper sourced an adapter from the working directory"
+  [ ! -e "$WSDOTS_STATE" ] || fail "called by its bare name in $d, the helper wrote: $(cat "$WSDOTS_STATE")"
+done
 rm -rf "$LINKD" "$ALOG"
 ok "through a symlink the helper uses its own plugin folder; by its bare name it sources nothing"
 reset

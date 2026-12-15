@@ -218,10 +218,12 @@ walk_up() {
 
 # The plugin folder, one above this script's: also when the helper is called
 # through a symlink to it (readlink runs only then). Never the working
-# directory: a call by bare name (`bash omarchy-agent-alert`) finds no
-# adapter and ends with one log line.
+# directory: a bare name (`bash omarchy-agent-alert`) is not looked up there,
+# so that call finds no adapter and ends with one log line.
 SELF=$0
-[ ! -L "$SELF" ] || SELF=$(readlink -f "$SELF" 2>/dev/null) || SELF=$0
+case $SELF in
+*/*) [ ! -L "$SELF" ] || SELF=$(readlink -f "$SELF" 2>/dev/null) || SELF=$0 ;;
+esac
 ROOT=${SELF%/*}/..
 # The helper's libraries. herdr support is sourced only when herdr may be
 # involved (MAYBE_HERDR, see write_state), an adapter by the dispatch below.
