@@ -88,11 +88,10 @@ STATE="$W/state/omarchy/agent-alerts.json"
 
 # subcommands for event $1 and matcher subject $2, one per line
 subs_for() {
-  jq -r --arg e "$1" --arg s "$2" '
+  jq -r --arg e "$1" --arg s "$2" "$WSDOTS_HELPER_SUB"'
     (.[$e] // [])[]
     | select((.matcher // "") as $m | $m == "" or $m == "*" or (($m | split("|")) | index($s)))
-    | .hooks[].command
-    | capture("omarchy-agent-alert (?<sub>[a-z-][^|]*?) *\\|\\|").sub' "$WIRING" 2>/dev/null
+    | .hooks[].command | helper_sub' "$WIRING" 2>/dev/null
 }
 
 # PENDING["<who>|<tool or tool_use_id>"] = t_ns it opened; DENIED[<who>] = 1
