@@ -14,6 +14,7 @@ time.
 | 1 | Leftovers of older installs: removes the helper copy from `~/.local/bin`; looks for the root-owned copies that installs up to v1.4.0 left, and when there are any, ends with the `sudo rm -rf …` command that removes them | `~/.local/bin/omarchy-agent-alert`; `/usr/local/bin/omarchy-agent-alert`, `/usr/local/bin/omarchy-workspace-dots-sync`, `/usr/local/share/omarchy-workspace-dots` | no (the printed command is yours to run) |
 | 2 | Swaps an old `<user>.workspaces` plugin of ours for this one, or enables this one; installs the two Omarchy hooks that rebuild the widget | `~/.config/omarchy/shell.json` (via `omarchy plugin`), `~/.config/omarchy/hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook` | no |
 | 3 | Asks, then merges ten hooks into Claude Code's settings, backup beside the real file | `~/.claude/settings.json` | no |
+| 3b | Only when `codex` is installed: asks, then appends nine hooks to Codex's hooks file, backup beside the real file when there was one | `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when that is set) | no |
 | 4 | Creates the state file when it is missing; an existing one, and the files helpers stage next to it, are never deleted or overwritten, so the dots of live sessions survive an update | `~/.local/state/omarchy/agent-alerts.json` | no |
 | 5 | Builds the widget, restarts the shell, checks its log | `~/.config/omarchy/plugins/dabu333.workspace-dots/build/` | no |
 
@@ -33,12 +34,21 @@ other settings and hooks stay, and where the backup goes; then
   on (a script, a pipe) the installer stops before it changes anything,
   unless `--yes` is given.
 
+**The question in step 3b** is the same question for Codex's
+`hooks.json`, asked only when `codex` is on your `PATH` and the file does not
+hold the hooks yet; `--yes` answers it too. **n** leaves the file as it is
+(none is created) and Codex sessions show no dot. A `hooks.json` the
+installer cannot read as a hooks file is left byte for byte, with a warning.
+After a **y** one more step is yours: Codex asks you to review the new hooks
+before it runs them (see [3b](#3b-codex-hooks--codexhooksjson)).
+
 **`sudo`** is used by `omarchy pkg add` in step 0, and only when a package
 is missing. `install.sh` calls it nowhere else, and `uninstall.sh` not at
 all.
 
 **Outside the plugin folder** the installer writes exactly these: the ten
-hooks in `~/.claude/settings.json` (step 3), the two Omarchy hook files and
+hooks in `~/.claude/settings.json` (step 3), the nine hooks in
+`~/.codex/hooks.json` when Codex is installed (step 3b), the two Omarchy hook files and
 the plugin's entry in `~/.config/omarchy/shell.json` (step 2), and the state
 file (step 4).
 
@@ -46,6 +56,7 @@ file (step 4).
 
 - Omarchy 4.x with its Quickshell bar (checked on 4.6.0);
 - Claude Code 2.1.241 or newer (older: installs, but never shows yellow or red);
+- Codex: optional (checked with 0.175.0); without it step 3b is skipped;
 - `jq`, `flock` (util-linux), `ss` (iproute2): installed by step 0 if missing;
 - `patch`, `sha256sum` (coreutils): part of every Omarchy install;
 - herdr: optional (see [Sound](../README.md#sound) and
@@ -216,6 +227,45 @@ through a symlinked `settings.json` onto the real file (mode 600). The state
 file it only creates when missing; it never resets it. By hand:
 `jq --slurpfile h hooks/claude-hooks.json '.hooks = $h[0]' ~/.claude/settings.json`
 (only if you have no other hooks).
+
+## 3b. Codex hooks — `~/.codex/hooks.json`
+
+Only when Codex is installed. Nine events, all calling the helper as
+`…helper --agent codex <state>` (see `hooks/codex-hooks.json`; the same
+`[ -x …helper ] && … || true` wrapper, a 10 s timeout, 3 s for `Interrupt`
+and `SessionEnd`, to which Codex gives no more). The rules behind the table:
+[design.md](design.md), "Codex".
+
+| Event | Call | Why |
+|---|---|---|
+| `UserPromptSubmit` | `running` | you sent a prompt: every open prompt closes, and only the main thread counts as working |
+| `PreToolUse` | `running` | a tool is about to run, so its thread works. Closes that thread's question and its approval prompts that are 2 s old or older (a decline that lets the turn go on fires no hook). The main thread's `request_user_input` → `input` instead (Codex is asking you) |
+| `PostToolUse` | `running` | the tool finished: closes that thread's question and its approval prompt for this call |
+| `SubagentStart` | `running` | a subagent works |
+| `PermissionRequest` | `input` | the approval dialog is about to open: the immediate yellow |
+| `Stop` | `done` | the main thread's turn is over: green once no subagent works, white until then |
+| `SubagentStop` | `done` | that subagent has stopped: green when it was the last one at work |
+| `Interrupt` | `done` | Esc: as `Stop`. It stops no subagent |
+| `SessionEnd` | `clear` | session gone |
+
+**Codex's review.** Codex runs a hook only after you have confirmed it. At
+its next start Codex asks you to review the new hooks (later: `/hooks`
+inside Codex); ours are the nine entries titled
+`ai_dots: update the workspace dot`. Until you confirm them, Codex sessions
+show no dot. The installer cannot do this for you and does not try: it
+writes no trust record and uses no flag that skips the review. The nine
+entries stay byte for byte the same from release to release
+(`tests/codex.sh` checks their hashes), so an update asks for no new review.
+
+The installer appends one group of ours to the end of each event's list,
+only where that exact group is not there yet, and takes out stale entries of
+ours; your own hooks keep their places and their text. The file gets mode
+600, and a backup `<file>.bak.<epoch>` when an existing file changes.
+`uninstall.sh` removes exactly our entries, removes the file when nothing
+else is left in it, and leaves what Codex noted about its review in
+`config.toml` alone. By hand:
+`jq '{hooks: .}' hooks/codex-hooks.json > ~/.codex/hooks.json`
+(only if you have no `hooks.json`).
 
 ## 4. Verify
 

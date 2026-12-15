@@ -1,6 +1,24 @@
 # Changelog
 
-- **Unreleased**: no visible change. The helper is split into an
+- **Unreleased**: Codex sessions get dots too, with the same colours, in
+  the same pills. When `codex` is installed, `install.sh` asks and then
+  appends nine hooks to `~/.codex/hooks.json` (`$CODEX_HOME` when set); your
+  own hooks there keep their places, and `uninstall.sh` removes exactly
+  ours. Codex runs a hook only after you have confirmed it in its own
+  review, at its next start or under `/hooks`; the installer writes no trust
+  record and skips no review. The nine entries are frozen (`tests/codex.sh`
+  checks their hashes), so an update asks for no new review. Known limits:
+  no red dot (Codex reports no failed turn); a question Codex refuses
+  outside plan mode shows yellow until the next event; a subagent that ends
+  without reporting it keeps the dot white until your next prompt. Rules
+  and event table: `docs/design.md`, "Codex", and `docs/install.md`, "3b".
+  For Codex the core's `write_state` takes one more optional argument, a jq
+  expression for the list of who is at work, and writes `done` as `running`
+  while that list names anyone; Claude Code's adapter does not use it, and
+  its 16 recorded traces replay unchanged. A Codex tool event that changes
+  nothing takes 11.7 ms; a Claude Code one 12.1 ms, against 11.9 ms before
+  this change in the same run (medians of 8 rounds of 100 calls).
+  For Claude Code nothing visible changes. The helper is split into an
   agent-neutral core (`bin/omarchy-agent-alert`: state file, lock, window,
   pruning, sound, log) and one adapter per agent; Claude Code's rules moved,
   unchanged, to `lib/agents/claude.sh`. A call names its agent as

@@ -100,7 +100,7 @@ of every version coordinated, and wipes the dots of sessions waiting for input.
    mode 600.
 2. Run the scripts that need no bar and no focus, from the checkout:
    ```bash
-   node --test tests/agent-alerts.test.js && tests/sync.sh && tests/install.sh && tests/helper.sh && tests/stress.sh && tests/replay.sh
+   node --test tests/agent-alerts.test.js && tests/sync.sh && tests/install.sh && tests/helper.sh && tests/stress.sh && tests/replay.sh && tests/codex.sh
    ```
    `tests/sync.sh` (a) checks that the patch fits the stock widget installed
    on this machine; red there means Omarchy moved an anchor line.
