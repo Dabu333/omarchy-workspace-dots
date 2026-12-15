@@ -743,9 +743,9 @@ grep -q "Stop done sid=$S: lock busy for 5 s" "$ALOG" || fail "the dropped Stop 
 [ "$(stat -c %a "$ALOG")" = 600 ] || fail "the log is mode $(stat -c %a "$ALOG"); 600 expected"
 [ "$ms" -lt 8000 ] || fail "the dropped Stop took $ms ms"
 ok "a lock busy for 5 s: the Stop is dropped after $ms ms and logged (mode 600)"
-# The log is cut only under the lock: a drop (which has no lock) appends to a
-# log past 64 KB and replaces nothing; the next locked write cuts it to its
-# newest half.
+# The log is cut only under the lock: a drop that finds the lock busy appends
+# to a log past 64 KB and replaces nothing; the next locked write cuts it to
+# its newest half. (A drop that finds the lock free cuts it itself: 21g.)
 head -c 70000 /dev/zero | tr '\0' 'x' >"$ALOG"; echo >>"$ALOG"
 ino=$(stat -c %i "$ALOG")
 ( flock 9; exec sleep 7 ) 9<"$LOCKD" & HOLD=$!
@@ -981,6 +981,44 @@ for f in "$ADAPTERS"/*.sh; do
   [ -z "$bad" ] || fail "$(basename "$f") does more than an adapter may: $bad"
 done
 ok "the adapters only define: no eval, no source, no file of their own, no background process"
+reset
+
+# 21g. the log's 64 KB limit holds where no write follows the drop: a call
+# that ends at the dispatch (an unknown agent, a bad session id, a bad key
+# from the bar) cuts the log itself, the lock being free.
+mkdir -p "$(dirname "$ALOG")"
+for call in "--agent codex done" "done" "clear --sid ../x --at 1"; do
+  head -c 70000 /dev/zero | tr '\0' 'x' >"$ALOG"; echo >>"$ALOG"
+  # shellcheck disable=SC2086 # $call is the helper's argument list
+  jq -nc '{session_id: "", hook_event_name: "Stop"}' | "$WSDOTS_HELPER" $call || fail "'$call' exited non-zero"
+  [ "$(stat -c %s "$ALOG")" -le 33000 ] || fail "'$call' left the log at $(stat -c %s "$ALOG") bytes"
+  [ "$(tail -n 1 "$ALOG" | wc -c)" -lt 200 ] || fail "'$call': the cut lost the newest line"
+  [ "$(stat -c %a "$ALOG")" = 600 ] || fail "'$call': the cut log is mode $(stat -c %a "$ALOG")"
+  [ -z "$(find "$(dirname "$ALOG")" -name 'agent-alert.log.*')" ] || fail "'$call' left a staged log file"
+done
+ok "a log past 64 KB is cut by a call that ends at the dispatch (unknown agent, bad session id, bad key)"
+rm -f "$ALOG"
+reset
+
+# 21h. the helper takes its adapter from its own place: through a symlink to
+# it the real plugin folder's, and never one lying next to the symlink or in
+# the working directory.
+LINKD=$(mktemp -d)
+REAL=$(readlink -f "$WSDOTS_HELPER")
+mkdir -p "$LINKD/bin" "$LINKD/lib/agents" "$LINKD/cwd/lib/agents"
+echo "touch '$PWNED'" | tee "$LINKD/lib/agents/claude.sh" >"$LINKD/cwd/lib/agents/claude.sh"
+ln -s "$REAL" "$LINKD/bin/helper"
+jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | "$LINKD/bin/helper" running
+state_is running || fail "called through a symlink: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+[ ! -e "$PWNED" ] || fail "called through a symlink, the helper sourced the adapter next to the symlink"
+reset
+jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" |
+  (cd "$LINKD/cwd" && PATH="$(dirname "$REAL"):$PATH" bash omarchy-agent-alert running) ||
+  fail "called by its bare name, the helper exited non-zero"
+[ ! -e "$PWNED" ] || fail "called by its bare name, the helper sourced an adapter from the working directory"
+[ ! -e "$WSDOTS_STATE" ] || fail "called by its bare name, the helper wrote: $(cat "$WSDOTS_STATE")"
+rm -rf "$LINKD" "$ALOG"
+ok "through a symlink the helper uses its own plugin folder; by its bare name it sources nothing"
 reset
 
 echo "PASS: tests/helper.sh"

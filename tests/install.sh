@@ -104,7 +104,7 @@ echo '{}' >"$SETTINGS.bak.100"
 EXPECTED=$(jq -r 'keys_unsorted[]' "$REPO/hooks/claude-hooks.json" | sort)
 # shellcheck disable=SC2088  # the hook text holds a literal ~
 HELPER_IN_HOOK="~/.config/omarchy/plugins/$ID/bin/omarchy-agent-alert"
-HARDENED="^\\[ -x $HELPER_IN_HOOK \\] && $HELPER_IN_HOOK --agent claude (running|input|done|error|clear) \\|\\| true\$"
+HARDENED="^\\[ -x $HELPER_IN_HOOK \\] && $HELPER_IN_HOOK (running|input|done|error|clear) \\|\\| true\$"
 ours() { jq -r '[.hooks // {} | to_entries[] | .key as $e | .value[] | .hooks[] | select(.command | test("omarchy-agent-alert")) | "\($e)\t\(.command)"] | .[]' "$SETTINGS"; }
 
 check_installed() {

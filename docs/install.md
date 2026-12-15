@@ -99,8 +99,8 @@ non-empty. `bg` holds the ids of the background subagents and shells that
 the last `Stop` reported still running, empty otherwise; only `Stop`
 changes it.
 
-Subcommands: `running`, `input`, `done`, `error`, `clear`, each after
-`--agent claude` (without `--agent` the agent is `claude` too), and
+Subcommands: `running`, `input`, `done`, `error`, `clear` (Claude Code's
+hooks call them bare; `--agent <agent>` before one names another agent), and
 `clear --sid K --at T` (the bar's acknowledgement: deletes the record with
 key K only if it is still the done/error record written at second T). Every path exits 0 —
 a failing hook must never disturb a session. It runs on every tool call, so
@@ -175,7 +175,7 @@ installed stock widget, and when not, shows the hunk that no longer fits.
 ## 3. Claude Code hooks — `~/.claude/settings.json`
 
 Ten events, all calling the helper (see `hooks/claude-hooks.json`; every
-command is wrapped as `[ -x …helper ] && …helper --agent claude <state> || true` with a 10 s
+command is wrapped as `[ -x …helper ] && …helper <state> || true` with a 10 s
 timeout; `…helper` is `~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert`). For one tool call Claude Code runs them in this order:
 `PreToolUse` → permission rules → `PermissionRequest` → dialog (plus a
 `Notification` 6 s later if you have not answered) → on approval: the tool

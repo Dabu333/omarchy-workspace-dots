@@ -50,8 +50,11 @@ the core sources. Claude Code's is `lib/agents/claude.sh`, the only one so
 far; its rules are the ones the next section describes.
 
 A call is `omarchy-agent-alert --agent <agent> <running|input|done|error|clear>`
-with the payload on stdin. Without `--agent` the agent is `claude`, as the
-hooks installed up to v1.6.2 call the helper. A record's key is
+with the payload on stdin. Without `--agent` the agent is `claude`, and
+Claude Code's hooks call the helper that way: they are the hooks v1.6.2
+wrote, so a `settings.json` and a plugin folder of different versions work
+together (a helper up to v1.6.2 does nothing at all when it is handed
+`--agent`). A record's key is
 `<agent>:<session id>` and the record names its agent, so two agents never
 collide on an id. A record written up to v1.6.2 (the bare session id as key,
 no `agent`) is Claude Code's: it is shown, pruned and cleared as before, and
@@ -82,8 +85,11 @@ $home` are the core's; an adapter names its own variables otherwise.
 **What keeps the seam safe.**
 
 - The agent's name is taken from the list `AGENTS` in the core, and the
-  adapter's path is built from that list entry, never from the argument. An
-  unknown name writes one log line and nothing else.
+  adapter's path is built from that list entry, never from the argument, and
+  under the plugin folder the helper itself lies in: a symlink to the helper
+  is resolved first, so a file next to the symlink or in the working
+  directory is never sourced. An unknown name writes one log line and
+  nothing else; the log keeps its 64 KB limit on that path too.
 - A session id is `[A-Za-z0-9._-]`, 1 to 128 characters, before it becomes a
   key or enters the log; anything else is one log line that does not hold
   it. `clear --sid` takes `<listed agent>:<valid id>` or a bare valid id.

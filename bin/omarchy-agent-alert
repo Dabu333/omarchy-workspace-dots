@@ -17,8 +17,8 @@
 # and the event (agent_read), decides what the record becomes (agent_event)
 # and hands that to write_state / clear_record below. <agent> is one of the
 # names in AGENTS, never anything else: the adapter's path is built from that
-# list. Without --agent the agent is claude, as the hooks installed up to
-# v1.6.2 call the helper.
+# list. Without --agent the agent is claude: Claude Code's hooks call the
+# helper that way, as they did up to v1.6.2, so they work with either helper.
 #
 # The record's state. Every prompt waiting for the user is an entry of the
 # record's "open" list, {by, tool, at}: by = who opened it ("" = the agent's
@@ -216,10 +216,16 @@ walk_up() {
   return 1
 }
 
-# The helper's libraries: lib/, next to this script's folder in the plugin
-# folder as in any checkout. herdr support is sourced only when herdr may be
+# The plugin folder, one above this script's: also when the helper is called
+# through a symlink to it (readlink runs only then). Never the working
+# directory: a call by bare name (`bash omarchy-agent-alert`) finds no
+# adapter and ends with one log line.
+SELF=$0
+[ ! -L "$SELF" ] || SELF=$(readlink -f "$SELF" 2>/dev/null) || SELF=$0
+ROOT=${SELF%/*}/..
+# The helper's libraries. herdr support is sourced only when herdr may be
 # involved (MAYBE_HERDR, see write_state), an adapter by the dispatch below.
-LIB=${0%/*}/../lib
+LIB=$ROOT/lib
 HERDR_LIB=$LIB/herdr.sh
 MAYBE_HERDR=""
 
@@ -304,8 +310,10 @@ lists_json() {
 # the document before and after.
 # A write the helper gives up on is logged, never silent: one line per drop
 # in $STATE_DIR/agent-alert.log (mode 600), cut to its newest half past 64 KB.
-# A drop has no lock, so it only appends; the log is cut by the next write
-# that holds the lock (trim_log, called from mutate when a log exists).
+# The log is cut only under the lock: by a write (mutate, when a log exists),
+# and by a drop when the lock is free at once, since the drops that end the
+# call (an unknown agent, a bad session id) are followed by no write. A drop
+# never waits for the lock; when it is busy the line is appended and no more.
 LOG="$STATE_DIR/agent-alert.log"
 trim_log() {
   [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -lt 65536 ] ||
@@ -324,6 +332,7 @@ drop() {
     [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR"
     umask 077
     printf '%s %s %s sid=%s: %s\n' "$(date '+%F %T')" "$event" "$sub" "${SID:-?}" "$1" >>"$LOG"
+    exec 9<"$STATE_DIR" && flock -n 9 && trim_log
   ) 2>/dev/null
 }
 
@@ -416,7 +425,7 @@ sound_on() { [ "$IN_HERDR" != 1 ] && [ "${AGENT_ALERT_SOUND:-}" != off ]; }
 # the file wins.
 # Test seams: AGENT_ALERT_SOUND_DIR holds the sounds, AGENT_ALERT_PLAYER
 # names one program to play them instead.
-SOUND_DIR="${AGENT_ALERT_SOUND_DIR:-${0%/*}/../assets/sounds}"
+SOUND_DIR="${AGENT_ALERT_SOUND_DIR:-$ROOT/assets/sounds}"
 # shellcheck disable=SC2016 # $1 is the file, expanded by the player's bash
 PLAYERS='timeout 15 paplay "$1" ||
   timeout 15 pw-play "$1" ||

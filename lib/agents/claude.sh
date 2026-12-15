@@ -1,6 +1,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154  # a sourced adapter: the helper reads AGENT_COMM, SID and EVENT, and sets payload and US
 # lib/agents/claude.sh — the Claude Code adapter of omarchy-agent-alert.
-# Sourced by the helper for `--agent claude` (and for a call without --agent).
+# Sourced by the helper for a call without --agent (Claude Code's hooks) and
+# for `--agent claude`.
 # It reads Claude Code's hook payload and turns each event into the core's
 # input (docs/design.md, "Agents and adapters"): agent_read sets SID and
 # EVENT, agent_event decides what the record becomes and hands that to the
