@@ -779,15 +779,19 @@ ok "a command hidden in a record's \"at\" is not run; the write lands"
 # without a pid nothing else would ever prune it. Text, a leading zero (bash
 # would read it as octal), a number too long for bash arithmetic and an empty
 # string all go on the next write of another session; a current one stays.
+# So does a digit that is not ASCII ("１", U+FF11): the regex of v1.6.2 took
+# it for one in a UTF-8 locale, bash arithmetic did not, and the error ended
+# every call that listed the record, without a write and without a log line.
 reset
 jq -n --argjson now "$(date +%s)" '{sessions: {
   text:  {state: "done", ws: [2], at: "abc", pid: null},
   octal: {state: "done", ws: [2], at: "08", pid: null},
   huge:  {state: "done", ws: [2], at: "99999999999999999999999999", pid: null},
   empty: {state: "done", ws: [2], at: "", pid: null},
+  wide:  {state: "done", ws: [2], at: "１", pid: null},
   fresh: {state: "done", ws: [2], at: $now, pid: null}}}' >"$WSDOTS_STATE"
 hook running "$(ev UserPromptSubmit)"
-for r in text octal huge empty; do
+for r in text octal huge empty wide; do
   [ -z "$(record "$r")" ] || fail "a record whose \"at\" is not a plain number ($r) was not pruned: $(record "$r")"
 done
 has_record fresh || fail "a record with a current \"at\" was pruned: $(jq -c . "$WSDOTS_STATE")"
