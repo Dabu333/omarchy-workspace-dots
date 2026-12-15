@@ -80,11 +80,13 @@ calling session lives in**, and keeps one record per session in
 `~/.local/state/omarchy/agent-alerts.json`:
 
 ```json
-{ "sessions": { "<session_id>": { "state": "input", "at": 1787593564, "pid": 181345, "ws": [5], "win": ["5621ad8e6510"],
+{ "sessions": { "claude:<session_id>": { "agent": "claude", "state": "input", "at": 1787593564, "pid": 181345, "ws": [5], "win": ["5621ad8e6510"],
   "open": [ { "by": "", "tool": "3f2a9c1d8e7b6a50", "at": 1787593560 }, { "by": "a9ccd4a44862b5830", "tool": "81be0c7d5a2e4f19", "at": 1787593564 } ],
   "bg": ["a9ccd4a44862b5830"] } } }
 ```
 
+The key is `<agent>:<session id>`; a record written up to v1.6.2 has the
+bare session id as its key and no `agent`, and is read as Claude Code's.
 `win` is the terminal window address as Quickshell reports it (lower-case
 hex, no `0x`); `ws` is the workspace at the time of writing and is used only
 when `win` is empty. `open` lists the prompts waiting for you, one entry per
@@ -97,9 +99,10 @@ non-empty. `bg` holds the ids of the background subagents and shells that
 the last `Stop` reported still running, empty otherwise; only `Stop`
 changes it.
 
-Subcommands: `running`, `input`, `done`, `error`, `clear`, and
-`clear --sid S --at T` (the bar's acknowledgement: deletes session S only if
-it is still the done/error record written at second T). Every path exits 0 —
+Subcommands: `running`, `input`, `done`, `error`, `clear` (Claude Code's
+hooks call them bare; `--agent <agent>` before one names another agent), and
+`clear --sid K --at T` (the bar's acknowledgement: deletes the record with
+key K only if it is still the done/error record written at second T). Every path exits 0 —
 a failing hook must never disturb a session. It runs on every tool call, so
 it is kept cheap: an event that would not change the record (the usual
 `PreToolUse`/`PostToolUse` pair of a running turn) is answered from one
@@ -113,8 +116,10 @@ A change into `done`, `error` or `input` also plays a sound (see
 [Sound](../README.md#sound)),
 from `assets/sounds/`. Everything that knows herdr is in `lib/herdr.sh`; the
 helper reads it only for a session that may run in herdr (a `herdr`
-ancestor, or `$HERDR_SOCKET_PATH` set). The helper finds both relative to
-its own path, so there is nothing to install by hand.
+ancestor, or `$HERDR_SOCKET_PATH` set). Everything that knows Claude Code's
+hook payload is in `lib/agents/claude.sh`, which the helper reads on every
+call ([design.md](design.md), "Agents and adapters"). The helper finds all
+three relative to its own path, so there is nothing to install by hand.
 
 ## 2. The bar widget — the stock widget plus a small patch, rebuilt after every update
 

@@ -51,7 +51,7 @@ rec=$(record "$SID")
 [ "$(jq -r '.state' <<<"$rec")" = done ] || fail "record state: $rec"
 [ "$(jq -c '.win' <<<"$rec")" = "[\"$(qs_addr "$SCRATCH_ADDR")\"]" ] || fail "record win should be [\"$(qs_addr "$SCRATCH_ADDR")\"]: $rec"
 [ "$(jq -c '.ws' <<<"$rec")" = "[$A]" ] || fail "record ws should be [$A]: $rec"
-[ "$(jq -r --arg s "$SID" '[.sessions | to_entries[] | select(.key == $s or .value.sid == $s)] | length' "$WSDOTS_STATE")" = 1 ] || fail "more than one record for $SID"
+[ "$(jq -r --arg s "$SID" '[.sessions | to_entries[] | select(.key == "claude:" + $s or .key == $s or .value.sid == $s)] | length' "$WSDOTS_STATE")" = 1 ] || fail "more than one record for $SID"
 ok "one record, keyed by session, win in Quickshell format: $rec"
 expect_pills 3 "$A" done "$B" none "dot shows on $A"
 

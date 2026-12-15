@@ -121,9 +121,9 @@ ok "reader: $(cat "$READS") reads, none torn"
 # 2. final states
 final=$(jq -c '.sessions | to_entries | map({key, state: .value.state, open: [.value.open[]? | {by, tool}], win: .value.win}) | sort_by(.key)' "$WSDOTS_STATE")
 want=$(jq -c --arg fp "$FPX" -n '[
-  {key: "stress-a", state: "done", open: [], win: ["abc"]},
-  {key: "stress-b", state: "input", open: [{by: "", tool: $fp}], win: ["abc"]},
-  {key: "stress-c", state: "error", open: [], win: ["abc"]}]')
+  {key: "claude:stress-a", state: "done", open: [], win: ["abc"]},
+  {key: "claude:stress-b", state: "input", open: [{by: "", tool: $fp}], win: ["abc"]},
+  {key: "claude:stress-c", state: "error", open: [], win: ["abc"]}]')
 [ "$final" = "$want" ] || fail "final records: $final (wanted $want)"
 ok "final records: a done, b input, c error, all on one window"
 

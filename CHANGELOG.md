@@ -1,5 +1,22 @@
 # Changelog
 
+- **Unreleased**: no visible change. The helper is split into an
+  agent-neutral core (`bin/omarchy-agent-alert`: state file, lock, window,
+  pruning, sound, log) and one adapter per agent; Claude Code's rules moved,
+  unchanged, to `lib/agents/claude.sh`. A call names its agent as
+  `omarchy-agent-alert --agent <agent> <state>`; without `--agent` it is
+  Claude Code, and Claude Code's hooks stay as v1.6.2 wrote them, so a
+  `settings.json` of either version works with a helper of either (a shared
+  `settings.json`, a plugin folder rolled back). A record's key is now
+  `claude:<session id>` and the record names its agent; records written by
+  v1.6.2 are shown, pruned and cleared as before and move to the new key
+  with their session's next write. An agent's name is accepted only from
+  the helper's own list, and a session id only as 1 to 128 of
+  `[A-Za-z0-9._-]`; anything else writes one log line and no record. The log keeps its
+  64 KB limit on those paths too, and the helper finds its files when it is
+  called through a symlink. The
+  contract and how to add an adapter: `docs/design.md`, "Agents and
+  adapters".
 - **v1.6.2** (this): second round of the marketplace review. (1) The
   installer has no destructive step left. It used to delete the
   `.agent-alerts.*` files and reset the state file under the lock v1.6.1

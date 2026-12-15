@@ -138,7 +138,7 @@ $lines"
   done
   jq -e --arg id "$ID" 'any(.[]; .id == $id and .enabled)' "$REG" >/dev/null || fail "run $run: plugin not enabled"
   ! grep -q '^sudo' "$LOG" || fail "run $run: the installer called sudo: $(grep '^sudo' "$LOG")"
-  [ -x "$PLUGIN/bin/omarchy-agent-alert" ] && [ -f "$PLUGIN/lib/herdr.sh" ] && [ -f "$PLUGIN/assets/sounds/done.mp3" ] || fail "run $run: the plugin folder lacks the helper, its herdr support or the sounds"
+  [ -x "$PLUGIN/bin/omarchy-agent-alert" ] && [ -f "$PLUGIN/lib/herdr.sh" ] && [ -f "$PLUGIN/lib/agents/claude.sh" ] && [ -f "$PLUGIN/assets/sounds/done.mp3" ] || fail "run $run: the plugin folder lacks the helper, its herdr support, the Claude Code adapter or the sounds"
   grep -q "^  plugin : $PLUGIN " "$T/install.$run.out" || fail "run $run: the summary does not name the plugin folder"
   [ "$(ls "$T/drive"/settings.json.bak.[0-9]* 2>/dev/null | wc -l)" = 1 ] || fail "run $run: expected 1 backup next to the link target, got: $(ls "$T/drive")"
   [ "$(ls -d "$HOME/.claude"/settings.json.bak.* | paste -sd' ')" = "$SETTINGS.bak.100" ] || fail "run $run: a backup was written beside the link: $(ls "$HOME/.claude")"
