@@ -84,7 +84,19 @@ FILE="$STATE_DIR/agent-alerts.json"
 # The lock is a flock on STATE_DIR itself: it creates no file, so nothing can
 # be planted in its place and Quickshell's FileView watch is not woken.
 TTL=43200 # 12h; nothing legitimately waits that long
-NOW=$(date +%s) # not $EPOCHSECONDS: tests/replay.sh hands NOW in through a date shim
+# A count: a plain decimal number bash can calculate with. Text from the
+# state file or the environment reaches $((...)) only as one: no leading zero
+# (bash would read it as octal), at most 18 digits, and nothing in which an
+# array subscript could hide a command substitution.
+is_count() {
+  local LC_ALL=C
+  [[ $1 == 0 || ($1 == [1-9]* && $1 != *[!0-9]* && ${#1} -le 18) ]]
+}
+# Now, in epoch seconds, from bash itself (5.0 and later): `date` was a
+# process on every call. AGENT_ALERT_NOW is a test seam: tests/replay.sh
+# hands in each event's own capture second.
+NOW=${EPOCHSECONDS:-$(date +%s)}
+! is_count "${AGENT_ALERT_NOW:-}" || NOW=$AGENT_ALERT_NOW
 
 
 command -v jq >/dev/null 2>&1 || exit 0
@@ -338,7 +350,7 @@ drop() {
   (
     [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR"
     umask 077
-    printf '%s %s %s sid=%s: %s\n' "$(date '+%F %T')" "$event" "$sub" "${SID:-?}" "$1" >>"$LOG"
+    printf '%(%F %T)T %s %s sid=%s: %s\n' -1 "$event" "$sub" "${SID:-?}" "$1" >>"$LOG"
     exec 9<"$STATE_DIR" && flock -n 9 && trim_log
   ) 2>/dev/null
 }
@@ -393,7 +405,7 @@ mutate() {
     # which would run a command substitution hidden in an array subscript.
     if [[ $pid =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$pid" 2>/dev/null; then
       dead+=("$sid")
-    elif ! [[ $at =~ ^(0|[1-9][0-9]{0,17})$ ]] || [ $((NOW - at)) -gt "$TTL" ]; then
+    elif ! is_count "$at" || [ $((NOW - at)) -gt "$TTL" ]; then
       # Expired, or no plain decimal number at all (text, a leading zero bash
       # would read as octal, more digits than bash can count): a record the
       # helper never writes, and without a pid nothing else would prune it.
@@ -555,8 +567,7 @@ write_state() {
   # cur_at is text from the state file: only a plain decimal number reaches
   # $((...)), as in mutate; anything else is written anew.
   IFS=$US read -r same cur_at home_ws home_win < <(current "$c" "${vars[@]}" --argjson pid "$own_pid" --argjson since "$STARTED")
-  if [ "$same" = true ] &&
-    [[ $cur_at =~ ^(0|[1-9][0-9]{0,17})$ ]] && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
+  if [ "$same" = true ] && is_count "$cur_at" && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
     return 0
   fi
 

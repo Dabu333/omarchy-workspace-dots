@@ -655,7 +655,7 @@ n=$(wc -l <"$CW/log")
 used=$(sort "$CW/log" | uniq -c | awk '{ printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1 }')
 rm -rf "$CW"
 state_is input || fail "the counted PermissionRequest did not turn the record yellow: $(record "$S")"
-[ "$n" -le 9 ] || fail "a PermissionRequest started $n programs ($used); at most 9 expected"
+[ "$n" -le 8 ] || fail "a PermissionRequest started $n programs ($used); at most 8 expected"
 ok "a PermissionRequest starts $n programs ($used)"
 
 # 17. a large payload, under the usual umask. Splitting the payload's fields
@@ -806,6 +806,19 @@ for bad in '"08"' '"abc"' '99999999999999999999999999'; do
     fail "an identical event on a record with \"at\" $bad did not write it anew: $(record "$S")"
 done
 ok "the session's own record with a bad \"at\": the helper survives and writes it anew"
+
+# 19e. AGENT_ALERT_NOW, the replay's clock, is taken as a plain number only:
+# anything else is ignored (the real clock stays) and never evaluated
+for bad in "x[\$(touch $PWNED)]" 08 abc 99999999999999999999999999; do
+  reset
+  AGENT_ALERT_NOW=$bad hook running "$(ev UserPromptSubmit)"
+  [ ! -e "$PWNED" ] || fail "a command hidden in AGENT_ALERT_NOW was run"
+  [ $(( $(date +%s) - $(jq -r .at <<<"$(record "$S")") )) -le 2 ] || fail "AGENT_ALERT_NOW='$bad' became the record's at: $(record "$S")"
+done
+reset
+AGENT_ALERT_NOW=1700000000 hook running "$(ev UserPromptSubmit)"
+[ "$(jq -r .at <<<"$(record "$S")")" = 1700000000 ] || fail "AGENT_ALERT_NOW=1700000000 is not the record's at: $(record "$S")"
+ok "AGENT_ALERT_NOW sets the clock as a plain number only; anything else is ignored, never run"
 
 # 20. REFRESH stays under the bar's 60 min running ceiling: an identical
 # event on a record 1100 s old leaves the file alone, on one 1300 s old it
