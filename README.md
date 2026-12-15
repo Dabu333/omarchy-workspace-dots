@@ -36,7 +36,7 @@ play a sound (see Sound).
 
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
-![Animation of the ai_dots card: in the bar and on a glass plate the workspace numbers 1 to 4 carry a white, a yellow, a green and a red dot; white pulses slowly, yellow fast. The dot on the i of the ai_dots lettering shows each state in turn: waiting, working, done, failed.](assets/readme/card.gif)
+![Animation of the ai_dots card: in the bar and on a glass plate the workspace numbers 1 to 4 carry a white, a yellow, a green and a red dot; white pulses slowly, yellow twice as fast. A spotlight moves through the states in turn: waiting, done, failed, working. The dot on the i of the ai_dots lettering takes that state's colour, its number, dot and word are lit, the other three dimmed.](assets/readme/card.gif)
 
 v1.6.2 makes an update keep the dots of live sessions: the installer no longer resets the state. v1.6.1 hardened the helper's lock; v1.6.0 is v1.5.2 under its new name, ai_dots. The dots behave as before.
 v1.5.2 is v1.5.1 with a shorter README and a tidier installer. v1.5.1 was built and verified on **Omarchy 4.6.0-1 /

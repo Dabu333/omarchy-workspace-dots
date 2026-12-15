@@ -1,6 +1,6 @@
 #!/bin/bash
 # Render preview.png (1600x900, the marketplace picture) and assets/readme/card.gif
-# (960x540, 112 frames at 20 fps = one 5.6 s loop) from assets/preview/preview.html.
+# (960x540, 150 frames at 12.5 fps = one 12 s loop) from assets/preview/preview.html.
 # Needs chromium, ffmpeg and the fonts "JetBrainsMono Nerd Font" and "Noto Sans".
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../.." && pwd)
@@ -13,11 +13,11 @@ shot() { # shot <output.png> <query string>
 }
 
 shot "$repo/preview.png" ""
-for n in $(seq 0 111); do
-  shot "$frames/$(printf %03d "$n").png" "?t=$((n * 50))" &
+for n in $(seq 0 149); do
+  shot "$frames/$(printf %03d "$n").png" "?t=$((n * 80))" &
   (( (n + 1) % 8 )) || wait
 done; wait
-ffmpeg -loglevel error -y -framerate 20 -i "$frames/%03d.png" -filter_complex \
+ffmpeg -loglevel error -y -framerate 12.5 -i "$frames/%03d.png" -filter_complex \
   "scale=960:540:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" \
   "$repo/assets/readme/card.gif"
 ls -l "$repo/preview.png" "$repo/assets/readme/card.gif"
