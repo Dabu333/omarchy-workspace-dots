@@ -84,9 +84,15 @@ AGENT_COMM=claude
 # (bg), it is ignored.
 WANTED_NOTIFICATIONS="permission_prompt agent_needs_input elicitation_dialog elicitation_url_dialog"
 
-# The fingerprint of the tool call (see header), empty without one ($fp in
-# the jq filters below); set by agent_event.
+# FP: the fingerprint of the tool call (see header), empty without one ($fp
+# in ASKS and FINISHED). sha1sum is a process, so only the events whose
+# open-expr reads $fp call this.
 FP=""
+fingerprint() {
+  [ -n "$P_CALL" ] || return 0
+  { FP=$(sha1sum); } <<<"$P_CALL"
+  FP=${FP:0:16}
+}
 
 # Read the payload: SID and EVENT for the core, the P_* fields for the rules.
 agent_read() {
@@ -109,7 +115,7 @@ agent_read() {
   #                  hashed as it was asked.
   #   P_REASON       why the session ends (SessionEnd: clear, logout, ...)
   #   P_BG           the ids of the running background tasks (Stop), a JSON array
-  fields=$(jq -c -j 'def f($k): .[$k] // "" | tostring | gsub("\u001f"; "");
+  { fields=$(jq -c -j 'def f($k): .[$k] // "" | tostring | gsub("\u001f"; "");
     f("session_id"), "\u001f", f("hook_event_name"), "\u001f", f("agent_id"), "\u001f",
     f("agent_type"), "\u001f", f("notification_type"), "\u001f", f("trigger"), "\u001f",
     f("tool_name"), "\u001f", f("stop_hook_active"), "\u001f", (f("prompt") | .[0:64]), "\u001f",
@@ -117,8 +123,8 @@ agent_read() {
     ((select(.tool_name != null)
       | [.tool_name, (if .tool_name == "AskUserQuestion" and (.tool_input | type) == "object"
                       then .tool_input | del(.answers, .annotations) else .tool_input end)]) // ""), "\u001f",
-    ([.background_tasks[]? | objects | select(.status == "running") | .id | tostring] | unique)' \
-    <<<"$payload" 2>/dev/null)
+    ([.background_tasks[]? | objects | select(.status == "running") | .id | tostring] | unique)'); } \
+    <<<"$payload" 2>/dev/null
   # bash reads a here-string of up to 64 KiB from a pipe, byte by byte (about
   # 80 ms at the worst), a larger one from a temporary file; the newline it adds
   # ends up in the last field (P_BG).
@@ -187,10 +193,6 @@ clear_session() {
 # The event: agent_event <subcommand>
 agent_event() {
   local event tool_guard tool ntype bg listed
-  if [ -n "$P_CALL" ]; then
-    FP=$(sha1sum <<<"$P_CALL")
-    FP=${FP:0:16}
-  fi
   case "$1" in
   running)
     event=$P_EVENT
@@ -211,19 +213,21 @@ agent_event() {
       tool=$P_TOOL
       if ! is_sub && { [ "$tool" = AskUserQuestion ] || [ "$tool" = ExitPlanMode ]; }; then
         # Claude's own question / plan approval: a prompt is open from now on.
+        fingerprint
         set_state input "($MOVES_ON) as \$open | $ASKS"
       else
         set_state running "$MOVES_ON" "$tool_guard"
       fi
       ;;
     PostToolUse | PostToolUseFailure)
+      fingerprint
       set_state running "$FINISHED" "$tool_guard"
       ;;
     *)
       # UserPromptSubmit and anything else wired to "running". A hand-back
       # names the tasks that stopped; their dialogs went with them.
       if is_handback; then
-        HANDED=$(jq -c '[.prompt // "" | tostring | scan("<task-id>([^<]*)</task-id>")[0]]' <<<"$payload" 2>/dev/null)
+        { HANDED=$(jq -c '[.prompt // "" | tostring | scan("<task-id>([^<]*)</task-id>")[0]]'); } <<<"$payload" 2>/dev/null
         [ -n "$HANDED" ] || HANDED='[]'
         set_state running '$open | map(select(.by | IN($handed[]) | not))'
       else
@@ -236,6 +240,7 @@ agent_event() {
     ntype=$P_NTYPE
     if [ "$P_EVENT" = PermissionRequest ] || [ -z "$ntype" ]; then
       # The immediate signal: the caller's dialog for this tool is opening.
+      fingerprint
       set_state input "$ASKS"
     elif [ "$ntype" = idle_prompt ]; then
       # 60 s of silence after a turn that ended without Stop (Esc, plain deny):

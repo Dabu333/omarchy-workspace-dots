@@ -115,10 +115,12 @@ STORED='((.sessions[$key] | objects) // (if $legacy then .sessions[$sid] | objec
 
 # A session id: letters, digits, ".", "_", "-", 1 to 128 of them. Nothing
 # else becomes a record key or enters the log. LC_ALL=C: in other locales a
-# range such as A-Z matches more than ASCII.
+# range such as A-Z matches more than ASCII, and a length counts characters,
+# not bytes. A pattern, not a regex: bash compiles a regex anew on every
+# call, and this one took 0.2 ms.
 valid_id() {
   local LC_ALL=C
-  [[ $1 =~ ^[A-Za-z0-9._-]{1,128}$ ]]
+  [[ -n $1 && ${#1} -le 128 && $1 != *[!A-Za-z0-9._-]* ]]
 }
 # A record key as the bar hands it back: "<agent>:<session id>" with an agent
 # of the list, or a bare session id (a record written up to v1.6.2).
@@ -305,7 +307,8 @@ lists_json() {
 
 
 # Read-modify-write under flock, pruning dead and expired entries first, then
-# applying $1 as a jq filter. Written to a temporary file that replaces the
+# applying $1 as a jq filter. (Here and below a redirection stands outside
+# its $(...), around a group: inside, it costs bash a second fork.) Written to a temporary file that replaces the
 # state file (mv): FileView follows the inode swap via its parent-directory
 # watch, and truncate-in-place would leave a window where the widget reads
 # torn JSON. When the file was replaced, MUTATE_BEFORE and MUTATE_AFTER hold
@@ -318,7 +321,9 @@ lists_json() {
 # never waits for the lock; when it is busy the line is appended and no more.
 LOG="$STATE_DIR/agent-alert.log"
 trim_log() {
-  [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -lt 65536 ] ||
+  local size
+  { size=$(stat -c %s "$LOG"); } 2>/dev/null
+  [ "${size:-0}" -lt 65536 ] ||
     { tail -c 32768 "$LOG" >"$LOG.$$" && mv -f "$LOG.$$" "$LOG"; } 2>/dev/null
 }
 # The line names the event, the subcommand and the session id: EVENT and the
@@ -364,11 +369,11 @@ mutate() {
   # trailing bytes included, starts afresh.
   local raw="" cur listing
   [ -f "$FILE" ] && { raw=$(<"$FILE"); } 2>/dev/null
-  if listing=$(jq -r 'if type == "object" and (.sessions | type == "object")
+  if { listing=$(jq -r 'if type == "object" and (.sessions | type == "object")
       then "ok", (.sessions | to_entries[] | select(.value | type == "object")
         | [.key, (.value.pid // null | tostring | if . == "" then "-" else . end),
            (.value.at // 0 | tostring | if . == "" then "-" else . end)] | @tsv)
-      else "bad" end' <<<"$raw" 2>/dev/null) &&
+      else "bad" end'); } <<<"$raw" 2>/dev/null &&
     [ "${listing%%$'\n'*}" = ok ] && [[ $'\n'$listing$'\n' != *$'\n'bad$'\n'* ]]; then
     cur=$raw
   else
@@ -402,9 +407,9 @@ mutate() {
   fi
 
   local after tmp
-  after=$(jq --argjson dead "$deadjson" "$@" \
-    ".sessions |= with_entries(select(.key as \$k | (\$dead | index(\$k)) | not)) | $filter" \
-    <<<"$cur" 2>/dev/null) || return 0
+  { after=$(jq --argjson dead "$deadjson" "$@" \
+    ".sessions |= with_entries(select(.key as \$k | (\$dead | index(\$k)) | not)) | $filter"); } \
+    <<<"$cur" 2>/dev/null || return 0
   # A decision to keep the record produces the same JSON; leave the file
   # (inode, mtime) alone so the widget is not woken for nothing.
   [ "$after" != "$raw" ] || return 0
@@ -444,17 +449,17 @@ chime() {
 }
 
 # The part of a record an event decides, as a jq expression over the stored
-# record $r: the new "open" list (open-expr $1, evaluated with $open bound to
-# the stored list), the state ("input" while that list is non-empty, else
-# $st) and "bg" ($bg, or the stored list when $bg is null). A record from
-# before "open" existed holds its prompt in "tool": one main-thread prompt.
-decided() {
-  printf '(($r.open // (if $r != null and $r.state == "input" then [{by: "", tool: ($r.tool // ""), at: ($r.at // 0)}] else [] end)) as $open | (%s)) as $o
-    | {state: (if ($o | length) > 0 then "input" else $st end), open: $o, bg: ($bg // $r.bg // [])}' "$1"
-}
+# record $r with one %s for the open-expr: the new "open" list (the open-expr,
+# evaluated with $open bound to the stored list), the state ("input" while
+# that list is non-empty, else $st) and "bg" ($bg, or the stored list when
+# $bg is null). A record from before "open" existed holds its prompt in
+# "tool": one main-thread prompt.
+# shellcheck disable=SC2016 # jq's variables, not bash's
+DECIDED='(($r.open // (if $r != null and $r.state == "input" then [{by: "", tool: ($r.tool // ""), at: ($r.at // 0)}] else [] end)) as $open | (%s)) as $o
+    | {state: (if ($o | length) > 0 then "input" else $st end), open: $o, bg: ($bg // $r.bg // [])}'
 # The stored records, read once without the lock, as one line of four fields
 # separated by US (which `read` never collapses the way it does whitespace):
-#   1. whether $1 (what decided printed) is what the session's record already
+#   1. whether $1 (DECIDED with its open-expr) is what the session's record already
 #      holds ("" without a record)
 #   2. that record's at
 #   3. and 4. "ws" and "win" (compact JSON) of the record of agent process
@@ -530,7 +535,8 @@ write_state() {
   local same cur_at
   shift $(($# < 4 ? $# : 4))
   [ -n "$KEY" ] || return 0
-  c=$(decided "$openexpr")
+  # shellcheck disable=SC2059 # DECIDED is the format
+  printf -v c "$DECIDED" "$openexpr" # not $(...): no fork
   local -a vars=("$@" --arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY"
     --arg st "$state" --argjson bg "$bg" --argjson at "$NOW")
 
@@ -586,10 +592,12 @@ write_state() {
   # The sound (see header): only when the write changed the state into
   # done, error or input.
   [ -n "$MUTATE_AFTER" ] && sound_on || return 0
-  case $(jq -rn --arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY" \
+  local change
+  { change=$(jq -rn --arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY" \
     --argjson b "$MUTATE_BEFORE" --argjson a "$MUTATE_AFTER" \
     "((\$b | $STORED | .state) // \"none\") as \$old | (\$a.sessions[\$key].state // \"none\")
-     | select(. != \$old)" 2>/dev/null) in
+     | select(. != \$old)"); } 2>/dev/null
+  case $change in
   done | error) chime done ;;
   input) chime request ;;
   esac
