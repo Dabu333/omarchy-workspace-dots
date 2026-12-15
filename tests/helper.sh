@@ -888,7 +888,7 @@ ok "--agent claude writes the same record"
 # log line, and the name never reaches a path or the log as it came.
 PWNED="$XDG_STATE_HOME/pwned"
 before=$(cat "$WSDOTS_STATE")
-for name in codex ../../tests/lib "claude/../claude" 'x$(touch '"$PWNED"')' $'claude\nrunning' "" "Claude"; do
+for name in gemini ../../tests/lib "claude/../claude" 'x$(touch '"$PWNED"')' $'claude\nrunning' "" "Claude"; do
   rm -f "$ALOG"
   jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev Stop)" | "$WSDOTS_HELPER" --agent "$name" done ||
     fail "unknown agent '$name' exited non-zero"
@@ -931,7 +931,7 @@ reset
 hook done "$(ev Stop)"
 before=$(cat "$WSDOTS_STATE")
 at1=$(jq -r .at <<<"$(record "$S")")
-for bad in "../$S" "codex:$S" "claude:../$S" "claude:" ":$S" "claude:$S:x" $'claude:a\nb' "claude:${long128}a"; do
+for bad in "../$S" "gemini:$S" "claude:../$S" "claude:" ":$S" "claude:$S:x" $'claude:a\nb' "claude:${long128}a"; do
   rm -f "$ALOG"
   "$WSDOTS_HELPER" clear --sid "$bad" --at "$at1" </dev/null || fail "clear --sid '$bad' exited non-zero"
   [ "$(cat "$WSDOTS_STATE")" = "$before" ] || fail "clear --sid '$bad' changed the state file"
@@ -1004,7 +1004,7 @@ reset
 # that ends at the dispatch (an unknown agent, a bad session id, a bad key
 # from the bar) cuts the log itself, the lock being free.
 mkdir -p "$(dirname "$ALOG")"
-for call in "--agent codex done" "done" "clear --sid ../x --at 1"; do
+for call in "--agent gemini done" "done" "clear --sid ../x --at 1"; do
   head -c 70000 /dev/zero | tr '\0' 'x' >"$ALOG"; echo >>"$ALOG"
   # shellcheck disable=SC2086 # $call is the helper's argument list
   jq -nc '{session_id: "", hook_event_name: "Stop"}' | "$WSDOTS_HELPER" $call || fail "'$call' exited non-zero"

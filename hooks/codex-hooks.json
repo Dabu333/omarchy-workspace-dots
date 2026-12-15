@@ -1,0 +1,110 @@
+{
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent codex running || true",
+          "timeout": 10,
+          "statusMessage": "ai_dots: update the workspace dot"
+        }
+      ]
+    }
+  ],
+  "PreToolUse": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent codex running || true",
+          "timeout": 10,
+          "statusMessage": "ai_dots: update the workspace dot"
+        }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent codex running || true",
+          "timeout": 10,
+          "statusMessage": "ai_dots: update the workspace dot"
+        }
+      ]
+    }
+  ],
+  "SubagentStart": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent codex running || true",
+          "timeout": 10,
+          "statusMessage": "ai_dots: update the workspace dot"
+        }
+      ]
+    }
+  ],
+  "PermissionRequest": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent codex input || true",
+          "timeout": 10,
+          "statusMessage": "ai_dots: update the workspace dot"
+        }
+      ]
+    }
+  ],
+  "Stop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent codex done || true",
+          "timeout": 10,
+          "statusMessage": "ai_dots: update the workspace dot"
+        }
+      ]
+    }
+  ],
+  "SubagentStop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent codex done || true",
+          "timeout": 10,
+          "statusMessage": "ai_dots: update the workspace dot"
+        }
+      ]
+    }
+  ],
+  "Interrupt": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent codex done || true",
+          "timeout": 3,
+          "statusMessage": "ai_dots: update the workspace dot"
+        }
+      ]
+    }
+  ],
+  "SessionEnd": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent codex clear || true",
+          "timeout": 3,
+          "statusMessage": "ai_dots: update the workspace dot"
+        }
+      ]
+    }
+  ]
+}

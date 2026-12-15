@@ -106,7 +106,7 @@ payload=""
 
 # The agents the helper knows. An agent's name reaches a path, a record key
 # and the log only as an entry of this list.
-AGENTS=(claude)
+AGENTS=(claude codex)
 AGENT=""
 # What the adapter reads from the payload (agent_read): the session id, and
 # the event's name for the log. AGENT_COMM is the adapter's: the name of the
@@ -689,7 +689,7 @@ fi
 
 # The adapter: its path from the list entry, its two functions, then the
 # session id it read. One that fails valid_id is emptied before the log line.
-# shellcheck source=../lib/agents/claude.sh
+# shellcheck source=../lib/agents/claude.sh source=../lib/agents/codex.sh
 . "$LIB/agents/$AGENT.sh" 2>/dev/null
 { declare -F agent_read agent_event >/dev/null && [ -n "$AGENT_COMM" ]; } ||
   { drop "no adapter lib/agents/$AGENT.sh, or not a whole one"; exit 0; }

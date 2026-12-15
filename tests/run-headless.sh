@@ -1,6 +1,6 @@
 #!/bin/bash
-# tests/run-headless.sh — the seven suites that need no bar, no window and no
-# Claude session, one after the other, against the checkout's helper (or
+# tests/run-headless.sh — the eight suites that need no bar, no window and no
+# agent session, one after the other, against the checkout's helper (or
 # $WSDOTS_HELPER). Stops at the first that fails. About 140 s at load ~4.
 #
 #   tests/run-headless.sh
@@ -18,9 +18,9 @@ if command -v shellcheck >/dev/null; then
 else
   note "shellcheck is not installed: skipped"
 fi
-for suite in "node --test tests/agent-alerts.test.js" tests/sync.sh tests/install.sh tests/helper.sh tests/stress.sh tests/replay.sh tests/calibration.sh; do
+for suite in "node --test tests/agent-alerts.test.js" tests/sync.sh tests/install.sh tests/helper.sh tests/stress.sh tests/replay.sh tests/codex.sh tests/calibration.sh; do
   t0=$SECONDS
   out=$($suite 2>&1) || { printf '%s\n' "$out" | tail -20; fail "$suite"; }
   ok "$suite ($((SECONDS - t0)) s)"
 done
-echo "PASS: tests/run-headless.sh (7 suites)"
+echo "PASS: tests/run-headless.sh (8 suites)"
