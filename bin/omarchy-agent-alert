@@ -25,8 +25,7 @@
 # main thread), tool = what it asks for, at = when it opened. While any entry
 # is open the record is "input"; otherwise it is the state the adapter names.
 #
-#   any write                            -> drops the other records of the
-#                                           same agent process (pid)
+# Any write drops the other records of the same agent process (pid).
 #
 # Every guard is evaluated inside the locked read-modify-write against the
 # file as it is at that moment, so racing hook processes cannot apply a
@@ -84,7 +83,19 @@ FILE="$STATE_DIR/agent-alerts.json"
 # The lock is a flock on STATE_DIR itself: it creates no file, so nothing can
 # be planted in its place and Quickshell's FileView watch is not woken.
 TTL=43200 # 12h; nothing legitimately waits that long
-NOW=$(date +%s) # not $EPOCHSECONDS: tests/replay.sh hands NOW in through a date shim
+# A count: a plain decimal number bash can calculate with. Text from the
+# state file or the environment reaches $((...)) only as one: no leading zero
+# (bash would read it as octal), at most 18 digits, and nothing in which an
+# array subscript could hide a command substitution.
+is_count() {
+  local LC_ALL=C
+  [[ $1 == 0 || ($1 == [1-9]* && $1 != *[!0-9]* && ${#1} -le 18) ]]
+}
+# Now, in epoch seconds, from bash itself (5.0 and later): `date` was a
+# process on every call. AGENT_ALERT_NOW is a test seam: tests/replay.sh
+# hands in each event's own capture second.
+NOW=${EPOCHSECONDS:-$(date +%s)}
+! is_count "${AGENT_ALERT_NOW:-}" || NOW=$AGENT_ALERT_NOW
 
 
 command -v jq >/dev/null 2>&1 || exit 0
@@ -110,15 +121,19 @@ US=$'\x1f'
 # bare session id is this session's too (see header).
 KEY=""
 LEGACY=false
-# The session's stored record, as a jq expression over the state document.
+# The session's stored record, as a jq expression over the state document,
+# and the jq options naming its three variables (set once KEY is).
+STORED_ARGS=()
 STORED='((.sessions[$key] | objects) // (if $legacy then .sessions[$sid] | objects else empty end) // null)'
 
 # A session id: letters, digits, ".", "_", "-", 1 to 128 of them. Nothing
 # else becomes a record key or enters the log. LC_ALL=C: in other locales a
-# range such as A-Z matches more than ASCII.
+# range such as A-Z matches more than ASCII, and a length counts characters,
+# not bytes. A pattern, not a regex: bash compiles a regex anew on every
+# call, and this one took 0.2 ms.
 valid_id() {
   local LC_ALL=C
-  [[ $1 =~ ^[A-Za-z0-9._-]{1,128}$ ]]
+  [[ -n $1 && ${#1} -le 128 && $1 != *[!A-Za-z0-9._-]* ]]
 }
 # A record key as the bar hands it back: "<agent>:<session id>" with an agent
 # of the list, or a bare session id (a record written up to v1.6.2).
@@ -228,7 +243,6 @@ ROOT=${SELF%/*}/..
 # The helper's libraries. herdr support is sourced only when herdr may be
 # involved (MAYBE_HERDR, see write_state), an adapter by the dispatch below.
 LIB=$ROOT/lib
-HERDR_LIB=$LIB/herdr.sh
 MAYBE_HERDR=""
 
 # Sets RESOLVED_WS (one or more workspace ids, newline separated),
@@ -305,7 +319,8 @@ lists_json() {
 
 
 # Read-modify-write under flock, pruning dead and expired entries first, then
-# applying $1 as a jq filter. Written to a temporary file that replaces the
+# applying $1 as a jq filter. (Here and below a redirection stands outside
+# its $(...), around a group: inside, it costs bash a second fork.) Written to a temporary file that replaces the
 # state file (mv): FileView follows the inode swap via its parent-directory
 # watch, and truncate-in-place would leave a window where the widget reads
 # torn JSON. When the file was replaced, MUTATE_BEFORE and MUTATE_AFTER hold
@@ -318,7 +333,9 @@ lists_json() {
 # never waits for the lock; when it is busy the line is appended and no more.
 LOG="$STATE_DIR/agent-alert.log"
 trim_log() {
-  [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -lt 65536 ] ||
+  local size
+  { size=$(stat -c %s "$LOG"); } 2>/dev/null
+  [ "${size:-0}" -lt 65536 ] ||
     { tail -c 32768 "$LOG" >"$LOG.$$" && mv -f "$LOG.$$" "$LOG"; } 2>/dev/null
 }
 # The line names the event, the subcommand and the session id: EVENT and the
@@ -333,7 +350,7 @@ drop() {
   (
     [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR"
     umask 077
-    printf '%s %s %s sid=%s: %s\n' "$(date '+%F %T')" "$event" "$sub" "${SID:-?}" "$1" >>"$LOG"
+    printf '%(%F %T)T %s %s sid=%s: %s\n' -1 "$event" "$sub" "${SID:-?}" "$1" >>"$LOG"
     exec 9<"$STATE_DIR" && flock -n 9 && trim_log
   ) 2>/dev/null
 }
@@ -364,11 +381,11 @@ mutate() {
   # trailing bytes included, starts afresh.
   local raw="" cur listing
   [ -f "$FILE" ] && { raw=$(<"$FILE"); } 2>/dev/null
-  if listing=$(jq -r 'if type == "object" and (.sessions | type == "object")
+  if { listing=$(jq -r 'if type == "object" and (.sessions | type == "object")
       then "ok", (.sessions | to_entries[] | select(.value | type == "object")
         | [.key, (.value.pid // null | tostring | if . == "" then "-" else . end),
            (.value.at // 0 | tostring | if . == "" then "-" else . end)] | @tsv)
-      else "bad" end' <<<"$raw" 2>/dev/null) &&
+      else "bad" end'); } <<<"$raw" 2>/dev/null &&
     [ "${listing%%$'\n'*}" = ok ] && [[ $'\n'$listing$'\n' != *$'\n'bad$'\n'* ]]; then
     cur=$raw
   else
@@ -388,7 +405,7 @@ mutate() {
     # which would run a command substitution hidden in an array subscript.
     if [[ $pid =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$pid" 2>/dev/null; then
       dead+=("$sid")
-    elif ! [[ $at =~ ^(0|[1-9][0-9]{0,17})$ ]] || [ $((NOW - at)) -gt "$TTL" ]; then
+    elif ! is_count "$at" || [ $((NOW - at)) -gt "$TTL" ]; then
       # Expired, or no plain decimal number at all (text, a leading zero bash
       # would read as octal, more digits than bash can count): a record the
       # helper never writes, and without a pid nothing else would prune it.
@@ -402,9 +419,9 @@ mutate() {
   fi
 
   local after tmp
-  after=$(jq --argjson dead "$deadjson" "$@" \
-    ".sessions |= with_entries(select(.key as \$k | (\$dead | index(\$k)) | not)) | $filter" \
-    <<<"$cur" 2>/dev/null) || return 0
+  { after=$(jq --argjson dead "$deadjson" "$@" \
+    ".sessions |= with_entries(select(.key as \$k | (\$dead | index(\$k)) | not)) | $filter"); } \
+    <<<"$cur" 2>/dev/null || return 0
   # A decision to keep the record produces the same JSON; leave the file
   # (inode, mtime) alone so the widget is not woken for nothing.
   [ "$after" != "$raw" ] || return 0
@@ -444,17 +461,17 @@ chime() {
 }
 
 # The part of a record an event decides, as a jq expression over the stored
-# record $r: the new "open" list (open-expr $1, evaluated with $open bound to
-# the stored list), the state ("input" while that list is non-empty, else
-# $st) and "bg" ($bg, or the stored list when $bg is null). A record from
-# before "open" existed holds its prompt in "tool": one main-thread prompt.
-decided() {
-  printf '(($r.open // (if $r != null and $r.state == "input" then [{by: "", tool: ($r.tool // ""), at: ($r.at // 0)}] else [] end)) as $open | (%s)) as $o
-    | {state: (if ($o | length) > 0 then "input" else $st end), open: $o, bg: ($bg // $r.bg // [])}' "$1"
-}
+# record $r with one %s for the open-expr: the new "open" list (the open-expr,
+# evaluated with $open bound to the stored list), the state ("input" while
+# that list is non-empty, else $st) and "bg" ($bg, or the stored list when
+# $bg is null). A record from before "open" existed holds its prompt in
+# "tool": one main-thread prompt.
+# shellcheck disable=SC2016 # jq's variables, not bash's
+DECIDED='(($r.open // (if $r != null and $r.state == "input" then [{by: "", tool: ($r.tool // ""), at: ($r.at // 0)}] else [] end)) as $open | (%s)) as $o
+    | {state: (if ($o | length) > 0 then "input" else $st end), open: $o, bg: ($bg // $r.bg // [])}'
 # The stored records, read once without the lock, as one line of four fields
 # separated by US (which `read` never collapses the way it does whitespace):
-#   1. whether $1 (what decided printed) is what the session's record already
+#   1. whether $1 (DECIDED with its open-expr) is what the session's record already
 #      holds ("" without a record)
 #   2. that record's at
 #   3. and 4. "ws" and "win" (compact JSON) of the record of agent process
@@ -518,21 +535,35 @@ REFRESH=1200
 #              record is written only when it holds. Default true.
 #   bg         JSON array for the new "bg" field; default null keeps the
 #              stored list.
-#   jq option  --arg / --argjson pairs naming the adapter's own variables for
-#              its two expressions. The values come from the payload and stay
-#              data; the expressions are the adapter's own constant text.
-#              Taken by the core: $key $sid $legacy $agent $st $bg $at $pid
-#              $since $wss $wins $dead $r $open $o $c $home.
+#   jq option  `--arg name value` / `--argjson name value`, naming the
+#              adapter's own variables for its two expressions. The values
+#              come from the payload and stay data; the expressions are the
+#              adapter's own constant text. Nothing else is passed on to jq:
+#              another option, or a name the core's programs use (CORE_NAMES),
+#              ends the call with one log line and no write.
 # Always written when the guard holds, even when its workspace is focused:
 # the dot is a status light, not only an alert.
+# The names the core's jq programs use. An adapter's variable under one of
+# them would replace the core's value (of two options with one name jq keeps
+# the first) or be hidden by it.
+CORE_NAMES=" key sid legacy agent st bg at pid since wss wins dead r open o c home "
 write_state() {
   local state=${1:-} openexpr=${2:-'$open'} guard=${3:-true} bg=${4:-null} c
-  local same cur_at
+  local same cur_at i
   shift $(($# < 4 ? $# : 4))
   [ -n "$KEY" ] || return 0
-  c=$(decided "$openexpr")
-  local -a vars=("$@" --arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY"
-    --arg st "$state" --argjson bg "$bg" --argjson at "$NOW")
+  local -a own=("$@")
+  [ $((${#own[@]} % 3)) = 0 ] || { drop "adapter: a jq option without a name or a value"; return 0; }
+  for ((i = 0; i < ${#own[@]}; i += 3)); do
+    case ${own[i]} in
+    --arg | --argjson) ;;
+    *) drop "adapter: a jq option that is neither --arg nor --argjson"; return 0 ;;
+    esac
+    [[ $CORE_NAMES != *" ${own[i + 1]} "* ]] || { drop "adapter: a jq variable under a name of the core's"; return 0; }
+  done
+  # shellcheck disable=SC2059 # DECIDED is the format
+  printf -v c "$DECIDED" "$openexpr" # not $(...): no fork
+  local -a vars=("$@" "${STORED_ARGS[@]}" --arg st "$state" --argjson bg "$bg" --argjson at "$NOW")
 
   # The agent process above this hook, from /proc alone (no client list:
   # the walk goes up to init), and whether herdr may be involved.
@@ -549,8 +580,7 @@ write_state() {
   # cur_at is text from the state file: only a plain decimal number reaches
   # $((...)), as in mutate; anything else is written anew.
   IFS=$US read -r same cur_at home_ws home_win < <(current "$c" "${vars[@]}" --argjson pid "$own_pid" --argjson since "$STARTED")
-  if [ "$same" = true ] &&
-    [[ $cur_at =~ ^(0|[1-9][0-9]{0,17})$ ]] && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
+  if [ "$same" = true ] && is_count "$cur_at" && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
     return 0
   fi
 
@@ -563,7 +593,7 @@ write_state() {
     WINJSON=$home_win
   else
     # shellcheck source=../lib/herdr.sh
-    [ -z "$MAYBE_HERDR" ] || . "$HERDR_LIB" 2>/dev/null
+    [ -z "$MAYBE_HERDR" ] || . "$LIB/herdr.sh" 2>/dev/null
     resolve || return 0
     [ -n "$RESOLVED_WS" ] || return 0
     lists_json || return 0
@@ -586,10 +616,12 @@ write_state() {
   # The sound (see header): only when the write changed the state into
   # done, error or input.
   [ -n "$MUTATE_AFTER" ] && sound_on || return 0
-  case $(jq -rn --arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY" \
+  local change
+  { change=$(jq -rn "${STORED_ARGS[@]}" \
     --argjson b "$MUTATE_BEFORE" --argjson a "$MUTATE_AFTER" \
     "((\$b | $STORED | .state) // \"none\") as \$old | (\$a.sessions[\$key].state // \"none\")
-     | select(. != \$old)" 2>/dev/null) in
+     | select(. != \$old)"); } 2>/dev/null
+  case $change in
   done | error) chime done ;;
   input) chime request ;;
   esac
@@ -609,27 +641,21 @@ clear_record() {
   mutate '.sessions |= with_entries(select(
       (.key != $key and (($legacy | not) or (.key != $sid and .value.sid != $sid)))
       or ($keep and (.key == $key or ($legacy and .key == $sid)) and ((.value.bg // []) | length) > 0)))' \
-    --arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY" --argjson keep "$keep"
+    "${STORED_ARGS[@]}" --argjson keep "$keep"
 }
 
 # --- the call ---------------------------------------------------------------
 
-if [ "${1:-}" = --agent ]; then
-  for a in "${AGENTS[@]}"; do
-    [ "$a" = "${2:-}" ] && AGENT=$a
-  done
-  if [ -z "$AGENT" ]; then
-    cmd=${3:-}
-    plain "${2:-}"
-    drop "unknown agent \"$PLAIN\""
-    exit 0
-  fi
-  shift 2
-else
-  AGENT=claude
-fi
+# The agent: the one --agent names, Claude Code without it. Either way AGENT
+# becomes the entry of the list, never the argument.
+name=claude
+[ "${1:-}" != --agent ] || { name=${2:-}; shift $(($# < 2 ? $# : 2)); }
 cmd=${1:-}
 shift 2>/dev/null
+for a in "${AGENTS[@]}"; do
+  [ "$a" = "$name" ] && AGENT=$a
+done
+[ -n "$AGENT" ] || { plain "$name"; drop "unknown agent \"$PLAIN\""; exit 0; }
 
 # Acknowledgement from the bar: exactly the record the widget hid. The same
 # session finishing again (newer at), or a running/input record, is left
@@ -650,12 +676,14 @@ fi
 # session id it read. One that fails valid_id is emptied before the log line.
 # shellcheck source=../lib/agents/claude.sh
 . "$LIB/agents/$AGENT.sh" 2>/dev/null
-declare -F agent_read agent_event >/dev/null || { drop "no adapter lib/agents/$AGENT.sh"; exit 0; }
+{ declare -F agent_read agent_event >/dev/null && [ -n "$AGENT_COMM" ]; } ||
+  { drop "no adapter lib/agents/$AGENT.sh, or not a whole one"; exit 0; }
 agent_read
 valid_id "$SID" || { SID=""; drop "no session id, or not one of [A-Za-z0-9._-]{1,128}"; exit 0; }
 KEY=$AGENT:$SID
 # Records without an agent are Claude Code's (see header).
 [ "$AGENT" != claude ] || LEGACY=true
+STORED_ARGS=(--arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY")
 agent_event "$cmd" "$@"
 
 exit 0

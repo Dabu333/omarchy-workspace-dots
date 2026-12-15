@@ -70,6 +70,12 @@ theme_color() {
   printf '%s\n' "$hex"
 }
 
+# jq, for the repo's wiring (hooks/claude-hooks.json): helper_sub is the
+# helper's subcommand in a hook command, what stands between the helper's
+# name and "||". tests/capture.sh and tests/replay.sh prepend it.
+# shellcheck disable=SC2034  # the suites read it
+WSDOTS_HELPER_SUB='def helper_sub: capture("omarchy-agent-alert (?<sub>[a-z-][^|]*?) *\\|\\|").sub;'
+
 # --- state file -------------------------------------------------------------
 
 # The record of Claude Code session $1: under its key "claude:<sid>", or under

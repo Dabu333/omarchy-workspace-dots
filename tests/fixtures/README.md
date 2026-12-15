@@ -104,7 +104,7 @@ older commit's column: `git show <commit>:bin/omarchy-agent-alert >/tmp/h && chm
 then `WSDOTS_HELPER=/tmp/h` in front of the loop, and that commit's `hooks/claude-hooks.json`
 as `WSDOTS_WIRING`.
 
-- **replay.sh** runs the helper under test (`WSDOTS_HELPER`, default: the checkout's). A `date` shim hands it each event's own capture second as `NOW`, so
+- **replay.sh** runs the helper under test (`WSDOTS_HELPER`, default: the checkout's). The helper's `AGENT_ALERT_NOW` seam hands it each event's own capture second as `NOW`, so
   freshness and the 60-s `idle_prompt` gap behave as they did live, without sleeping. The window
   resolves through the helper's `AGENT_ALERT_CLIENT_MAP` seam. State goes to a temp
   `XDG_STATE_HOME`. Which event calls which subcommand, matchers included, is read from

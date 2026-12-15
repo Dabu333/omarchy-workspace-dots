@@ -655,7 +655,7 @@ n=$(wc -l <"$CW/log")
 used=$(sort "$CW/log" | uniq -c | awk '{ printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1 }')
 rm -rf "$CW"
 state_is input || fail "the counted PermissionRequest did not turn the record yellow: $(record "$S")"
-[ "$n" -le 9 ] || fail "a PermissionRequest started $n programs ($used); at most 9 expected"
+[ "$n" -le 8 ] || fail "a PermissionRequest started $n programs ($used); at most 8 expected"
 ok "a PermissionRequest starts $n programs ($used)"
 
 # 17. a large payload, under the usual umask. Splitting the payload's fields
@@ -779,15 +779,19 @@ ok "a command hidden in a record's \"at\" is not run; the write lands"
 # without a pid nothing else would ever prune it. Text, a leading zero (bash
 # would read it as octal), a number too long for bash arithmetic and an empty
 # string all go on the next write of another session; a current one stays.
+# So does a digit that is not ASCII ("１", U+FF11): the regex of v1.6.2 took
+# it for one in a UTF-8 locale, bash arithmetic did not, and the error ended
+# every call that listed the record, without a write and without a log line.
 reset
 jq -n --argjson now "$(date +%s)" '{sessions: {
   text:  {state: "done", ws: [2], at: "abc", pid: null},
   octal: {state: "done", ws: [2], at: "08", pid: null},
   huge:  {state: "done", ws: [2], at: "99999999999999999999999999", pid: null},
   empty: {state: "done", ws: [2], at: "", pid: null},
+  wide:  {state: "done", ws: [2], at: "１", pid: null},
   fresh: {state: "done", ws: [2], at: $now, pid: null}}}' >"$WSDOTS_STATE"
 hook running "$(ev UserPromptSubmit)"
-for r in text octal huge empty; do
+for r in text octal huge empty wide; do
   [ -z "$(record "$r")" ] || fail "a record whose \"at\" is not a plain number ($r) was not pruned: $(record "$r")"
 done
 has_record fresh || fail "a record with a current \"at\" was pruned: $(jq -c . "$WSDOTS_STATE")"
@@ -806,6 +810,19 @@ for bad in '"08"' '"abc"' '99999999999999999999999999'; do
     fail "an identical event on a record with \"at\" $bad did not write it anew: $(record "$S")"
 done
 ok "the session's own record with a bad \"at\": the helper survives and writes it anew"
+
+# 19e. AGENT_ALERT_NOW, the replay's clock, is taken as a plain number only:
+# anything else is ignored (the real clock stays) and never evaluated
+for bad in "x[\$(touch $PWNED)]" 08 abc 99999999999999999999999999; do
+  reset
+  AGENT_ALERT_NOW=$bad hook running "$(ev UserPromptSubmit)"
+  [ ! -e "$PWNED" ] || fail "a command hidden in AGENT_ALERT_NOW was run"
+  [ $(( $(date +%s) - $(jq -r .at <<<"$(record "$S")") )) -le 2 ] || fail "AGENT_ALERT_NOW='$bad' became the record's at: $(record "$S")"
+done
+reset
+AGENT_ALERT_NOW=1700000000 hook running "$(ev UserPromptSubmit)"
+[ "$(jq -r .at <<<"$(record "$S")")" = 1700000000 ] || fail "AGENT_ALERT_NOW=1700000000 is not the record's at: $(record "$S")"
+ok "AGENT_ALERT_NOW sets the clock as a plain number only; anything else is ignored, never run"
 
 # 20. REFRESH stays under the bar's 60 min running ceiling: an identical
 # event on a record 1100 s old leaves the file alone, on one 1300 s old it
@@ -1026,6 +1043,37 @@ for d in cwd cwd2; do
 done
 rm -rf "$LINKD" "$ALOG"
 ok "through a symlink the helper uses its own plugin folder; by its bare name it sources nothing"
+reset
+
+# 21i. what an adapter hands to write_state for jq is `--arg name value` or
+# `--argjson name value` under names of its own: another jq option, a name
+# the core's programs use, or an option cut short writes one log line and no
+# record. An adapter that names no process (AGENT_COMM) is none. Run with a
+# copy of the plugin folder whose adapter passes on what STUB_OPTS holds.
+STUBD=$(mktemp -d)
+cp -r "$(dirname "$REAL")/../bin" "$(dirname "$REAL")/../lib" "$STUBD/"
+cat >"$STUBD/lib/agents/claude.sh" <<'STUB'
+AGENT_COMM=${STUB_COMM-claude}
+agent_read() { SID=unit-test EVENT=Stop; }
+# shellcheck disable=SC2086 # the options, one word each
+agent_event() { write_state done '' '' '' $STUB_OPTS; }
+STUB
+stub() { STUB_OPTS=$1 "$STUBD/bin/omarchy-agent-alert" done </dev/null || fail "the stub adapter exited non-zero for '$1'"; }
+for bad in "--arg key evil" "--arg sid evil" "--argjson legacy true" "--arg agent evil" "--argjson at 1" "--argjson pid 1" \
+  "--arg r x" "--rawfile mine /etc/hostname" "--slurpfile mine /etc/hostname" "-f /etc/hostname x" "--arg mine" "--arg mine 1 --arg"; do
+  rm -f "$ALOG"
+  stub "$bad"
+  [ ! -e "$WSDOTS_STATE" ] || fail "an adapter passing '$bad' wrote: $(cat "$WSDOTS_STATE")"
+  { [ "$(loglines)" = 1 ] && grep -q 'Stop done sid=unit-test: adapter: a jq ' "$ALOG"; } || fail "an adapter passing '$bad': log is '$(cat "$ALOG" 2>/dev/null)'"
+done
+rm -f "$ALOG"
+stub "--arg mine 1 --argjson more [2]"
+{ state_is done && [ ! -e "$ALOG" ]; } || fail "an adapter's own two variables: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+reset
+STUB_COMM="" stub ""
+{ [ ! -e "$WSDOTS_STATE" ] && grep -q 'not a whole one' "$ALOG"; } || fail "an adapter without AGENT_COMM: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+rm -rf "$STUBD" "$ALOG"
+ok "write_state passes on an adapter's own --arg/--argjson variables only; an adapter without AGENT_COMM is none"
 reset
 
 echo "PASS: tests/helper.sh"

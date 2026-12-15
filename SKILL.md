@@ -323,11 +323,12 @@ of every version coordinated, and wipes the dots of sessions waiting for input.
   and `setsid` after it). Do not add a process per field or per ancestor;
   `tests/helper.sh` case 16 counts the starts of the programs on its list
   (all that this path calls today; a new one must join the list) with
-  logging wrappers in front of `PATH` and fails above 9 (its client-map seam
+  logging wrappers in front of `PATH` and fails above 8 (its client-map seam
   leaves out `hyprctl` and its `jq`); time with `$EPOCHREALTIME` around a
-  crafted PermissionRequest. `NOW` stays `$(date +%s)`, not
-  `$EPOCHSECONDS`: `tests/replay.sh` hands each event's second in through a
-  `date` shim.
+  crafted PermissionRequest. `NOW` is bash's `$EPOCHSECONDS`, not
+  `$(date +%s)`, a process on every call (0.85 ms); `tests/replay.sh` hands
+  each event's second in through the `AGENT_ALERT_NOW` seam, which takes a
+  plain number only.
 - **No pattern removal across the payload.** `${var#*x}` and `${var%%x*}`
   try the pattern at every position, so their time grows with the square of
   the text before `x`: with `x` 200 KB in, 65 s and 2.9 s (bash 5.3, load

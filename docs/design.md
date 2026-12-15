@@ -66,21 +66,24 @@ this order:
 
 | The adapter provides | What it is |
 |---|---|
-| `AGENT_COMM` | the name of the agent's process (`/proc/<pid>/comm`). The first ancestor of the hook with that name is the record's `pid`, which the pruning checks. |
+| `AGENT_COMM` | the name of the agent's process (`/proc/<pid>/comm`), never empty. The first ancestor of the hook with that name is the record's `pid`, which the pruning checks. |
 | `agent_read` | reads the payload (the core's `$payload`, with `jq` only) and sets `SID`, the session id, and `EVENT`, the event's name for the log. |
 | `agent_event <state>` | decides what the record becomes and says so through the two functions below. Never called without a valid `SID`. |
 
 | The core provides | What it does |
 |---|---|
-| `write_state <state> [open-expr] [guard] [bg] [--arg name value …]` | one write of the session's record under the lock: `state` is what the record says while no prompt is open; `open-expr` is a jq expression for the new `open` list over `$open` (the stored list), `$at` (now) and `$bg`; `guard` is a jq boolean over `$r` (the stored record or `null`) and `$at`, and nothing is written unless it holds; `bg` is a JSON array for the new `bg`, `null` keeps the stored one. The `--arg` / `--argjson` pairs name the adapter's own variables for its two expressions. |
+| `write_state <state> [open-expr] [guard] [bg] [--arg name value …]` | one write of the session's record under the lock: `state` is what the record says while no prompt is open; `open-expr` is a jq expression for the new `open` list over `$open` (the stored list), `$at` (now) and `$bg`; `guard` is a jq boolean over `$r` (the stored record or `null`) and `$at`, and nothing is written unless it holds; `bg` is a JSON array for the new `bg`, `null` keeps the stored one. `--arg name value` and `--argjson name value` name the adapter's own variables for its two expressions; nothing else is passed on to jq. |
 | `clear_record [true]` | removes the session's record; with `true` one with tasks in `bg` stays. |
 | `$payload`, `$US` | the hook payload as it came, and the unit separator for splitting jq output. |
 
 The core owns the record (`agent`, `state`, `at`, `pid`, `ws`, `win`,
 `open`, `bg`), the fast path, the window, the pruning and the sound; an
-adapter gets all of that by calling `write_state`. The jq names `$key $sid
-$legacy $agent $st $bg $at $pid $since $wss $wins $dead $r $open $o $c
-$home` are the core's; an adapter names its own variables otherwise.
+adapter gets all of that by calling `write_state`. Of the core's jq names
+an adapter's expressions read four: `$open`, `$at`, `$bg` and `$r`. Its own
+variables go under any other name, and the core checks that: a variable
+named like one of the core's (`CORE_NAMES`: `$key $sid $legacy $agent $st
+$bg $at $pid $since $wss $wins $dead $r $open $o $c $home`) is refused, so
+an adapter's author need not know the list.
 
 **What keeps the seam safe.**
 
@@ -98,6 +101,11 @@ $home` are the core's; an adapter names its own variables otherwise.
 - Payload values stay data: they reach jq as `--arg` values, never as part
   of an expression, a path or a command line. The two expressions an
   adapter hands to `write_state` are its own constant text.
+- `write_state` passes on to jq only `--arg name value` and `--argjson name
+  value`, under names the core's programs do not use. Any other jq option
+  (one that reads a file, say), a name of the core's (`$key` would move the
+  record to an id that was never checked) or an option cut short is one log
+  line and no record (`tests/helper.sh` case 21i).
 - An adapter has no file, no lock, no `eval`, no `source`, no redirection
   but `2>/dev/null` and no background process. `tests/helper.sh` case 21f
   checks every file in `lib/agents/` for that.

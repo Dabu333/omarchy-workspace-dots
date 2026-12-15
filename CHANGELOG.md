@@ -16,7 +16,11 @@
   64 KB limit on those paths too, and the helper finds its files when it is
   called through a symlink. The
   contract and how to add an adapter: `docs/design.md`, "Agents and
-  adapters".
+  adapters". The helper also starts fewer processes: none for the clock
+  (bash's own `$EPOCHSECONDS`), none for a tool call's fingerprint where no
+  rule reads it, one fork instead of two around each `jq`. A tool event that
+  changes nothing took 14.1 ms with v1.6.2 and takes 11.7 ms now (medians
+  of 8 rounds of 100 calls).
 - **v1.6.2** (this): second round of the marketplace review. (1) The
   installer has no destructive step left. It used to delete the
   `.agent-alerts.*` files and reset the state file under the lock v1.6.1

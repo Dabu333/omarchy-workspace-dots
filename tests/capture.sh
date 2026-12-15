@@ -76,9 +76,8 @@ chmod +x "$OUT/record.sh"
 
 # The repo's wiring aimed at the helper under test, plus a recorder group
 # (no matcher) on every event, SessionStart/SubagentStart/SubagentStop included.
-jq --arg h "$HELPER" --arg st "$OUT/state" --arg rec "$OUT/record.sh" --argjson extra "$EXTRA" '
-  def retarget: .command |= ((capture("omarchy-agent-alert (?<sub>[a-z-][^|]*?) *\\|\\|").sub) as $s
-                             | "XDG_STATE_HOME=" + $st + " " + $h + " " + $s);
+jq --arg h "$HELPER" --arg st "$OUT/state" --arg rec "$OUT/record.sh" --argjson extra "$EXTRA" "$WSDOTS_HELPER_SUB"'
+  def retarget: .command |= (helper_sub as $s | "XDG_STATE_HOME=" + $st + " " + $h + " " + $s);
   (with_entries(.value |= map(.hooks |= map(retarget)))) as $wired
   | reduce ("SessionStart","UserPromptSubmit","PreToolUse","PostToolUse","PostToolUseFailure",
             "PermissionRequest","Notification","Stop","StopFailure","SubagentStart","SubagentStop",

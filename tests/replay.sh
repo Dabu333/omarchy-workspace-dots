@@ -10,7 +10,7 @@
 # hook event: {"t_ns": <epoch ns>, "payload": {...}}, written by
 # tests/capture.sh; tests/fixtures/README.md lists the fixtures) through the
 # helper, deterministically and in seconds:
-#   - a `date` shim hands the helper the event's own capture second as NOW,
+#   - AGENT_ALERT_NOW hands the helper the event's own capture second as NOW,
 #     so the 2 s freshness rule and the 60 s idle_prompt gap behave as they did
 #     live, without sleeping;
 #   - the window resolves through the helper's AGENT_ALERT_CLIENT_MAP seam;
@@ -83,21 +83,15 @@ QUIET=${QUIET:-0}
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-replay.XXXXXX")
 trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/bin" "$W/state"
-cat >"$W/bin/date" <<'SHIM'
-#!/bin/bash
-if [ "$#" -eq 1 ] && [ "$1" = "+%s" ] && [ -n "${REPLAY_NOW:-}" ]; then echo "$REPLAY_NOW"; else exec /usr/bin/date "$@"; fi
-SHIM
-chmod +x "$W/bin/date"
+mkdir -p "$W/state"
 STATE="$W/state/omarchy/agent-alerts.json"
 
 # subcommands for event $1 and matcher subject $2, one per line
 subs_for() {
-  jq -r --arg e "$1" --arg s "$2" '
+  jq -r --arg e "$1" --arg s "$2" "$WSDOTS_HELPER_SUB"'
     (.[$e] // [])[]
     | select((.matcher // "") as $m | $m == "" or $m == "*" or (($m | split("|")) | index($s)))
-    | .hooks[].command
-    | capture("omarchy-agent-alert (?<sub>[a-z-][^|]*?) *\\|\\|").sub' "$WIRING" 2>/dev/null
+    | .hooks[].command | helper_sub' "$WIRING" 2>/dev/null
 }
 
 # PENDING["<who>|<tool or tool_use_id>"] = t_ns it opened; DENIED[<who>] = 1
@@ -173,7 +167,7 @@ while IFS= read -r line; do
     while IFS= read -r sub; do
       [ -n "$sub" ] || continue
       # shellcheck disable=SC2086
-      printf '%s' "$payload" | PATH="$W/bin:$PATH" REPLAY_NOW=$sec XDG_STATE_HOME="$W/state" \
+      printf '%s' "$payload" | AGENT_ALERT_NOW=$sec XDG_STATE_HOME="$W/state" \
         AGENT_ALERT_CLIENT_MAP="$$ 2 abc" AGENT_ALERT_AGENT_PID=$$ "$HELPER" $sub
       ran="$ran${ran:+,}$sub"
     done < <(subs_for "$ev" "$subj")
