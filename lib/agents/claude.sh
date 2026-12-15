@@ -94,7 +94,8 @@ fingerprint() {
   FP=${FP:0:16}
 }
 
-# Read the payload: SID and EVENT for the core, the P_* fields for the rules.
+# Read the payload: SID and EVENT for the core (and the rules), ME and the
+# P_* fields for the rules.
 agent_read() {
   # The payload fields the events read, from one jq run (a hand-back's task ids
   # take a second, see UserPromptSubmit): a hook's time goes almost entirely
@@ -130,12 +131,9 @@ agent_read() {
   # ends up in the last field (P_BG).
   mapfile -t -d "$US" P <<<"$fields"
   P[-1]=${P[-1]%$'\n'}
-  P_SID=${P[0]-} P_EVENT=${P[1]-} P_AGENT_TYPE=${P[3]-} P_NTYPE=${P[4]-} P_TRIGGER=${P[5]-}
+  SID=${P[0]-} EVENT=${P[1]-} ME=${P[2]-} P_AGENT_TYPE=${P[3]-} P_NTYPE=${P[4]-} P_TRIGGER=${P[5]-}
   P_TOOL=${P[6]-} P_STOP_ACTIVE=${P[7]-} P_PROMPT_HEAD=${P[8]-} P_REASON=${P[9]-} P_CALL=${P[10]-}
   P_BG=${P[11]:-[]}
-  SID=$P_SID
-  EVENT=$P_EVENT
-  ME=${P[2]-}
 }
 
 # The caller: the agent_id of the subagent the hook fired in, "" for the main
@@ -174,44 +172,33 @@ FINISHED='$open | map(select(.by != $me or (.tool != "" and .tool != $fp)))'
 MAIN_DONE='$open | map(select(.by != ""))'
 
 # The core's write_state with this adapter's variables for its expressions:
-# set_state <state> [open-expr] [guard] [bg]
+# set_state <state> [open-expr] [guard] [bg]; what is left out is the core's
+# default.
 set_state() {
-  write_state "$1" "${2:-\$open}" "${3:-true}" "${4:-null}" \
+  write_state "$1" "${2-}" "${3-}" "${4-}" \
     --arg fp "$FP" --arg me "$ME" --argjson handed "$HANDED"
-}
-
-# Forget every entry of the calling session. /clear (SessionEnd with reason
-# "clear") carries running background tasks over into the new session id:
-# a record with tasks in bg stays until the new session's first write
-# replaces it (same pid, see set_state).
-clear_session() {
-  local keep=false
-  [ "$P_EVENT" = SessionEnd ] && [ "$P_REASON" = clear ] && keep=true
-  clear_record "$keep"
 }
 
 # The event: agent_event <subcommand>
 agent_event() {
-  local event tool_guard tool ntype bg listed
+  local tool_guard listed keep=false
   case "$1" in
   running)
-    event=$P_EVENT
     # Claude Code's own agents only act on a session that is at work already.
     tool_guard=true
     is_internal && tool_guard=$BUSY
-    case $event in
+    case $EVENT in
     PostCompact)
       # After an auto-compact the agent carries on with the turn; after a
       # manual /compact it sits at the prompt with nothing pending: a clear.
       if [ "$P_TRIGGER" != "auto" ]; then
-        clear_session
+        clear_record
         return 0
       fi
       set_state running
       ;;
     PreToolUse)
-      tool=$P_TOOL
-      if ! is_sub && { [ "$tool" = AskUserQuestion ] || [ "$tool" = ExitPlanMode ]; }; then
+      if ! is_sub && { [ "$P_TOOL" = AskUserQuestion ] || [ "$P_TOOL" = ExitPlanMode ]; }; then
         # Claude's own question / plan approval: a prompt is open from now on.
         fingerprint
         set_state input "($MOVES_ON) as \$open | $ASKS"
@@ -237,17 +224,16 @@ agent_event() {
     esac
     ;;
   input)
-    ntype=$P_NTYPE
-    if [ "$P_EVENT" = PermissionRequest ] || [ -z "$ntype" ]; then
+    if [ "$EVENT" = PermissionRequest ] || [ -z "$P_NTYPE" ]; then
       # The immediate signal: the caller's dialog for this tool is opening.
       fingerprint
       set_state input "$ASKS"
-    elif [ "$ntype" = idle_prompt ]; then
+    elif [ "$P_NTYPE" = idle_prompt ]; then
       # 60 s of silence after a turn that ended without Stop (Esc, plain deny):
       # the main thread's prompt is gone. Background tasks still running (bg)
       # keep the session working; an agent's prompt stays open.
       set_state done "$MAIN_DONE" "$NOT_FRESH and $BUSY and ((\$r.bg // []) | length) == 0"
-    elif [[ $ntype != *[[:space:]]* && " $WANTED_NOTIFICATIONS " == *" $ntype "* ]]; then
+    elif [[ $P_NTYPE != *[[:space:]]* && " $WANTED_NOTIFICATIONS " == *" $P_NTYPE "* ]]; then
       # Belt and braces: settings.json already carries a matcher, but filtering
       # here too (one exact word, never a pattern) means a matcher
       # that changes shape cannot start false-alerting.
@@ -270,12 +256,11 @@ agent_event() {
     # not; it stays listed in bg until the next Stop). The main thread's
     # prompts ended with its turn; an agent's prompt stays open while that
     # agent is listed.
-    bg=$P_BG
     listed='$open | map(select(.by != "" and (.by | IN($bg[]))))'
-    if [ "$bg" = '[]' ]; then
+    if [ "$P_BG" = '[]' ]; then
       set_state done "$listed" true '[]'
     else
-      set_state running "$listed" true "$bg"
+      set_state running "$listed" true "$P_BG"
     fi
     ;;
   error)
@@ -283,7 +268,12 @@ agent_event() {
     set_state error "$MAIN_DONE"
     ;;
   clear)
-    clear_session
+    # SessionEnd. /clear (reason "clear") carries running background tasks
+    # over into the new session id: a record with tasks in bg stays until the
+    # new session's first write replaces it (same pid, see the core's
+    # write_state).
+    [ "$EVENT" = SessionEnd ] && [ "$P_REASON" = clear ] && keep=true
+    clear_record "$keep"
     ;;
   esac
 }

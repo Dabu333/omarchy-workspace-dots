@@ -25,8 +25,7 @@
 # main thread), tool = what it asks for, at = when it opened. While any entry
 # is open the record is "input"; otherwise it is the state the adapter names.
 #
-#   any write                            -> drops the other records of the
-#                                           same agent process (pid)
+# Any write drops the other records of the same agent process (pid).
 #
 # Every guard is evaluated inside the locked read-modify-write against the
 # file as it is at that moment, so racing hook processes cannot apply a
@@ -122,7 +121,9 @@ US=$'\x1f'
 # bare session id is this session's too (see header).
 KEY=""
 LEGACY=false
-# The session's stored record, as a jq expression over the state document.
+# The session's stored record, as a jq expression over the state document,
+# and the jq options naming its three variables (set once KEY is).
+STORED_ARGS=()
 STORED='((.sessions[$key] | objects) // (if $legacy then .sessions[$sid] | objects else empty end) // null)'
 
 # A session id: letters, digits, ".", "_", "-", 1 to 128 of them. Nothing
@@ -242,7 +243,6 @@ ROOT=${SELF%/*}/..
 # The helper's libraries. herdr support is sourced only when herdr may be
 # involved (MAYBE_HERDR, see write_state), an adapter by the dispatch below.
 LIB=$ROOT/lib
-HERDR_LIB=$LIB/herdr.sh
 MAYBE_HERDR=""
 
 # Sets RESOLVED_WS (one or more workspace ids, newline separated),
@@ -549,8 +549,7 @@ write_state() {
   [ -n "$KEY" ] || return 0
   # shellcheck disable=SC2059 # DECIDED is the format
   printf -v c "$DECIDED" "$openexpr" # not $(...): no fork
-  local -a vars=("$@" --arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY"
-    --arg st "$state" --argjson bg "$bg" --argjson at "$NOW")
+  local -a vars=("$@" "${STORED_ARGS[@]}" --arg st "$state" --argjson bg "$bg" --argjson at "$NOW")
 
   # The agent process above this hook, from /proc alone (no client list:
   # the walk goes up to init), and whether herdr may be involved.
@@ -580,7 +579,7 @@ write_state() {
     WINJSON=$home_win
   else
     # shellcheck source=../lib/herdr.sh
-    [ -z "$MAYBE_HERDR" ] || . "$HERDR_LIB" 2>/dev/null
+    [ -z "$MAYBE_HERDR" ] || . "$LIB/herdr.sh" 2>/dev/null
     resolve || return 0
     [ -n "$RESOLVED_WS" ] || return 0
     lists_json || return 0
@@ -604,7 +603,7 @@ write_state() {
   # done, error or input.
   [ -n "$MUTATE_AFTER" ] && sound_on || return 0
   local change
-  { change=$(jq -rn --arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY" \
+  { change=$(jq -rn "${STORED_ARGS[@]}" \
     --argjson b "$MUTATE_BEFORE" --argjson a "$MUTATE_AFTER" \
     "((\$b | $STORED | .state) // \"none\") as \$old | (\$a.sessions[\$key].state // \"none\")
      | select(. != \$old)"); } 2>/dev/null
@@ -628,27 +627,21 @@ clear_record() {
   mutate '.sessions |= with_entries(select(
       (.key != $key and (($legacy | not) or (.key != $sid and .value.sid != $sid)))
       or ($keep and (.key == $key or ($legacy and .key == $sid)) and ((.value.bg // []) | length) > 0)))' \
-    --arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY" --argjson keep "$keep"
+    "${STORED_ARGS[@]}" --argjson keep "$keep"
 }
 
 # --- the call ---------------------------------------------------------------
 
-if [ "${1:-}" = --agent ]; then
-  for a in "${AGENTS[@]}"; do
-    [ "$a" = "${2:-}" ] && AGENT=$a
-  done
-  if [ -z "$AGENT" ]; then
-    cmd=${3:-}
-    plain "${2:-}"
-    drop "unknown agent \"$PLAIN\""
-    exit 0
-  fi
-  shift 2
-else
-  AGENT=claude
-fi
+# The agent: the one --agent names, Claude Code without it. Either way AGENT
+# becomes the entry of the list, never the argument.
+name=claude
+[ "${1:-}" != --agent ] || { name=${2:-}; shift $(($# < 2 ? $# : 2)); }
 cmd=${1:-}
 shift 2>/dev/null
+for a in "${AGENTS[@]}"; do
+  [ "$a" = "$name" ] && AGENT=$a
+done
+[ -n "$AGENT" ] || { plain "$name"; drop "unknown agent \"$PLAIN\""; exit 0; }
 
 # Acknowledgement from the bar: exactly the record the widget hid. The same
 # session finishing again (newer at), or a running/input record, is left
@@ -675,6 +668,7 @@ valid_id "$SID" || { SID=""; drop "no session id, or not one of [A-Za-z0-9._-]{1
 KEY=$AGENT:$SID
 # Records without an agent are Claude Code's (see header).
 [ "$AGENT" != claude ] || LEGACY=true
+STORED_ARGS=(--arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY")
 agent_event "$cmd" "$@"
 
 exit 0
