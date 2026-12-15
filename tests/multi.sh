@@ -133,9 +133,9 @@ scratch_seed "$B" running
 expect_pill 3 done "(a) B answered: A done shows"
 scratch_seed "$C" error
 expect_pill 3 error "(a) C failing outranks A done"
-helper_here "$C" clear --sid "$C" --at "$(jq -r .at <<<"$(record "$C")")"
+helper_here "$C" clear --sid "claude:$C" --at "$(jq -r .at <<<"$(record "$C")")"
 expect_pill 3 done "(a) C cleared: A done shows again"
-helper_here "$A" clear --sid "$A" --at "$(jq -r .at <<<"$(record "$A")")"
+helper_here "$A" clear --sid "claude:$A" --at "$(jq -r .at <<<"$(record "$A")")"
 expect_pill 3 running "(a) A cleared: B running is all that is left"
 helper_here "$B" clear
 expect_pill 3 none "(a) nothing left: no dot"
@@ -149,18 +149,18 @@ for sid in "$S1" "$S2" "$S3"; do
 done
 scratch_run "$launch"
 if wait_for 90 "three sessions" all_on_scratch "$S1" "$S2" "$S3"; then
-  ok "(b) three live sessions on the window after ${WAITED_MS} ms: $(jq -c --arg a "$S1" --arg b "$S2" --arg c "$S3" '[.sessions[$a,$b,$c].state]' "$WSDOTS_STATE")"
+  ok "(b) three live sessions on the window after ${WAITED_MS} ms: $(jq -c --arg a "$S1" --arg b "$S2" --arg c "$S3" '[.sessions["claude:" + ($a,$b,$c)].state]' "$WSDOTS_STATE")"
 else
-  fail "(b) not all three sessions showed a record on the window within ${WAITED_MS} ms: $(jq -c --arg a "$S1" --arg b "$S2" --arg c "$S3" '[.sessions[$a,$b,$c]]' "$WSDOTS_STATE")"
+  fail "(b) not all three sessions showed a record on the window within ${WAITED_MS} ms: $(jq -c --arg a "$S1" --arg b "$S2" --arg c "$S3" '[.sessions["claude:" + ($a,$b,$c)]]' "$WSDOTS_STATE")"
 fi
-states=$(jq -r --arg a "$S1" --arg b "$S2" --arg c "$S3" '.sessions[$a,$b,$c].state' "$WSDOTS_STATE" | sort -u | tr '\n' ' ')
+states=$(jq -r --arg a "$S1" --arg b "$S2" --arg c "$S3" '.sessions["claude:" + ($a,$b,$c)].state' "$WSDOTS_STATE" | sort -u | tr '\n' ' ')
 case " $states" in *" input"* | *" error"*) fail "(b) a headless session went $states" ;; esac
 [ "$("$BAR" "$N")" != none ] || fail "(b) pill $N shows no dot while three sessions run"
 ok "(b) pill $N shows $("$BAR" "$N") while they run"
 if wait_for 180 "sessions gone" none_left "$S1" "$S2" "$S3"; then
   ok "(b) all three records gone after the sessions exited (${WAITED_MS} ms)"
 else
-  fail "(b) records left after the sessions exited: $(jq -c --arg a "$S1" --arg b "$S2" --arg c "$S3" '[.sessions[$a,$b,$c]]' "$WSDOTS_STATE")"
+  fail "(b) records left after the sessions exited: $(jq -c --arg a "$S1" --arg b "$S2" --arg c "$S3" '[.sessions["claude:" + ($a,$b,$c)]]' "$WSDOTS_STATE")"
 fi
 expect_pill 3 none "(b) no dot once the sessions are gone"
 

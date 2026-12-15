@@ -33,7 +33,7 @@ installs none of it.
   `agent_id`, no `agent_type`: the prompt suggestion) are not work. After an Esc that ended the
   main turn, D waits for `idle_prompt`, as the helper must.
 - **E — one record per process** (added with the stuck-white-dot fix, v1.4.0): every event of a trace comes from one
-  claude process (the helper sees it as `AGENT_ALERT_CLAUDE_PID`), and a process is in one
+  claude process (the helper sees it as `AGENT_ALERT_AGENT_PID`), and a process is in one
   session at a time, so the state never holds two records. Where the event's session id has no
   record, A–D read the process's one record: right after `/clear` the dot still shows the old
   id's record.

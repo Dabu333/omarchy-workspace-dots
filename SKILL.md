@@ -218,6 +218,12 @@ of every version coordinated, and wipes the dots of sessions waiting for input.
   `running`/`input` of another session on that workspace, and S finishing
   again with a newer `at`, must survive. Plain `clear` (by `session_id` on
   stdin) is `SessionEnd`.
+- **Core and adapter.** `bin/omarchy-agent-alert` knows no agent; what
+  Claude Code's hook payload means is in `lib/agents/claude.sh`, which
+  writes only through the core's `write_state` / `clear_record`. Change a
+  Claude rule there, never in the core; the contract is in
+  `docs/design.md`, "Agents and adapters". A record's key is
+  `claude:<session id>`.
 - **The pill maps records to workspaces by window address**
   (`rec.win` against `Hyprland.toplevels`), falling back to `rec.ws` only
   when `win` is empty. Keep that order: a `ws` fallback for a closed window
@@ -284,7 +290,7 @@ of every version coordinated, and wipes the dots of sessions waiting for input.
   (a plain redirection under the usual umask 022 made it 644 in an earlier version;
   `tests/helper.sh` case 17).
 - **Sound: one per state change, played detached.** After the locked write,
-  `set_state` compares the session's state before and after it
+  `write_state` compares the session's state before and after it
   (`MUTATE_BEFORE`/`MUTATE_AFTER`, set only when the file was replaced) and
   plays herdr's `done.mp3` on a change into done or error and
   `request.mp3` on a change into input. The player starts with

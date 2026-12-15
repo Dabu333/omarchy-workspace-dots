@@ -72,7 +72,9 @@ theme_color() {
 
 # --- state file -------------------------------------------------------------
 
-record() { jq -c --arg s "$1" '.sessions[$s] // empty' "$WSDOTS_STATE" 2>/dev/null; }
+# The record of Claude Code session $1: under its key "claude:<sid>", or under
+# the bare session id (a record written up to v1.6.2).
+record() { jq -c --arg s "$1" '.sessions["claude:" + $s] // .sessions[$s] // empty' "$WSDOTS_STATE" 2>/dev/null; }
 has_record() { [ -n "$(record "$1")" ]; }
 no_record() { [ -z "$(record "$1")" ]; }
 
@@ -258,6 +260,7 @@ file_mtime() { stat -c %.9Y "$1" 2>/dev/null || echo 0; }
 age() {
   local tmp
   tmp=$(mktemp) && jq --arg s "$1" --argjson d "$2" \
-    '.sessions[$s] |= (.at -= $d | if .open then .open |= map(.at -= $d) else . end)' \
+    '(if .sessions | has("claude:" + $s) then "claude:" + $s else $s end) as $k
+     | .sessions[$k] |= (.at -= $d | if .open then .open |= map(.at -= $d) else . end)' \
     "$WSDOTS_STATE" >"$tmp" && mv "$tmp" "$WSDOTS_STATE"
 }

@@ -240,7 +240,7 @@ expect_bg '["a1","a2"]' "Stop on a running record stores the ids (past the fast 
 age "$S" 60
 hook input "$(ev Notification '{"notification_type":"idle_prompt"}')"
 expect running "" "idle_prompt while they run"
-"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+"$WSDOTS_HELPER" clear --sid "claude:$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
 expect running "" "the bar's acknowledgement while they run"
 hook input "$(ev PermissionRequest "$X")"
 hook running "$(ev UserPromptSubmit '{"prompt":"<task-notification>\n<task-id>a1</task-id>"}')"
@@ -402,7 +402,7 @@ ok "  the done record is untouched"
 hook error "$(ev StopFailure '{"error":"rate_limit"}')"
 hook running "$(internal fork-1 "$(ev PreToolUse "$Z")")"
 expect error "" "  after a failed turn"
-"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+"$WSDOTS_HELPER" clear --sid "claude:$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
 hook running "$(internal fork-1 "$(ev PreToolUse "$Z")")"
 expect_gone "  after the bar acknowledged the record"
 # the same events from a subagent or the main thread are still work: an
@@ -447,28 +447,28 @@ expect running "" "then X clears"
 hook clear "$(ev SessionEnd)"
 expect_gone "SessionEnd"
 
-# 11b. the bar's acknowledgement: clear --sid S --at T deletes exactly that record
+# 11b. the bar's acknowledgement: clear --sid K --at T deletes exactly that record
 hook running "$(ev UserPromptSubmit)"
 hook done "$(ev Stop)"
 at1=$(jq -r .at <<<"$(record "$S")")
-"$WSDOTS_HELPER" clear --sid "$S" --at "$((at1 - 1))" </dev/null
+"$WSDOTS_HELPER" clear --sid "claude:$S" --at "$((at1 - 1))" </dev/null
 expect done "" "clear --sid with another at keeps the record"
-"$WSDOTS_HELPER" clear --sid other-session --at "$at1" </dev/null
+"$WSDOTS_HELPER" clear --sid claude:other-session --at "$at1" </dev/null
 expect done "" "clear --sid of another session keeps the record"
 hook running "$(ev UserPromptSubmit)"
-"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+"$WSDOTS_HELPER" clear --sid "claude:$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
 expect running "" "clear --sid never deletes a running record"
 hook input "$(ev PermissionRequest "$X")"
-"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+"$WSDOTS_HELPER" clear --sid "claude:$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
 expect input "$(fp "$X")" "clear --sid never deletes an input record"
 hook done "$(ev Stop)"
-"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+"$WSDOTS_HELPER" clear --sid "claude:$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
 expect_gone "clear --sid --at on the matching done record"
 hook error "$(ev StopFailure)"
-"$WSDOTS_HELPER" clear --sid "$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
+"$WSDOTS_HELPER" clear --sid "claude:$S" --at "$(jq -r .at <<<"$(record "$S")")" </dev/null
 expect_gone "clear --sid --at on the matching error record"
 hook done "$(ev Stop)"
-"$WSDOTS_HELPER" clear --sid "$S" --at "x$(jq -r .at <<<"$(record "$S")")" </dev/null
+"$WSDOTS_HELPER" clear --sid "claude:$S" --at "x$(jq -r .at <<<"$(record "$S")")" </dev/null
 expect done "" "clear --sid with a malformed at is a no-op"
 "$WSDOTS_HELPER" clear --sid "$S" </dev/null
 expect done "" "clear --sid without --at is a no-op (no session id on stdin)"
@@ -690,13 +690,13 @@ ok "the state file stays mode 600"
 # /clear carries running background tasks over: the old record keeps the dot
 # until the new session's first write replaces it.
 reset
-S=old-sid AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev UserPromptSubmit)"
-S=old-sid AGENT_ALERT_CLAUDE_PID=$$ hook done "$(ev Stop "$(stop_bg "$BA")")"
-S=new-sid AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev PostToolUse "$(sub "$Z")")"
+S=old-sid AGENT_ALERT_AGENT_PID=$$ hook running "$(ev UserPromptSubmit)"
+S=old-sid AGENT_ALERT_AGENT_PID=$$ hook done "$(ev Stop "$(stop_bg "$BA")")"
+S=new-sid AGENT_ALERT_AGENT_PID=$$ hook running "$(ev PostToolUse "$(sub "$Z")")"
 [ -z "$(record old-sid)" ] || fail "the old session's record outlived the new session's first write: $(jq -c . "$WSDOTS_STATE")"
 has_record new-sid || fail "no record for the new session id: $(jq -c . "$WSDOTS_STATE")"
 ok "a write of a new session id drops the old id's record of the same process"
-S=other AGENT_ALERT_CLAUDE_PID=$PPID hook running "$(ev UserPromptSubmit)"
+S=other AGENT_ALERT_AGENT_PID=$PPID hook running "$(ev UserPromptSubmit)"
 has_record new-sid || fail "a write of another process dropped this one's record"
 S=nopid hook running "$(ev UserPromptSubmit)"
 has_record other || fail "a write without a pid dropped another record"
@@ -800,7 +800,7 @@ ok "a record whose \"at\" is not a plain number is pruned on the next write; a c
 reset
 hook running "$(ev UserPromptSubmit)"
 for bad in '"08"' '"abc"' '99999999999999999999999999'; do
-  jq --arg s "$S" --argjson at "$bad" '.sessions[$s].at = $at' "$WSDOTS_STATE" >"$WSDOTS_STATE.t" && mv "$WSDOTS_STATE.t" "$WSDOTS_STATE"
+  jq --arg s "$S" --argjson at "$bad" '.sessions["claude:" + $s].at = $at' "$WSDOTS_STATE" >"$WSDOTS_STATE.t" && mv "$WSDOTS_STATE.t" "$WSDOTS_STATE"
   hook running "$(ev UserPromptSubmit)"
   [ "$(jq -r '.at | type' <<<"$(record "$S")")" = number ] && [ $(( $(date +%s) - $(jq -r .at <<<"$(record "$S")") )) -le 2 ] ||
     fail "an identical event on a record with \"at\" $bad did not write it anew: $(record "$S")"
@@ -827,27 +827,160 @@ ok "an identical event refreshes at after 20 min, not before"
 # another process, or a record older than the process resolve anew.
 reset
 wins() { jq -c '[.ws, .win, .pid]' <<<"$(record "$1")"; }
-S=first AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev UserPromptSubmit)"
+S=first AGENT_ALERT_AGENT_PID=$$ hook running "$(ev UserPromptSubmit)"
 [ "$(wins first)" = "[[2],[\"abc\"],$$]" ] || fail "first write: $(record first)"
-S=first AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done "$(ev Stop)"
+S=first AGENT_ALERT_AGENT_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done "$(ev Stop)"
 [ "$(wins first)" = "[[2],[\"abc\"],$$]" ] || fail "a later write of the same process asked the compositor again: $(record first)"
 S=first state_is done || fail "the reused write did not land: $(record first)"
 ok "a later write of the same process reuses ws [2], win [abc]"
-S=second AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP='' hook running "$(ev UserPromptSubmit)"
+S=second AGENT_ALERT_AGENT_PID=$$ AGENT_ALERT_CLIENT_MAP='' hook running "$(ev UserPromptSubmit)"
 [ "$(wins second)" = "[[2],[\"abc\"],$$]" ] || fail "the next session id of the same process (/clear) did not reuse the window: $(jq -c . "$WSDOTS_STATE")"
 ok "the next session id of the same process reuses it too, with no client list at all"
-S=second HERDR_SOCKET_PATH=/nonexistent AGENT_ALERT_CLAUDE_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done "$(ev Stop)"
+S=second HERDR_SOCKET_PATH=/nonexistent AGENT_ALERT_AGENT_PID=$$ AGENT_ALERT_CLIENT_MAP="$$ 5 moved" hook done "$(ev Stop)"
 [ "$(wins second)" = "[[5],[\"moved\"],$$]" ] || fail "a session that may be in herdr kept its old window: $(record second)"
 ok "with \$HERDR_SOCKET_PATH set the window is resolved every time"
-S=third AGENT_ALERT_CLAUDE_PID=$PPID AGENT_ALERT_CLIENT_MAP="$$ 6 other" hook running "$(ev UserPromptSubmit)"
+S=third AGENT_ALERT_AGENT_PID=$PPID AGENT_ALERT_CLIENT_MAP="$$ 6 other" hook running "$(ev UserPromptSubmit)"
 [ "$(wins third)" = "[[6],[\"other\"],$PPID]" ] || fail "another process took this one's window: $(record third)"
 ok "another process resolves its own window"
 reset
 mkdir -p "$(dirname "$WSDOTS_STATE")"
 echo '{"sessions":{"stale":{"state":"done","at":1000,"pid":'"$$"',"ws":[9],"win":["gone"],"open":[],"bg":[]}}}' >"$WSDOTS_STATE"
-S=fresh AGENT_ALERT_CLAUDE_PID=$$ hook running "$(ev UserPromptSubmit)"
+S=fresh AGENT_ALERT_AGENT_PID=$$ hook running "$(ev UserPromptSubmit)"
 [ "$(wins fresh)" = "[[2],[\"abc\"],$$]" ] || fail "a record from before the process started lent it its window: $(record fresh)"
 ok "a record older than the process (its pid reused) is not reused"
+reset
+
+# 21. agents. The record's key is "<agent>:<session id>" and the record names
+# its agent; a call without --agent is Claude Code's, as the hooks installed
+# up to v1.6.2 call the helper.
+S=unit-test
+ALOG="$(dirname "$WSDOTS_STATE")/agent-alert.log"
+keys() { jq -c '.sessions | keys' "$WSDOTS_STATE" 2>/dev/null; }
+loglines() { wc -l <"$ALOG" 2>/dev/null || echo 0; }
+hook running "$(ev UserPromptSubmit)"
+[ "$(keys)" = '["claude:unit-test"]' ] || fail "a call without --agent: keys $(keys)"
+[ "$(jq -r .agent <<<"$(record "$S")")" = claude ] || fail "the record does not name its agent: $(record "$S")"
+ok "a call without --agent writes the record claude:<sid>, \"agent\": \"claude\""
+reset
+jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | "$WSDOTS_HELPER" --agent claude running ||
+  fail "--agent claude exited non-zero"
+{ [ "$(keys)" = '["claude:unit-test"]' ] && state_is running; } || fail "--agent claude running: $(cat "$WSDOTS_STATE" 2>/dev/null)"
+ok "--agent claude writes the same record"
+
+# 21b. an agent that is not on the helper's list: nothing is written but one
+# log line, and the name never reaches a path or the log as it came.
+PWNED="$XDG_STATE_HOME/pwned"
+before=$(cat "$WSDOTS_STATE")
+for name in codex ../../tests/lib "claude/../claude" 'x$(touch '"$PWNED"')' $'claude\nrunning' "" "Claude"; do
+  rm -f "$ALOG"
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev Stop)" | "$WSDOTS_HELPER" --agent "$name" done ||
+    fail "unknown agent '$name' exited non-zero"
+  [ "$(cat "$WSDOTS_STATE")" = "$before" ] || fail "unknown agent '$name' changed the state file: $(cat "$WSDOTS_STATE")"
+  { [ "$(loglines)" = 1 ] && grep -q 'unknown agent' "$ALOG"; } || fail "unknown agent '$name': log is '$(cat "$ALOG" 2>/dev/null)'"
+  ! grep -q '[/$()]' "$ALOG" || fail "unknown agent '$name' reached the log as it came: $(cat "$ALOG")"
+done
+"$WSDOTS_HELPER" --agent </dev/null || fail "--agent without a name exited non-zero"
+[ ! -e "$PWNED" ] || fail "an agent name was evaluated"
+[ "$(stat -c %a "$ALOG")" = 600 ] || fail "the log is mode $(stat -c %a "$ALOG")"
+ok "an unknown agent (a path, a command substitution, a newline, none) writes one log line and nothing else"
+
+# 21c. a session id is letters, digits, ".", "_" and "-", 1 to 128 of them.
+# Anything else writes no record and one log line that does not hold it.
+long128=$(printf 'a%.0s' {1..128})
+for bad in ../x 'a"b' "a'b" $'a\nb' "${long128}a" "" "a b" 'a:b' 'ä' 'a/b' '$(id)'; do
+  rm -f "$ALOG"
+  jq -nc --arg s "$bad" '{session_id: $s, hook_event_name: "UserPromptSubmit"}' | "$WSDOTS_HELPER" running ||
+    fail "session id '$bad' exited non-zero"
+  [ "$(cat "$WSDOTS_STATE")" = "$before" ] || fail "session id '$bad' changed the state file: $(cat "$WSDOTS_STATE")"
+  { [ "$(loglines)" = 1 ] && grep -q 'sid=?: no session id' "$ALOG"; } || fail "session id '$bad': log is '$(cat "$ALOG" 2>/dev/null)'"
+done
+jq -nc '{session_id: {"a": 1}, hook_event_name: "Stop"}' | "$WSDOTS_HELPER" done || fail "an object as session id exited non-zero"
+[ "$(cat "$WSDOTS_STATE")" = "$before" ] || fail "an object as session id changed the state file"
+# The event's name is the payload's too: the log takes its first 32 bytes, plain.
+rm -f "$ALOG"
+jq -nc '{session_id: "", hook_event_name: "Stop\n2026-01-01 00:00:00 Stop done sid=forged: x"}' | "$WSDOTS_HELPER" done
+[ "$(loglines)" = 1 ] || fail "an event name with a newline wrote $(loglines) log lines: $(cat "$ALOG")"
+ok "bad session ids (../x, quotes, newline, 129 characters, empty, space, colon, non-ASCII) are dropped with one log line"
+reset
+for good in "$long128" A.b_c-1 0; do
+  S=$good hook running "$(ev UserPromptSubmit)"
+  S=$good state_is running || fail "session id '$good' was not accepted"
+done
+ok "128 characters, and every allowed character, are accepted"
+S=unit-test
+
+# 21d. the bar hands a record's key back: the same check, for both key forms.
+reset
+hook done "$(ev Stop)"
+before=$(cat "$WSDOTS_STATE")
+at1=$(jq -r .at <<<"$(record "$S")")
+for bad in "../$S" "codex:$S" "claude:../$S" "claude:" ":$S" "claude:$S:x" $'claude:a\nb' "claude:${long128}a"; do
+  rm -f "$ALOG"
+  "$WSDOTS_HELPER" clear --sid "$bad" --at "$at1" </dev/null || fail "clear --sid '$bad' exited non-zero"
+  [ "$(cat "$WSDOTS_STATE")" = "$before" ] || fail "clear --sid '$bad' changed the state file"
+  { [ "$(loglines)" = 1 ] && grep -q 'not a record key' "$ALOG"; } || fail "clear --sid '$bad': log is '$(cat "$ALOG" 2>/dev/null)'"
+done
+rm -f "$ALOG"
+"$WSDOTS_HELPER" --agent claude clear --sid "claude:$S" --at "$at1" </dev/null
+expect_gone "clear --sid claude:<sid> --at"
+ok "clear --sid takes a key of a known agent or a bare session id, nothing else"
+
+# 21e. a state file as v1.6.2 left it: bare session ids as keys, no "agent".
+# Its records are pruned and cleared as before, and the session that wrote
+# one carries on with it under its new key.
+old() { jq -nc --arg st "$1" --argjson at "$2" --argjson pid "$3" '{state: $st, at: $at, pid: $pid, ws: [2], win: ["abc"], open: [], bg: []}'; }
+seed() { mkdir -p "$(dirname "$WSDOTS_STATE")"; jq -nc '{sessions: $ARGS.named}' "$@" >"$WSDOTS_STATE"; }
+now=$(date +%s)
+seed --argjson "$S" "$(old done "$now" null)" --argjson dead "$(old running "$now" 4194304)" \
+  --argjson expired "$(old done $((now - 50000)) null)" --argjson other "$(old done "$now" null)"
+"$WSDOTS_HELPER" clear --sid "$S" --at "$now" </dev/null
+[ "$(keys)" = '["other"]' ] || fail "v1.6.2 file, the bar's clear --sid <bare id>: keys $(keys)"
+ok "a v1.6.2 record is cleared by the bar's acknowledgement; a dead and an expired one are pruned"
+# the session's own record: the fast path reads it, the next write moves it
+seed --argjson "$S" "$(old running "$now" null)" --argjson other "$(old done "$now" null)"
+m=$(file_mtime "$WSDOTS_STATE")
+hook running "$(ev PreToolUse "$Y")"
+[ "$(file_mtime "$WSDOTS_STATE")" = "$m" ] || fail "v1.6.2 file: an event that changes nothing rewrote it: $(cat "$WSDOTS_STATE")"
+hook input "$(ev PermissionRequest "$X")"
+[ "$(keys)" = '["claude:unit-test","other"]' ] || fail "v1.6.2 file, the session's next write: keys $(keys)"
+expect input "$(fp "$X")" "v1.6.2 file: the session's next write moves its record to claude:<sid>"
+# its sound: the old state is the bare record's, so a repeated done is silent
+seed --argjson "$S" "$(old done "$((now - 1300))" null)"
+: >"$SND_LOG"
+loud hook done "$(ev Stop)"
+[ "$(keys)" = '["claude:unit-test"]' ] || fail "v1.6.2 file, a refreshed done: keys $(keys)"
+heard "" "v1.6.2 file: done again, under the new key"
+# SessionEnd clears it; /clear keeps one with background tasks
+seed --argjson "$S" "$(old done "$now" null)" --argjson other "$(old done "$now" null)"
+hook clear "$(ev SessionEnd '{"reason":"logout"}')"
+[ "$(keys)" = '["other"]' ] || fail "v1.6.2 file, SessionEnd: keys $(keys)"
+seed --argjson "$S" "$(old running "$now" null | jq -c '.bg = ["task-1"]')"
+hook clear "$(ev SessionEnd '{"reason":"clear"}')"
+[ "$(keys)" = '["unit-test"]' ] || fail "v1.6.2 file, /clear with a background task: keys $(keys)"
+ok "a v1.6.2 record is cleared by SessionEnd, and kept by /clear while a background task runs"
+reset
+# an entry under the session's key that is no record (a hand-edited file) is
+# not read as one: the session's next write replaces it
+mkdir -p "$(dirname "$WSDOTS_STATE")"
+echo '{"sessions":{"claude:unit-test":5}}' >"$WSDOTS_STATE"
+hook running "$(ev UserPromptSubmit)"
+state_is running || fail "a number under the session's key kept its writes away: $(cat "$WSDOTS_STATE")"
+ok "an entry under the session's key that is not a record is replaced by its next write"
+reset
+
+# 21f. an adapter is definitions only: it reaches the state file through the
+# core's write_state and clear_record, and neither evaluates nor sources.
+ADAPTERS=$(dirname "$(readlink -f "$WSDOTS_HELPER")")/../lib/agents
+[ -f "$ADAPTERS/claude.sh" ] || fail "no adapter at $ADAPTERS/claude.sh"
+for f in "$ADAPTERS"/*.sh; do
+  # comments out, and what stands in single quotes on one line (jq text, in
+  # which ">" compares) and the one redirection an adapter needs, 2>/dev/null;
+  # the line numbers stay the file's
+  code=$(sed -e 's/^[[:space:]]*#.*//' -e "s/'[^']*'//g" -e 's|2>/dev/null||g' "$f")
+  bad=$(grep -nE '(^|[^[:alnum:]_])(eval|source|exec|mutate|flock|trap|curl|wget|nc|sudo|mv|rm|cp|tee|chmod|setsid|nohup)([^[:alnum:]_]|$)|(^|[;&|[:space:]])\.[[:space:]]|\$(FILE|STATE_DIR|LOG)|>|&[[:space:]]*$' <<<"$code" || true)
+  [ -z "$bad" ] || fail "$(basename "$f") does more than an adapter may: $bad"
+done
+ok "the adapters only define: no eval, no source, no file of their own, no background process"
 reset
 
 echo "PASS: tests/helper.sh"

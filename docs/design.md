@@ -40,6 +40,74 @@ and is not reused). Under `herdr` it walks every time. Two traps:
    nothing and no dot appears; the same socket-peer trick would work for them
    but is not implemented.
 
+## Agents and adapters
+
+The helper is two parts. `bin/omarchy-agent-alert` is the **core** and knows
+no agent: the state file and its lock, window resolution, liveness pruning,
+the sound, the bar's acknowledgement and the log. What one agent's hook
+payload means is in that agent's **adapter**, `lib/agents/<agent>.sh`, which
+the core sources. Claude Code's is `lib/agents/claude.sh`, the only one so
+far; its rules are the ones the next section describes.
+
+A call is `omarchy-agent-alert --agent <agent> <running|input|done|error|clear>`
+with the payload on stdin. Without `--agent` the agent is `claude`, as the
+hooks installed up to v1.6.2 call the helper. A record's key is
+`<agent>:<session id>` and the record names its agent, so two agents never
+collide on an id. A record written up to v1.6.2 (the bare session id as key,
+no `agent`) is Claude Code's: it is shown, pruned and cleared as before, and
+the session's next write moves it to `claude:<session id>`. There is no
+migration step.
+
+**The contract.** An adapter defines and nothing else; the core calls it in
+this order:
+
+| The adapter provides | What it is |
+|---|---|
+| `AGENT_COMM` | the name of the agent's process (`/proc/<pid>/comm`). The first ancestor of the hook with that name is the record's `pid`, which the pruning checks. |
+| `agent_read` | reads the payload (the core's `$payload`, with `jq` only) and sets `SID`, the session id, and `EVENT`, the event's name for the log. |
+| `agent_event <state>` | decides what the record becomes and says so through the two functions below. Never called without a valid `SID`. |
+
+| The core provides | What it does |
+|---|---|
+| `write_state <state> [open-expr] [guard] [bg] [--arg name value …]` | one write of the session's record under the lock: `state` is what the record says while no prompt is open; `open-expr` is a jq expression for the new `open` list over `$open` (the stored list), `$at` (now) and `$bg`; `guard` is a jq boolean over `$r` (the stored record or `null`) and `$at`, and nothing is written unless it holds; `bg` is a JSON array for the new `bg`, `null` keeps the stored one. The `--arg` / `--argjson` pairs name the adapter's own variables for its two expressions. |
+| `clear_record [true]` | removes the session's record; with `true` one with tasks in `bg` stays. |
+| `$payload`, `$US` | the hook payload as it came, and the unit separator for splitting jq output. |
+
+The core owns the record (`agent`, `state`, `at`, `pid`, `ws`, `win`,
+`open`, `bg`), the fast path, the window, the pruning and the sound; an
+adapter gets all of that by calling `write_state`. The jq names `$key $sid
+$legacy $agent $st $bg $at $pid $since $wss $wins $dead $r $open $o $c
+$home` are the core's; an adapter names its own variables otherwise.
+
+**What keeps the seam safe.**
+
+- The agent's name is taken from the list `AGENTS` in the core, and the
+  adapter's path is built from that list entry, never from the argument. An
+  unknown name writes one log line and nothing else.
+- A session id is `[A-Za-z0-9._-]`, 1 to 128 characters, before it becomes a
+  key or enters the log; anything else is one log line that does not hold
+  it. `clear --sid` takes `<listed agent>:<valid id>` or a bare valid id.
+  The event's name and the subcommand reach the log as their first 32
+  bytes, with every other character replaced by `?`.
+- Payload values stay data: they reach jq as `--arg` values, never as part
+  of an expression, a path or a command line. The two expressions an
+  adapter hands to `write_state` are its own constant text.
+- An adapter has no file, no lock, no `eval`, no `source`, no redirection
+  but `2>/dev/null` and no background process. `tests/helper.sh` case 21f
+  checks every file in `lib/agents/` for that.
+
+**Adding an adapter** is one list entry, one file and its tests; the core
+stays as it is:
+
+1. Add the name to `AGENTS` in `bin/omarchy-agent-alert` (and its file to the
+   `shellcheck source` line above the place where the core sources it).
+2. Write `lib/agents/<name>.sh`: `AGENT_COMM`, `agent_read`, `agent_event`.
+3. Wire the agent's hooks to `omarchy-agent-alert --agent <name> <state>`.
+   The installer wires Claude Code's only.
+4. Tests: crafted payloads in the manner of `tests/helper.sh`, and a
+   recorded trace for `tests/replay.sh` when the agent can be captured.
+   Case 21f covers the new file by itself.
+
 ## Design rules that keep it from being annoying
 
 - **A prompt is matched by fingerprint, not by luck.** `PermissionRequest`

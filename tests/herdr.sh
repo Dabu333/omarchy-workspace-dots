@@ -97,7 +97,7 @@ expect_pills() { # expect_pills <secs> <wsA> <stateA> <wsB> <stateB> <what>
 rec_is() {
   local want
   want=$(jq -cn --arg s "$1" '[$s, ($ARGS.positional | sort)]' --args "${@:2}")
-  [ "$(jq -c --arg s "$SID" '.sessions[$s] | select(.) | [.state, (.win | sort)]' "$WSDOTS_STATE" 2>/dev/null)" = "$want" ]
+  [ "$(jq -c --arg s "$SID" '.sessions["claude:" + $s] | select(.) | [.state, (.win | sort)]' "$WSDOTS_STATE" 2>/dev/null)" = "$want" ]
 }
 brief() { record "$SID" | jq -c '{state, ws, win}'; }
 turn() {

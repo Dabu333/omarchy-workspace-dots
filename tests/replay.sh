@@ -34,7 +34,7 @@
 #      suggestion after a Stop) are not work. After an Esc that ended the
 #      main turn, D waits for idle_prompt, as the helper must.
 #   E  one record per process: all events of a trace come from one claude
-#      process (the helper sees it as AGENT_ALERT_CLAUDE_PID), and a process
+#      process (the helper sees it as AGENT_ALERT_AGENT_PID), and a process
 #      is in one session at a time, so the state never holds two records.
 #      /clear switches the session id; SessionEnd may be lost.
 # SessionEnd ends every prompt; with reason "clear" the running background
@@ -97,7 +97,7 @@ subs_for() {
     (.[$e] // [])[]
     | select((.matcher // "") as $m | $m == "" or $m == "*" or (($m | split("|")) | index($s)))
     | .hooks[].command
-    | capture("omarchy-agent-alert (?<sub>[a-z][^|]*?) *\\|\\|").sub' "$WIRING" 2>/dev/null
+    | capture("omarchy-agent-alert (?<sub>[a-z-][^|]*?) *\\|\\|").sub' "$WIRING" 2>/dev/null
 }
 
 # PENDING["<who>|<tool or tool_use_id>"] = t_ns it opened; DENIED[<who>] = 1
@@ -174,7 +174,7 @@ while IFS= read -r line; do
       [ -n "$sub" ] || continue
       # shellcheck disable=SC2086
       printf '%s' "$payload" | PATH="$W/bin:$PATH" REPLAY_NOW=$sec XDG_STATE_HOME="$W/state" \
-        AGENT_ALERT_CLIENT_MAP="$$ 2 abc" AGENT_ALERT_CLAUDE_PID=$$ "$HELPER" $sub
+        AGENT_ALERT_CLIENT_MAP="$$ 2 abc" AGENT_ALERT_AGENT_PID=$$ "$HELPER" $sub
       ran="$ran${ran:+,}$sub"
     done < <(subs_for "$ev" "$subj")
 
@@ -226,7 +226,7 @@ while IFS= read -r line; do
 
   # The dot shows the process's record: this session's, else (right after
   # /clear) the one record the old session id left.
-  state=$(jq -r --arg s "$sid" '.sessions[$s].state // ([.sessions[]] | if length == 1 then .[0].state else null end) // "none"' "$STATE" 2>/dev/null || echo none)
+  state=$(jq -r --arg s "$sid" '.sessions["claude:" + $s].state // ([.sessions[]] | if length == 1 then .[0].state else null end) // "none"' "$STATE" 2>/dev/null || echo none)
   [ -f "$STATE" ] || state=none
   np=${#PENDING[@]} na=${#AGENTS[@]} nd=${#DENIED[@]}
   nrec=$(jq '.sessions | length' "$STATE" 2>/dev/null || echo 0)
