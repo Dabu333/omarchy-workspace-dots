@@ -345,6 +345,11 @@ of every version coordinated, and wipes the dots of sessions waiting for input.
   routes IPC). Before the manifest, the installer ran `omarchy plugin clone`,
   which derives the id from `$USER` → `<user>.workspaces`; `install.sh`
   migrates such a clone only when it holds `.dots-sync`.
+- **"Restore the workspaces" means ai_dots, not the stock widget.** A user
+  who drags the workspaces off the bar removes `dabu333.workspace-dots`.
+  Enabling `omarchy.workspaces` brings the numbers back without dots, and it
+  looks fixed. Run `omarchy plugin enable dabu333.workspace-dots` instead;
+  `omarchy plugin list | grep -iE 'dots|workspaces'` shows which one is on.
 
 ## 5. Rollback
 
