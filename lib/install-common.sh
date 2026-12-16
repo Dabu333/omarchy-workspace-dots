@@ -56,13 +56,23 @@ warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # Back up the file settings.json resolves to, next to it (a symlink into an
-# encrypted drive keeps its backups there), and keep the newest two. Only
-# <target>.bak.<epoch> is ours: a .bak file under another name is the user's.
+# encrypted drive keeps its backups there), and keep two: this one and the
+# newest before it. Only <target>.bak.<epoch> is ours: a .bak file under
+# another name is the user's.
+# The guard every change to a hooks file passes first: without a whole,
+# private backup under that name this ends the script, before anything is
+# pruned and before the caller touches the original. The copy goes into a
+# file mktemp made (mode 600 from its first byte) and is renamed when it is
+# complete, so a half-written copy never counts as a backup and a link or
+# folder planted under the backup's name is not written through.
 backup_settings() { # backup_settings <target>
-  local f
-  cp "$1" "$1.bak.$ts" && chmod 600 "$1.bak.$ts"
-  for f in "$1".bak.[0-9]*; do if [[ $f =~ \.bak\.[0-9]+$ ]]; then printf '%s\n' "$f"; fi; done |
-    sort -V | head -n -2 | while IFS= read -r f; do rm -f -- "$f"; done
+  local f tmp
+  if ! { tmp=$(mktemp "$1.bak.XXXXXX.tmp") && cp -- "$1" "$tmp" && mv -fT -- "$tmp" "$1.bak.$ts"; }; then
+    [ -z "$tmp" ] || rm -f -- "$tmp"
+    fail "no backup of $1 could be written; the file is left exactly as it is"
+  fi
+  for f in "$1".bak.[0-9]*; do if [[ $f =~ \.bak\.[0-9]+$ && $f != "$1.bak.$ts" ]]; then printf '%s\n' "$f"; fi; done |
+    sort -V | head -n -1 | while IFS= read -r f; do rm -f -- "$f"; done
 }
 # Before v1.4 the backup was a plain copy beside the link, outside the
 # encrypted drive. Name such copies; they are the user's to delete.

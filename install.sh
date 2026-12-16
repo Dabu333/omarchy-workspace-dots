@@ -162,10 +162,10 @@ elif confirm_hooks; then
   merge_now
   # Build the new file next to the target so the final mv is an atomic rename.
   mkdir -p "$(dirname "$settings")"
+  if [ -f "$target" ]; then backup_settings "$target"; say "backup: $target.bak.$ts"; fi
   tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
   printf '%s\n' "$merged" >"$tmp"
   chmod 600 "$tmp"   # the file holds hook commands: keep it private, as Claude Code does
-  if [ -f "$target" ]; then backup_settings "$target"; say "backup: $target.bak.$ts"; fi
   mv -f "$tmp" "$target"
   say "Added the hooks to $settings"
 else
@@ -215,10 +215,10 @@ ASK
       # Merge into the file as it is now, not as it was before the question.
       if merge_codex_now; then
         mkdir -p "$(dirname "$codex_target")"
+        if [ -f "$codex_target" ]; then backup_settings "$codex_target"; say "backup: $codex_target.bak.$ts"; fi
         tmp=$(mktemp "$(dirname "$codex_target")/.hooks.json.XXXXXX")
         printf '%s\n' "$codex_merged" >"$tmp"
         chmod 600 "$tmp"
-        if [ -f "$codex_target" ]; then backup_settings "$codex_target"; say "backup: $codex_target.bak.$ts"; fi
         mv -f "$tmp" "$codex_target"
         codex_state=added
         say "Added the hooks to $codex_hooks"

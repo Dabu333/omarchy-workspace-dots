@@ -28,7 +28,8 @@
 # the question the installer asks before it changes settings.json: refused
 # without a terminal unless --yes; n and Enter leave the file alone (none is
 # created) and print the block to paste; y adds the hooks; a run with nothing
-# to add asks nothing. Exit 0 when everything holds.
+# to add asks nothing. At the end: a backup that cannot be written stops both
+# scripts before the original changes. Exit 0 when everything holds.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq flock script
@@ -516,5 +517,46 @@ CODEX_HOME="$T/cxhome" "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "insta
 CODEX_HOME="$T/cxhome" "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh with CODEX_HOME failed"
 [ ! -e "$T/cxhome/hooks.json" ] || fail "codex: the uninstaller left \$CODEX_HOME/hooks.json"
 ok "codex: \$CODEX_HOME names the home for installer and uninstaller"
+
+# --- no backup, no change -----------------------------------------------------
+# The copy of the original fails (a cp that refuses exactly these two files;
+# every other copy runs). Installer and uninstaller must then stop with an
+# error before they change, replace or remove the original, and before they
+# prune: the file byte-identical, the older backups still there, nothing of
+# theirs left next to it.
+mkdir "$T/nocp"
+cat >"$T/nocp/cp" <<FAKE
+#!/bin/bash
+for a in "\$@"; do case \${a##*/} in settings.json|hooks.json) echo "cp: cannot copy \$a (test)" >&2; exit 1 ;; esac; done
+exec '$(command -v cp)' "\$@"
+FAKE
+chmod +x "$T/nocp/cp"
+no_backup() { # no_backup <label> <file> <command…>: the command fails and leaves <file> and its directory as they were
+  local label=$1 f=$2 d; shift 2
+  d=$(dirname "$(readlink -f "$f")")
+  cp "$f" "$T/nb.before"; ls -A "$d" >"$T/nb.ls"
+  if PATH="$T/nocp:$PATH" "$@" >"$T/nb.out" 2>&1; then fail "$label: ran to the end although the backup could not be written:
+$(cat "$T/nb.out")"; fi
+  cmp -s "$f" "$T/nb.before" || fail "$label: the file was changed or removed without a backup: $(cat "$f" 2>&1)"
+  [ "$(ls -A "$d")" = "$(cat "$T/nb.ls")" ] || fail "$label: files next to the original came or went (older backups, temp files): $(ls -A "$d" | paste -sd' ')"
+  grep -Fq "no backup of $(readlink -f "$f") " "$T/nb.out" || fail "$label: the error does not name the file without a backup:
+$(cat "$T/nb.out")"
+}
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install with codex failed"
+echo '{"old":1}' >"$CX.bak.1"; echo '{"old":2}' >"$CX.bak.2"
+no_backup "uninstall, settings.json" "$SETTINGS" "$PLUGIN/uninstall.sh"
+# settings.json comes first: take ours out of it, so the next runs reach Codex's file
+CODEX_HOME="$T/nocodex" "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh failed"
+no_backup "uninstall, a Codex hooks.json that holds only ours" "$CX" "$PLUGIN/uninstall.sh"
+cp "$T/cx.before" "$CX"
+no_backup "uninstall, a Codex hooks.json with other hooks" "$CX" "$PLUGIN/uninstall.sh"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh failed"
+{ [ ! -e "$CX.bak.1" ] && [ -e "$CX.bak.2" ] && [ "$(ls "$CX".bak.[0-9]* | wc -l)" = 2 ]; } ||
+  fail "a written backup: expected it and the newest older one, got $(ls "$CX".bak.* | paste -sd' ')"
+no_backup "install, settings.json" "$SETTINGS" "$PLUGIN/install.sh" --yes
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install failed"   # settings.json holds ours again: the next run reaches Codex
+cp "$T/cx.wrap" "$CX"
+no_backup "install, a Codex hooks.json" "$CX" "$PLUGIN/install.sh" --yes
+ok "no backup, no change: installer and uninstaller stop with an error, settings.json and Codex's hooks.json byte-identical (held only ours, held more), older backups and nothing else next to them"
 
 echo PASS
