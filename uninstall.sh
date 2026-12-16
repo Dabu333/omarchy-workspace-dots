@@ -9,77 +9,45 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 read_plugin_id "$here/manifest.json"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 
-# Write <tmp> over <target> only when it means something else; else keep the
-# file as it is (formatting included) and only make it private.
-replace_settings() { # replace_settings <tmp> <target>
-  if [ "$(jq -cS . "$1")" = "$(jq -cS . "$2")" ]; then
-    rm -f "$1"
-    chmod 600 "$2"
-    say "$settings already holds this; left as it is"
+# --- 1. hooks first, so no session calls the helper once it is gone ----------
+# Exactly our hooks go (lib/install-common.sh: owned_commands); everything
+# else keeps its place. The file a symlink points at is replaced, never the
+# link, and only after a backup next to it. A Codex hooks.json that held
+# nothing but ours is removed (after that backup); settings.json always stays.
+# What Codex noted about its review of the hooks stays in its config.toml:
+# that file is Codex's.
+remove_ours() { # remove_ours <file> <agent>
+  local target left tmp
+  [ -f "$1" ] || return 0
+  say "Removing our hooks from $1"
+  target=$(readlink -f "$1")
+  if ! left=$(jq --argjson owned "$(owned_commands "$2")" "$hooks_jq"'
+      if hooks_file_ok | not then error("not a hooks file") else . end
+      | if .hooks then (.hooks | strip_events([])) as $h
+          | if $h == .hooks then . elif $h == {} then del(.hooks) else .hooks = $h end else . end' "$target" 2>/dev/null); then
+    warn "$1 is not a hooks file this script can read; left exactly as it is. If it holds hooks that call omarchy-agent-alert, remove them by hand"
     return 0
   fi
-  backup_settings "$2"
-  chmod 600 "$1"   # the file holds hook commands: keep it private, as Claude Code does
-  mv -f "$1" "$2"
-  say "backup: $2.bak.$ts"
-}
-
-# --- 1. hooks first, so no session calls the helper once it is gone ----------
-if [ -f "$settings" ]; then
-  say "Removing our hooks from $settings"
-  legacy_backups
-  # Same symlink-safe write as install.sh: replace the file the link points
-  # at, never the link itself.
-  target=$(readlink -f "$settings")
-  tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
-  jq '
-  def ours: .command | tostring | test("omarchy-agent-alert");
-  # Our hooks out of every group, a group that held only ours out of every
-  # event, an event left empty out of .hooks; a foreign hook that shares a
-  # group with ours stays.
-  def strip_ours: with_entries(.value |= map(
-      if (.hooks | type) == "array" and any(.hooks[]; ours)
-      then .hooks |= map(select(ours | not)) | select(.hooks | length > 0)
-      else . end))
-    | with_entries(select(.value | length > 0));
-    if .hooks then
-      .hooks |= strip_ours
-      | if .hooks == {} then del(.hooks) else . end
-    else . end' "$target" > "$tmp" ||
-    { rm -f "$tmp"; fail "could not edit hooks; settings.json untouched"; }
-  jq -e . "$tmp" >/dev/null ||
-    { rm -f "$tmp"; fail "generated settings.json is not valid JSON; settings.json untouched"; }
-  replace_settings "$tmp" "$target"
-fi
-
-# --- 1b. our Codex hooks -------------------------------------------------------
-# Exactly our entries go; everything else in hooks.json keeps its place. A
-# file that held nothing but ours is removed. What Codex noted about its
-# review of the hooks stays in its config.toml: that file is Codex's.
-if [ -f "$codex_hooks" ]; then
-  say "Removing our hooks from $codex_hooks"
-  codex_target=$(readlink -f "$codex_hooks")
-  if left=$(jq "$codex_jq"'
-      if codex_hooks_ok | not then error("not a hooks file") else . end
-      | if .hooks then (.hooks | strip_events([])) as $h
-          | if $h == .hooks then . elif $h == {} then del(.hooks) else .hooks = $h end else . end' "$codex_target" 2>/dev/null); then
-    if [ "$(jq -cS . <<<"$left")" = "$(jq -cS . "$codex_target")" ]; then
-      say "$codex_hooks holds none of our hooks; left as it is"
-    elif [ "$(jq -c . <<<"$left")" = '{}' ]; then
-      rm -f -- "$codex_target"
-      say "$codex_hooks held nothing else; removed"
-    else
-      tmp=$(mktemp "$(dirname "$codex_target")/.hooks.json.XXXXXX")
-      printf '%s\n' "$left" >"$tmp"
-      chmod 600 "$tmp"
-      backup_settings "$codex_target"
-      mv -f "$tmp" "$codex_target"
-      say "backup: $codex_target.bak.$ts"
-    fi
-  else
-    warn "$codex_hooks is not a hooks file this script can read; left exactly as it is. If it holds hooks that call omarchy-agent-alert, remove them by hand"
+  if [ "$(jq -cS . <<<"$left")" = "$(jq -cS . "$target")" ]; then
+    chmod 600 "$target"
+    say "$1 holds none of our hooks; left as it is"
+    return 0
   fi
-fi
+  backup_settings "$target"
+  say "backup: $target.bak.$ts"
+  if [ "$2" = codex ] && [ "$(jq -c . <<<"$left")" = '{}' ]; then
+    rm -f -- "$target"
+    say "$1 held nothing else; removed"
+    return 0
+  fi
+  tmp=$(mktemp "$(dirname "$target")/.hooks.XXXXXX")
+  printf '%s\n' "$left" >"$tmp"
+  chmod 600 "$tmp"   # the file holds hook commands: keep it private, as Claude Code does
+  mv -f "$tmp" "$target"
+}
+[ ! -f "$settings" ] || legacy_backups
+remove_ours "$settings" claude
+remove_ours "$codex_hooks" codex
 
 # --- 2. copies older installs left outside the plugin folder ----------------
 # The helper, the builder and the sounds live in the plugin folder and go with

@@ -1,0 +1,8 @@
+{
+  "claude": [
+    "~/.local/bin/omarchy-agent-alert <state>",
+    "/usr/local/bin/omarchy-agent-alert <state>",
+    "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert <state> || true",
+    "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent claude <state> || true"
+  ]
+}

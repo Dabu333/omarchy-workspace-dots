@@ -1,6 +1,16 @@
 # Changelog
 
-- **v1.7.0** (this): Codex sessions get dots too, with the same colours, in
+- **v1.7.1** (this): third round of the marketplace review. The installer
+  and the uninstaller took any hook whose command mentioned the helper for
+  one of ours, so `uninstall.sh` could remove a hook of yours that wraps it
+  and, when that was the only one, delete Codex's `hooks.json` without a
+  backup. Now a hook is ours only when its command equals one this plugin
+  writes (`hooks/<agent>-hooks.json`) or an older release wrote
+  (`hooks/retired-commands.json`), for Claude Code and Codex alike, in one
+  rule both scripts share (`lib/install-common.sh`). `uninstall.sh` backs a
+  file up before it changes or removes it. The hooks themselves are
+  unchanged, so neither Claude Code nor Codex asks for a new review.
+- **v1.7.0**: Codex sessions get dots too, with the same colours, in
   the same pills. When `codex` is installed, `install.sh` asks and then
   appends nine hooks to `~/.codex/hooks.json` (`$CODEX_HOME` when set); your
   own hooks there keep their places, and `uninstall.sh` removes exactly

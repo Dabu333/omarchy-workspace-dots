@@ -88,16 +88,20 @@ PATH=$(n=0; tr ':' '\n' <<<"$PATH" | while IFS= read -r d; do
 done | paste -sd:)
 export PATH="$T/fake:$PATH"
 
-# --- scratch settings: symlink, foreign hook, stale v1.0 wiring of ours ------
+# --- scratch settings: symlink, foreign hooks, stale wirings of ours --------
+# The stale ones are forms older releases wrote; the hook that wraps the
+# helper in a command of the user's own is foreign and must stay.
 cat >"$T/drive/settings.json" <<'JSON'
 {
   "model": "opus",
   "permissions": { "allow": ["Bash(ls:*)"] },
   "hooks": {
-    "SessionStart": [ { "hooks": [ { "type": "command", "command": "bash /home/u/.claude/hooks/herdr-agent-state.sh session" } ] } ],
+    "SessionStart": [ { "hooks": [ { "type": "command", "command": "bash /home/u/.claude/hooks/herdr-agent-state.sh session" },
+                                   { "type": "command", "command": "my-wrapper && /usr/local/bin/omarchy-agent-alert running" } ] } ],
     "Notification": [ { "hooks": [ { "type": "command", "command": "/usr/local/bin/omarchy-agent-alert input", "timeout": 10 },
                                    { "type": "command", "command": "notify-send foreign" } ] } ],
-    "SubagentStop": [ { "hooks": [ { "type": "command", "command": "~/.local/bin/omarchy-agent-alert done" } ] } ]
+    "SubagentStop": [ { "hooks": [ { "type": "command", "command": "~/.local/bin/omarchy-agent-alert done" } ] },
+                     { "hooks": [ { "type": "command", "command": "[ -x /usr/local/bin/omarchy-agent-alert ] && /usr/local/bin/omarchy-agent-alert done || true" } ] } ]
   }
 }
 JSON
@@ -115,7 +119,9 @@ EXPECTED=$(jq -r 'keys_unsorted[]' "$REPO/hooks/claude-hooks.json" | sort)
 # shellcheck disable=SC2088  # the hook text holds a literal ~
 HELPER_IN_HOOK="~/.config/omarchy/plugins/$ID/bin/omarchy-agent-alert"
 HARDENED="^\\[ -x $HELPER_IN_HOOK \\] && $HELPER_IN_HOOK (running|input|done|error|clear) \\|\\| true\$"
-ours() { jq -r '[.hooks // {} | to_entries[] | .key as $e | .value[] | .hooks[] | select(.command | test("omarchy-agent-alert")) | "\($e)\t\(.command)"] | .[]' "$SETTINGS"; }
+ours() { jq -r '[.hooks // {} | to_entries[] | .key as $e | .value[] | .hooks[] | select(.command | test("omarchy-agent-alert") and (test("^my-wrapper") | not)) | "\($e)\t\(.command)"] | .[]' "$SETTINGS"; }
+WRAPPER='[{"type":"command","command":"bash /home/u/.claude/hooks/herdr-agent-state.sh session"},{"type":"command","command":"my-wrapper && /usr/local/bin/omarchy-agent-alert running"}]'
+
 
 check_installed() {
   local run=$1 lines
@@ -130,7 +136,7 @@ $lines"
     [[ $cmd =~ $HARDENED ]] || fail "run $run: $ev hook is not in the hardened form: $cmd"
   done <<<"$lines"
   jq -e '.hooks.Notification[] | select(.hooks[].command | test("omarchy-agent-alert")) | .matcher | test("permission_prompt")' "$SETTINGS" >/dev/null || fail "run $run: Notification hook lost its matcher"
-  jq -e '.hooks.SessionStart[0].hooks[0].command | test("herdr")' "$SETTINGS" >/dev/null || fail "run $run: foreign SessionStart hook lost"
+  [ "$(jq -c '.hooks.SessionStart[0].hooks' "$SETTINGS")" = "$WRAPPER" ] || fail "run $run: foreign SessionStart hooks changed (the wrapper of the helper is the user's): $(jq -c .hooks.SessionStart "$SETTINGS")"
   [ "$(jq -r '.model, .permissions.allow[0]' "$SETTINGS" | paste -sd,)" = "opus,Bash(ls:*)" ] || fail "run $run: other settings changed"
   [ "$(jq -c . "$WSDOTS_STATE")" = '{"sessions":{}}' ] || fail "run $run: state file is $(cat "$WSDOTS_STATE")"
   [ "$(stat -c %a "$WSDOTS_STATE")" = 600 ] || fail "run $run: state file mode is $(stat -c %a "$WSDOTS_STATE")"
@@ -251,7 +257,7 @@ $(cat "$T/uninstall.out")"
 [ "$(stat -c %a "$T/drive/settings.json")" = 600 ] || fail "uninstall: settings mode is $(stat -c %a "$T/drive/settings.json")"
 [ -z "$(ours)" ] || fail "uninstall: our hooks remain:
 $(ours)"
-jq -e '.hooks.SessionStart[0].hooks[0].command | test("herdr")' "$SETTINGS" >/dev/null || fail "uninstall: foreign SessionStart hook lost"
+[ "$(jq -c '.hooks.SessionStart' "$SETTINGS")" = "[{\"hooks\":$WRAPPER}]" ] || fail "uninstall: foreign SessionStart hooks changed: $(jq -c .hooks.SessionStart "$SETTINGS")"
 [ "$(jq -r '.hooks | keys | join(",")' "$SETTINGS")" = Notification,SessionStart ] || fail "uninstall: leftover empty events: $(jq -c '.hooks | keys' "$SETTINGS")"
 [ "$(jq -c '.hooks.Notification' "$SETTINGS")" = '[{"hooks":[{"type":"command","command":"notify-send foreign"}]}]' ] ||
   fail "uninstall: the foreign hook in our group: $(jq -c '.hooks.Notification' "$SETTINGS")"
@@ -275,7 +281,7 @@ sleep 1; "$PLUGIN/install.sh" --yes >"$T/install.x.out" 2>&1 || fail "re-install
   fail "pruning the backups removed a .bak file that is not the installer's: $(ls "$T/drive")"
 "$PLUGIN/uninstall.sh" >"$T/uninstall.out" 2>&1 || fail "uninstall.sh failed: $(cat "$T/uninstall.out")"
 grep -q '^omarchy restart shell$' "$LOG" || fail "uninstall: shell not restarted"
-ok "uninstall: our hooks gone, foreign hooks intact (own group and shared group), symlink kept, no sudo, build/Omarchy hooks/state/temp removed, no lock file, plugin folder kept, backups next to the target, newest 2 kept, the user's own .bak files left"
+ok "uninstall: our hooks gone, foreign hooks intact (own group, shared group, a wrapper of the helper), symlink kept, no sudo, build/Omarchy hooks/state/temp removed, no lock file, plugin folder kept, backups next to the target, newest 2 kept, the user's own .bak files left"
 
 # --- the uninstaller removes state only under the helpers' lock ----------------
 # A helper holding the lock (a flock on the state directory) has its staged
@@ -409,7 +415,11 @@ ok "old install: the <user>.workspaces clone holding .dots-sync is disabled and 
 printf '#!/bin/bash\necho codex-cli 0.175.0\n' >"$T/fake/codex"; chmod +x "$T/fake/codex"
 CX="$HOME/.codex/hooks.json"
 OURS_CX="$REPO/hooks/codex-hooks.json"
-cx_ours() { jq '[.hooks // {} | .[][] | .hooks[]? | select(.command | tostring | test("omarchy-agent-alert"))] | length' "$1"; }
+# Ours: a command equal to one in hooks/codex-hooks.json; a hook that only
+# mentions or wraps the helper is the user's.
+CX_CMDS=$(jq -c '[.[][].hooks[].command] | unique' "$OURS_CX")
+CXCMD=$(jq -r '.UserPromptSubmit[0].hooks[0].command' "$OURS_CX")
+cx_ours() { jq --argjson c "$CX_CMDS" '[.hooks // {} | .[][] | .hooks[]? | select(.command | IN($c[]))] | length' "$1"; }
 # no hooks.json yet: created, mode 600, the nine entries and nothing else
 "$PLUGIN/install.sh" --yes >"$T/cx.1.out" 2>&1 || fail "install.sh with codex failed: $(cat "$T/cx.1.out")"
 [ "$(jq -cS .hooks "$CX")" = "$(jq -cS . "$OURS_CX")" ] || fail "codex, no file: hooks.json is $(cat "$CX")"
@@ -417,28 +427,30 @@ cx_ours() { jq '[.hooks // {} | .[][] | .hooks[]? | select(.command | tostring |
 [ "$(stat -c %a "$CX")" = 600 ] || fail "codex: hooks.json mode is $(stat -c %a "$CX")"
 grep -q 'review the new hooks' "$T/cx.1.out" || fail "codex: the end does not name Codex's review"
 ok "codex, no hooks.json: created with the nine entries, mode 600; the review in Codex is named"
-# a foreign file: entries before ours-to-be, a matcher group, a stale entry of
-# ours on an event no longer wired (alone, and sharing a group), a description
-cat >"$CX" <<'JSON'
+# a foreign file: entries before ours-to-be, a matcher group, an entry of ours
+# out of its place, entries of ours on an event we do not wire (alone, and
+# sharing a group), a hook of the user's that wraps the helper, a description
+cat >"$CX" <<JSON
 {
   "description": "mine",
   "hooks": {
     "Stop": [ { "hooks": [ { "type": "command", "command": "notify-send stop" } ] } ],
     "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "audit", "timeout": 5 } ] },
-                    { "hooks": [ { "type": "command", "command": "~/x/omarchy-agent-alert --agent codex running", "timeout": 10 } ] },
+                    { "hooks": [ { "type": "command", "command": "$CXCMD", "timeout": 10 } ] },
+                    { "hooks": [ { "type": "command", "command": "wrap && $CXCMD" } ] },
                     { "hooks": [ { "type": "command", "command": "later" } ] } ],
-    "SessionStart": [ { "hooks": [ { "type": "command", "command": "omarchy-agent-alert --agent codex running" },
+    "SessionStart": [ { "hooks": [ { "type": "command", "command": "$CXCMD" },
                                    { "type": "command", "command": "greet" } ] } ],
-    "PreCompact": [ { "hooks": [ { "type": "command", "command": "omarchy-agent-alert --agent codex running" } ] } ],
+    "PreCompact": [ { "hooks": [ { "type": "command", "command": "$CXCMD" } ] } ],
     "PostCompact": []
   }
 }
 JSON
 "$PLUGIN/install.sh" --yes >"$T/cx.2.out" 2>&1 || fail "install.sh over a foreign hooks.json failed: $(cat "$T/cx.2.out")"
 cx_foreign() { # the file's foreign entries, in their order
-  jq -c '[.description, (.hooks.Stop[0]), (.hooks.PreToolUse | map(select(.hooks[0].command | test("omarchy-agent-alert") | not))),
+  jq -c --argjson c "$CX_CMDS" '[.description, (.hooks.Stop[0]), (.hooks.PreToolUse | map(select(.hooks[0].command | IN($c[]) | not))),
           .hooks.SessionStart, .hooks.PostCompact]' "$1"; }
-WANT_FOREIGN='["mine",{"hooks":[{"type":"command","command":"notify-send stop"}]},[{"matcher":"Bash","hooks":[{"type":"command","command":"audit","timeout":5}]},{"hooks":[{"type":"command","command":"later"}]}],[{"hooks":[{"type":"command","command":"greet"}]}],[]]'
+WANT_FOREIGN=$(jq -nc --arg w "wrap && $CXCMD" '["mine",{"hooks":[{"type":"command","command":"notify-send stop"}]},[{"matcher":"Bash","hooks":[{"type":"command","command":"audit","timeout":5}]},{"hooks":[{"type":"command","command":$w}]},{"hooks":[{"type":"command","command":"later"}]}],[{"hooks":[{"type":"command","command":"greet"}]}],[]]')
 [ "$(cx_foreign "$CX")" = "$WANT_FOREIGN" ] || fail "codex: foreign entries changed: $(cx_foreign "$CX")"
 [ "$(jq -c '[.hooks.Stop[0].hooks[0].command, .hooks.PreToolUse[0].matcher]' "$CX")" = '["notify-send stop","Bash"]' ] || fail "codex: a foreign entry lost its place at the head of its list"
 for e in $(jq -r 'keys[]' "$OURS_CX"); do
@@ -447,7 +459,7 @@ done
 [ "$(cx_ours "$CX")" = 9 ] || fail "codex: $(cx_ours "$CX") hooks of ours, want 9 (stale ones out)"
 jq -e '.hooks | has("PreCompact") | not' "$CX" >/dev/null || fail "codex: an event that held only a stale hook of ours stayed"
 ls "$CX".bak.* >/dev/null 2>&1 || fail "codex: no backup of the changed hooks.json"
-ok "codex, foreign hooks.json: ours appended last on nine events, stale ones of ours out, foreign entries and their places kept, backup written"
+ok "codex, foreign hooks.json: ours appended last on nine events, misplaced ones of ours out, foreign entries (a wrapper of the helper too) and their places kept, backup written"
 cp "$CX" "$T/cx.before"
 "$PLUGIN/install.sh" --yes >"$T/cx.3.out" 2>&1 || fail "second install.sh with codex failed"
 cmp -s "$CX" "$T/cx.before" || fail "codex, second run: hooks.json changed"
@@ -480,9 +492,18 @@ cp "$T/cx.before" "$CX"
 ok "codex, uninstall: our entries gone, foreign entries and their order kept"
 rm -f "$CX" "$CX".bak.*
 "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install with codex failed"
+cp "$CX" "$T/cx.only"
 "$PLUGIN/uninstall.sh" >"$T/cx.un2.out" 2>&1 || fail "uninstall.sh with codex failed"
 [ ! -e "$CX" ] || fail "codex, uninstall: a hooks.json that held only ours stayed: $(cat "$CX")"
-ok "codex, uninstall: a hooks.json that held only ours is removed"
+{ [ "$(ls "$CX".bak.* 2>/dev/null | wc -l)" = 1 ] && cmp -s "$CX".bak.* "$T/cx.only"; } || fail "codex, uninstall: no backup of the removed hooks.json"
+rm -f "$CX".bak.*
+ok "codex, uninstall: a hooks.json that held only ours is removed, after a backup"
+# a hooks.json that holds only a hook of the user's wrapping the helper is not ours
+jq -n --arg w "wrap && $CXCMD" '{hooks:{Stop:[{hooks:[{type:"command",command:$w}]}]}}' >"$CX"; cp "$CX" "$T/cx.wrap"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh with a wrapping codex hook failed"
+cmp -s "$CX" "$T/cx.wrap" || fail "codex, uninstall: removed or changed a hook of the user's that wraps the helper: $(cat "$CX" 2>/dev/null)"
+rm -f "$CX"
+ok "codex, uninstall: a hook of the user's that wraps the helper stays"
 # a hooks.json of the user's that holds no hook at all is not ours to remove
 printf '{"hooks":{}}\n' >"$CX"
 "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh with an empty codex hooks.json failed"
