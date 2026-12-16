@@ -45,7 +45,8 @@ Codex reports no failed turn (see Known limits).
 
 ![Animation of the ai_dots card: in the bar and on a glass plate the workspace numbers 1 to 4 carry a white, a yellow, a green and a red dot; white pulses slowly, yellow twice as fast. A spotlight moves through the states in turn: waiting, done, failed, working. The dot on the i of the ai_dots lettering takes that state's colour, its number, dot and word are lit, the other three dimmed.](assets/readme/card.gif)
 
-v1.7.1 makes `install.sh` and `uninstall.sh` touch only the hooks this plugin wrote, matched by their exact command, and back a file up before they change it; the dots and the hooks are unchanged.
+v1.7.2 makes that backup a hard rule: when it cannot be written, `install.sh` and `uninstall.sh` stop and leave your `settings.json` and Codex's `hooks.json` exactly as they are; the dots and the hooks are unchanged.
+v1.7.1 made `install.sh` and `uninstall.sh` touch only the hooks this plugin wrote, matched by their exact command, and back a file up before they change it.
 v1.7.0 added Codex: its sessions get dots in the same pills (checked with **Codex 0.175.0**). For Claude Code nothing visible changed, and its hooks are the ones v1.6.2 wrote.
 v1.6.2 made an update keep the dots of live sessions: the installer no longer resets the state. v1.6.1 hardened the helper's lock; v1.6.0 is v1.5.2 under its new name, ai_dots. The dots behave as before.
 v1.5.2 is v1.5.1 with a shorter README and a tidier installer. v1.5.1 was built and verified on **Omarchy 4.6.0-1 /
