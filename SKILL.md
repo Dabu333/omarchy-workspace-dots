@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "ai_dots" v1.7.1 — a per-workspace status light in the Omarchy bar for Claude Code and Codex sessions (white = working, yellow = needs input, green = finished, red = turn failed, Claude Code only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "ai_dots" v1.7.2 — a per-workspace status light in the Omarchy bar for Claude Code and Codex sessions (white = working, yellow = needs input, green = finished, red = turn failed, Claude Code only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # ai_dots — agent instructions

@@ -1,6 +1,19 @@
 # Changelog
 
-- **v1.7.1** (this): third round of the marketplace review. The installer
+- **v1.7.2** (this): fourth round of the marketplace review. The backup
+  that comes before every change to Claude Code's `settings.json` or Codex's
+  `hooks.json` could fail without stopping the script: a failed copy was
+  swallowed, and `uninstall.sh` then replaced or removed the original all
+  the same. The backup is now a hard guard, one rule in
+  `lib/install-common.sh` that the installer and the uninstaller both pass:
+  without a complete backup the script ends with an error, before it prunes
+  older backups and before it touches the original. The copy is written
+  into a file that is private (mode 600) from its first byte and gets its
+  name only when it is complete; pruning never takes the backup just
+  written. `install.sh` writes the backup before it stages the new file, so
+  a failed backup leaves nothing behind. The hooks themselves are unchanged,
+  so neither Claude Code nor Codex asks for a new review.
+- **v1.7.1**: third round of the marketplace review. The installer
   and the uninstaller took any hook whose command mentioned the helper for
   one of ours, so `uninstall.sh` could remove a hook of yours that wraps it
   and, when that was the only one, delete Codex's `hooks.json` without a
