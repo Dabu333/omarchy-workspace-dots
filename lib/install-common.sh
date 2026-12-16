@@ -11,19 +11,34 @@ settings="$HOME/.claude/settings.json"
 # one this shell names, else the default.
 # shellcheck disable=SC2034
 codex_hooks="${CODEX_HOME:-$HOME/.codex}/hooks.json"
-# jq, for that file. Ours is a hook whose command calls the helper for
-# Codex; strip takes ours out of one event's list (a group that held only
-# ours goes, a foreign hook sharing a group with ours stays); strip_events
-# does so for every event but those named, and drops an event that held
-# nothing but ours. codex_hooks_ok says whether a file has the shape these
-# can edit: anything else is left exactly as it is.
+
+# Which hooks are ours: exactly the commands this plugin writes for an agent
+# (hooks/<agent>-hooks.json) or wrote in an older release
+# (hooks/retired-commands.json, "<state>" standing for each state the helper
+# takes). Equal, not similar: a hook of the user's that mentions or wraps the
+# helper is theirs and stays. Prints the set as a JSON array for hooks_jq.
+# $here: the plugin folder, set by the script that sources this.
+# shellcheck disable=SC2154
+owned_commands() { # owned_commands <agent>
+  jq -n --arg agent "$1" --slurpfile now "$here/hooks/$1-hooks.json" --slurpfile old "$here/hooks/retired-commands.json" '
+    [$now[0][][].hooks[].command]
+    + [($old[0][$agent] // [])[] as $t | ("running", "input", "done", "error", "clear") as $s | $t | split("<state>") | join($s)]
+    | unique'
+}
+# jq for a hooks file of Claude Code or Codex (both hold
+# {"hooks": {<event>: [{"hooks": [{"command": …}]}]}}), with --argjson owned
+# "$(owned_commands <agent>)". strip takes ours out of one event's list (a
+# group that held only ours goes, a foreign hook sharing a group with ours
+# stays); strip_events does so for every event but those named, and drops an
+# event that held nothing but ours. hooks_file_ok says whether a file has the
+# shape these can edit: anything else is left exactly as it is.
 # shellcheck disable=SC2034,SC2016
-codex_jq='def ours: .command? | tostring | test("omarchy-agent-alert --agent codex");
+hooks_jq='def ours: .command? as $c | $c | type == "string" and IN($owned[]; $c);
   def strip: map(if (.hooks | type) == "array" and any(.hooks[]; ours)
       then .hooks |= map(select(ours | not)) | select(.hooks | length > 0) else . end);
   def strip_events($keep): with_entries(if .key | IN($keep[]) then . else
       (.value | length) as $n | .value |= strip | select((.value | length) > 0 or $n == 0) end);
-  def codex_hooks_ok: type == "object" and ((.hooks // {}) | type) == "object"
+  def hooks_file_ok: type == "object" and ((.hooks // {}) | type) == "object"
     and all((.hooks // {})[]; type == "array" and all(.[]; type == "object"
       and ((.hooks // []) | type) == "array" and all(.hooks[]?; type == "object")));'
 

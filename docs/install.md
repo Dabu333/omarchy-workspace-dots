@@ -220,9 +220,11 @@ subagent's carry both), and every tool it tries is denied, so only its
 `PreToolUse` fires. Tool events of such an agent act only on a white or
 yellow record, never on a green, red or acknowledged one.
 
-The installer strips every hook group that mentions `omarchy-agent-alert`
-and appends the current set, so re-running it after an upgrade never leaves
-a stale wiring behind; hooks that are not ours are untouched. It writes
+The installer takes every hook of ours out and appends the current set, so
+re-running it after an upgrade never leaves a stale wiring behind. A hook is
+ours when its command equals one this plugin writes (`hooks/claude-hooks.json`)
+or an older release wrote (`hooks/retired-commands.json`); a hook of yours
+that mentions or wraps the helper is yours and stays, as do all others. It writes
 through a symlinked `settings.json` onto the real file (mode 600). The state
 file it only creates when missing; it never resets it. By hand:
 `jq --slurpfile h hooks/claude-hooks.json '.hooks = $h[0]' ~/.claude/settings.json`
@@ -258,11 +260,12 @@ entries stay byte for byte the same from release to release
 (`tests/codex.sh` checks their hashes), so an update asks for no new review.
 
 The installer appends one group of ours to the end of each event's list,
-only where that exact group is not there yet, and takes out stale entries of
-ours; your own hooks keep their places and their text. The file gets mode
+only where that exact group is not there yet, and takes out entries of ours
+elsewhere (ours: a command equal to one in `hooks/codex-hooks.json`); your
+own hooks, a wrapper of the helper included, keep their places and their text. The file gets mode
 600, and a backup `<file>.bak.<epoch>` when an existing file changes.
-`uninstall.sh` removes exactly our entries, removes the file when nothing
-else is left in it, and leaves what Codex noted about its review in
+`uninstall.sh` removes exactly our entries, removes the file after a backup
+when nothing else is left in it, and leaves what Codex noted about its review in
 `config.toml` alone. By hand:
 `jq '{hooks: .}' hooks/codex-hooks.json > ~/.codex/hooks.json`
 (only if you have no `hooks.json`).

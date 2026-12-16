@@ -120,23 +120,14 @@ legacy_backups
 # settings.json may be a symlink (e.g. into an encrypted drive shared between
 # machines): write to the file it points at, so the link survives.
 target=$(readlink -f "$settings" 2>/dev/null) || target=$settings
-# Strip every hook group of ours (any command mentioning omarchy-agent-alert)
-# from every event, then append the current set. An upgrade therefore never
-# keeps a stale event wiring; hooks that are not ours are left untouched.
+# Take every hook of ours (lib/install-common.sh: owned_commands) out of every
+# event, then append the current set. An upgrade therefore never keeps a stale
+# event wiring; hooks that are not ours are left untouched.
 merge_hooks() { # merge_hooks < settings  > settings with our hooks
-  jq --slurpfile ours "$here/hooks/claude-hooks.json" '
-  def ours: .command | tostring | test("omarchy-agent-alert");
-  # Our hooks out of every group, a group that held only ours out of every
-  # event, an event left empty out of .hooks; a foreign hook that shares a
-  # group with ours stays.
-  def strip_ours: with_entries(.value |= map(
-      if (.hooks | type) == "array" and any(.hooks[]; ours)
-      then .hooks |= map(select(ours | not)) | select(.hooks | length > 0)
-      else . end))
-    | with_entries(select(.value | length > 0));
-  .hooks = (
-    ((.hooks // {}) | strip_ours) as $cur
-    | reduce ($ours[0] | to_entries[]) as $e ($cur; .[$e.key] = ((.[$e.key] // []) + $e.value)))'
+  jq --slurpfile ours "$here/hooks/claude-hooks.json" --argjson owned "$(owned_commands claude)" "$hooks_jq"'
+  if hooks_file_ok | not then error("not a hooks file") else . end
+  | .hooks = reduce ($ours[0] | to_entries[]) as $e ((.hooks // {}) | strip_events([]);
+      .[$e.key] = ((.[$e.key] // []) + $e.value))'
 }
 # Say what would be added and ask; Enter means no. --yes answers for the user.
 confirm_hooks() {
@@ -192,8 +183,8 @@ fi
 # that.
 codex_state=absent
 merge_codex() { # merge_codex < hooks.json  > hooks.json with our entries
-  jq --slurpfile ours "$here/hooks/codex-hooks.json" "$codex_jq"'
-  if codex_hooks_ok | not then error("not a hooks file") else . end
+  jq --slurpfile ours "$here/hooks/codex-hooks.json" --argjson owned "$(owned_commands codex)" "$hooks_jq"'
+  if hooks_file_ok | not then error("not a hooks file") else . end
   | .hooks = (reduce ($ours[0] | to_entries[]) as $e (
       (.hooks // {}) | strip_events($ours[0] | keys);
       .[$e.key] = ((.[$e.key] // []) | if any(.[]; . == $e.value[0]) then . else strip + $e.value end)))'
@@ -273,7 +264,7 @@ esac
 if [ "$hooks_added" = 1 ]; then hooks_line=$settings; else hooks_line="not added to $settings (see below)"; fi
 cat <<DONE
 
-Installed ai_dots v1.7.0.
+Installed ai_dots v1.7.1.
   plugin : $plugin_root  (id $plugin_id; helper, sounds and widget builder run from here)
   widget : $plugin_dir  (built from the stock widget + workspaces-dots.patch)
   sync   : $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook  (rebuild the widget after an Omarchy update)
