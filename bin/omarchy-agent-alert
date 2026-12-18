@@ -335,7 +335,10 @@ done 2>/dev/null <"$LIB/agents/registry"
 RESOLVED_WS=""
 RESOLVED_WIN=""
 # AGENT_ALERT_AGENT_PID is a test seam: tests/replay.sh names one process
-# for a whole trace, as a real session has.
+# for a whole trace, as a real session has. Read as a process id or not at
+# all: SEAM_PID is the only form of it the helper uses.
+SEAM_PID=""
+[[ ! ${AGENT_ALERT_AGENT_PID:-} =~ ^[1-9][0-9]*$ ]] || SEAM_PID=$AGENT_ALERT_AGENT_PID
 RESOLVED_PID=""
 IN_HERDR=""
 CLIENT_MAP=""
@@ -361,7 +364,7 @@ resolve() {
   walked=$?
   ws=$WALK_WS
   win=$WALK_WIN
-  RESOLVED_PID=${AGENT_ALERT_AGENT_PID:-$WALK_AGENT}
+  RESOLVED_PID=${SEAM_PID:-$WALK_AGENT}
 
   IN_HERDR=""
   if [ -n "$MAYBE_HERDR" ] && declare -F herdr_resolve >/dev/null; then
@@ -671,7 +674,7 @@ write_state() {
   # the walk goes up to init), and whether herdr may be involved.
   local own_pid home_ws home_win
   walk_up $$
-  own_pid=${AGENT_ALERT_AGENT_PID:-$WALK_AGENT}
+  own_pid=${SEAM_PID:-$WALK_AGENT}
   [[ $own_pid =~ ^[1-9][0-9]*$ ]] || own_pid=null
   # The identity guard: no process of this agent above the hook (no comm of
   # its row on the way up before another agent's), no write. Another

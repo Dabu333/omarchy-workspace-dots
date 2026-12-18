@@ -1195,6 +1195,14 @@ pid_of() { jq -r --arg k "$1" '.sessions[$k] | if . == null then "none" else .pi
 under claude.exe -- "$WSDOTS_HELPER" running
 [ "$(pid_of "claude:$S")" = "$HOSTPID" ] || fail "under a process named claude.exe: $(cat "$WSDOTS_STATE" 2>/dev/null)"
 ok "a process named by the row's second name (claude.exe) is the agent: the record holds its pid"
+# AGENT_ALERT_AGENT_PID, a test seam, is read only as a process id: anything
+# else is not read at all, and the record holds the agent process found.
+for bad in '"x"' '012' '7 | halt' '[1]' '-3' '1e3'; do
+  reset
+  under claude.exe -- env AGENT_ALERT_AGENT_PID="$bad" "$WSDOTS_HELPER" running
+  [ "$(pid_of "claude:$S")" = "$HOSTPID" ] || fail "AGENT_ALERT_AGENT_PID=$bad: expected the pid $HOSTPID of the agent process, got $(cat "$WSDOTS_STATE" 2>/dev/null)"
+done
+ok "AGENT_ALERT_AGENT_PID that is no process id is not read"
 reset
 under v/claude/versions/2.1.341 -- "$WSDOTS_HELPER" running
 [ "$(pid_of "claude:$S")" = "$HOSTPID" ] || fail "under 2.1.341 started as .../claude/versions/2.1.341: $(cat "$WSDOTS_STATE" 2>/dev/null)"
