@@ -232,10 +232,21 @@ plan_key() { # plan_key install|uninstall <agent>
 # NUL). Refused, the file as it is (PLAN_WHY): yaml-mix, a block whose next
 # line, past blank and comment lines, does not start in column 0 with a key
 # (lines of the user's that continue our hooks key: taking the block out
-# would hang them under the key before it); yaml-doubt, a carriage return,
+# would hang them under the key before it); yaml-doubt, a line break that
+# is no newline (a carriage return, U+0085, U+2028, U+2029: a YAML loader
+# starts a line there, this text does not),
 # a block cut at the end without its last newline, or a plan that does not
 # hold exactly one current block and no retired one (install) or still holds
-# one (uninstall).
+# one (uninstall); yaml-shape, on install, a document that is not plain.
+# Plain: past our blocks, every line that is not blank, a comment or
+# indented is "key:" in column 0, the key [A-Za-z0-9_-] or in quotes
+# without a backslash, but for one "---" as the first such line. Only then
+# does a block appended in column 0 make a new top-level key, and only then
+# has the test for a hooks key seen every top-level key there can be: a
+# byte order mark, "? key", a tag, an anchor, a merge key, a document
+# indented or in braces as a whole, a list, "..." or a second "---" are not
+# plain. A loader keeps the last of two hooks keys, so a block appended to
+# such a file could switch the user's own hooks off, or break the file.
 plan_yaml() { # plan_yaml install|uninstall <agent>
   local in=$plan_dir/yaml.in out=$plan_dir/yaml.out why old
   cat >"$in" || return 1
@@ -255,13 +266,18 @@ plan_yaml() { # plan_yaml install|uninstall <agent>
     def cutall($bs): reduce range(10) as $_ (.; reduce $bs[] as $b (.; cut($b)));
     def mix($b): scan($b | rtrimstr("\n")) | .segs[1:]
       | any(.[]; ltrimstr("\n") | test("\\A(?:[ \\t]*(?:#[^\\n]*)?\\n)*(?:[ \\t]*(?:#[^\\n]*)?\\z|[^ \\t#\\n-])") | not);
+    def plain: "^(?:[A-Za-z0-9_][A-Za-z0-9_-]*|\"[^\"\\\\]*\"|\u0027[^\u0027]*\u0027)[ \t]*:(?:[ \t]|$)" as $key
+      | [split("\n")[] | select(test("^[ \t]*(?:#|$)") | not)]
+      | (if (.[0] // "") | test("^---(?:[ \t]+#|[ \t]*$)") then .[1:] else . end)
+      | ((.[0] // "k:") | test($key)) and all(.[] | select(test("^[ \t]") | not); test($key));
     . as $t | ([$now] + $old) as $bs
-    | if test("\r") or any($bs[]; . as $b | $t | scan($b | rtrimstr("\n")) | .eof) then "yaml-doubt\n"
+    | if test("[\r\u0085\u2028\u2029]") or any($bs[]; . as $b | $t | scan($b | rtrimstr("\n")) | .eof) then "yaml-doubt\n"
       elif any($bs[]; . as $b | $t | mix($b)) then "yaml-mix\n"
       elif $op == "uninstall" then cutall($bs) as $r
         | if any($bs[]; . as $b | $r | count($b) > 0) then "yaml-doubt\n" else "ok\n" + $r end
       else cutall($old) as $t0 | ($t0 | cutall([$now])) as $bare
-        | if $bare | test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then "hooks\n"
+        | if $bare | plain | not then "yaml-shape\n"
+          elif $bare | test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then "hooks\n"
           else (if ($t0 | count($now)) == 1 then $t0
                 else $bare | (if . == "" or endswith("\n") then . else . + "\n" end) + $now end) as $r
             | if ($r | count($now)) == 1 and all($old[]; . as $b | $r | count($b) == 0) then "ok\n" + $r else "yaml-doubt\n" end
@@ -270,7 +286,7 @@ plan_yaml() { # plan_yaml install|uninstall <agent>
   IFS= read -r why <"$out" || return 1
   case $why in
   ok) tail -n +2 -- "$out" ;;
-  yaml-mix | yaml-doubt) PLAN_WHY=$why; return 1 ;;
+  yaml-mix | yaml-doubt | yaml-shape) PLAN_WHY=$why; return 1 ;;
   *) return 1 ;;
   esac
 }
@@ -298,7 +314,7 @@ plan_file() { # plan_file install|uninstall <agent> present|absent
 # PLAN_WHY when there is one more precise than "cannot read it": not-file
 # (a folder, a link that leads nowhere), json (the plan of a JSON shape is
 # not exactly one JSON object: two values, say), json-empty (so, as the file
-# is empty or blank), yaml-mix, yaml-doubt.
+# is empty or blank), yaml-mix, yaml-doubt, yaml-shape.
 plan_now() {
   local fn=plan_${REG_SHAPE[$2]//-/_}
   PLAN_WHY=""
@@ -370,7 +386,8 @@ refused() {
   case $PLAN_WHY in
   not-file) warn "$AGENT_PATH is not a regular file; left exactly as it is, no $LABEL hooks added" ;;
   yaml-mix) warn "$AGENT_PATH: lines of your own follow our block, indented under its hooks key; left exactly as it is, no $LABEL hooks added. Move those lines out of our block by hand (or remove the block), then run install.sh again" ;;
-  yaml-doubt) warn "$AGENT_PATH has Windows line ends, ends in our block without its last newline, or holds our block in a way this installer cannot take apart; left exactly as it is, no $LABEL hooks added" ;;
+  yaml-shape) warn "$AGENT_PATH is not a plain list of top-level keys in the first column (it starts with a byte order mark, is indented or in braces as a whole, has a '...' or a second '---' line, a merge key, or a key this installer cannot read); left exactly as it is, no $LABEL hooks added" ;;
+  yaml-doubt) warn "$AGENT_PATH has Windows line ends or another line break that is no newline, ends in our block without its last newline, or holds our block in a way this installer cannot take apart; left exactly as it is, no $LABEL hooks added" ;;
   *)
     if [ -n "${2:-}" ]; then
       warn "$AGENT_PATH changed into something this installer cannot read; left exactly as it is"

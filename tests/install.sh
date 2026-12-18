@@ -897,4 +897,40 @@ done
 rm -rf "$VICTIM"
 "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install after the USER cases failed"
 ok "a \$USER that is no plain name (../../../victim): the old-plugin step is skipped by both scripts, nothing outside the plugins folder removed"
+# --- M1: the yaml plan appends only to a document it can read as plain -----------
+# Our block is appended in column 0, so the plan must know that this makes a
+# new top-level key and not a second hooks key: the agent's loader keeps the
+# last of two, and the user's own hooks would stop running. Refused, the
+# file byte for byte, on a hooks key the old test on the text did not see
+# (after a byte order mark, as "? hooks", under a tag or an anchor, brought
+# in by a merge key, behind a line break that is no newline, with an escape
+# in its quotes), and on a document the append would break (indented or in
+# braces as a whole, a list, a "..." or a second "---" line, a key without
+# its space).
+ztool zyaml
+F=$HOME/.zyaml/config.yaml; mkdir -p "$(dirname "$F")"
+BLOCK=$(cat "$PLUGIN/hooks/zyaml-hooks.yaml"; echo .); BLOCK=${BLOCK%.}
+for c in '\xef\xbb\xbfhooks:\n  pre_tool_call:\n    - command: guard\n' '? hooks\n: {pre_tool_call: []}\n' '!!str hooks:\n  x: 1\n' \
+  '&k hooks:\n  x: 1\n' 'base: &b\n  hooks:\n    x: 1\n<<: *b\n' 'model: x\xe2\x80\xa8hooks:\n  x: 1\n' 'model: x\xc2\x85hooks:\n  x: 1\n' \
+  '"ho\\x6fks":\n  x: 1\n' '  model: x\n  other: 1\n' '{model: x}\n' '- a\n' 'model: x\n...\n' 'model: x\n---\nother: 1\n' 'model:x\n' \
+  '--- {model: x}\n' '%YAML 1.1\n---\nmodel: x\n'; do
+  printf '%b' "$c" >"$F"
+  keep "zyaml '$c', install" "$F" "$PLUGIN/install.sh" --yes
+  grep -q "$F .*left exactly as it is, no zyaml hooks added" "$T/keep.out" || fail "zyaml '$c', install: not refused with a reason: $(cat "$T/keep.out")"
+  ! grep -q "Added the hooks to $F\|$F already holds" "$T/keep.out" || fail "zyaml '$c': reported as added"
+  "$PLUGIN/uninstall.sh" >"$T/keep.out" 2>&1 || fail "zyaml '$c': uninstall failed: $(cat "$T/keep.out")"
+  cmp -s "$F" "$T/keep.before" || fail "zyaml '$c', uninstall: the file changed: $(od -c "$F" | head -3)"
+  "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "zyaml '$c': re-install of the others failed"
+done
+# Accepted, the block appended and the user's bytes kept: comments and blank
+# lines, "---" as the first line, a last line without its newline, quoted
+# keys, a block scalar that holds the word, a value in brackets over lines.
+for c in 'model: x\n' '# c\n\nmodel: x\n  # in\n\nother:\n  - a\n# end\n' '---\nmodel: x\n' '# c\n--- # d\nmodel: x\n' \
+  '"model": x\n\x27other\x27 : 1\n' 'notes: |\n  hooks: no\n\n  text\nlist: [a,\n  b]\n_v-1: 2\n'; do
+  yaml_to install "$c" "$c$BLOCK"
+  yaml_to uninstall "$c$BLOCK" "$c"
+done
+yaml_to install 'model: x' "model: x\n$BLOCK"
+rm -f "$F" "$F".*bak.* "$T/fake/zyamltool"
+ok "zyaml: a hooks key in a form the text test missed, and a document the append would break, are refused byte for byte on both scripts; plain documents (comments, ---, quoted keys, block scalars, no last newline) get the block"
 echo PASS
