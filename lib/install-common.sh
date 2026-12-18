@@ -262,18 +262,24 @@ plan_key() { # plan_key install|uninstall <agent>
 # one (uninstall); yaml-hooks, on install, a top-level hooks key of the
 # user's; yaml-shape, on install, a document that is not plain, unless it
 # already holds exactly one current block, no retired one, and says "hooks"
-# nowhere else: then it holds the hooks, and the plan is the file as it is.
+# nowhere else (Hermes's own key hooks_auto_accept is no hooks key): then
+# it holds the hooks, and the plan is the file as it is. With a reason goes
+# PLAN_HELD, set when the file as it is holds a current or retired block:
+# such a file is never told to add the block (refused).
 # Plain: past our blocks, every line that is not blank, a comment or
 # indented is "key:" in column 0, the key [A-Za-z0-9_-] or in quotes
-# without a backslash, but for one "---" as the first such line. Only then
+# without a backslash, or, under a key without a value, an item of its
+# list ("- " in column 0, as PyYAML and ruamel write a list by default),
+# but for one "---" as the first such line. Only then
 # does a block appended in column 0 make a new top-level key, and only then
 # has the test for a hooks key seen every top-level key there can be: a
 # byte order mark, "? key", a tag, an anchor, a merge key, a document
-# indented or in braces as a whole, a list, "..." or a second "---" are not
-# plain. A loader keeps the last of two hooks keys, so a block appended to
-# such a file could switch the user's own hooks off, or break the file.
+# indented or in braces as a whole, a list as the whole document, "..." or
+# a second "---" are not plain. A loader keeps the last of two hooks keys,
+# so a block appended to such a file could switch the user's own hooks
+# off, or break the file.
 plan_yaml() { # plan_yaml install|uninstall <agent>
-  local in=$plan_dir/yaml.in out=$plan_dir/yaml.out why
+  local in=$plan_dir/yaml.in out=$plan_dir/yaml.out why held
   cat >"$in" || return 1
   # shellcheck disable=SC2094 # both only read it
   jq -jRs . <"$in" | cmp -s - "$in" || return 1
@@ -290,30 +296,38 @@ plan_yaml() { # plan_yaml install|uninstall <agent>
     def cutall($bs): reduce range(10) as $_ (.; reduce $bs[] as $b (.; cut($b)));
     def mix($b): scan($b | rtrimstr("\n")) | .segs[1:]
       | any(.[]; ltrimstr("\n") | test("\\A(?:[ \\t]*(?:#[^\\n]*)?\\n)*(?:[ \\t]*(?:#[^\\n]*)?\\z|[^ \\t#\\n-])") | not);
-    def plain: "^(?:[A-Za-z0-9_][A-Za-z0-9_-]*|\"[^\"\\\\]*\"|\u0027[^\u0027]*\u0027)[ \t]*:(?:[ \t]|$)" as $key
+    def plain: "^(?:[A-Za-z0-9_][A-Za-z0-9_-]*|\"[^\"\\\\]*\"|\u0027[^\u0027]*\u0027)[ \t]*:" as $k
+      | ($k + "(?:[ \t]|$)") as $key | ($k + "[ \t]*(?:[ \t]#.*)?$") as $open
       | [split("\n")[] | select(test("^[ \t]*(?:#|$)") | not)]
       | (if (.[0] // "") | test("^---(?:[ \t]+#|[ \t]*$)") then .[1:] else . end)
-      | ((.[0] // "k:") | test($key)) and all(.[] | select(test("^[ \t]") | not); test($key));
+      | ((.[0] // "k:") | test($key))
+        # .list: 1 after a key without a value, 2 inside its first-column list
+        and (reduce .[] as $l ({ok: true, list: 0};
+              if $l | test("^[ \t]") then (if .list == 1 then .list = 0 else . end)
+              elif $l | test($key) then .list = (if $l | test($open) then 1 else 0 end)
+              elif .list > 0 and ($l | test("^-(?:[ \t]|$)")) then .list = 2
+              else .ok = false end) | .ok);
     ($forms[0][$a] // []) as $old | ([$now] + ($forms[0]["current-layouts"][$a] // [])) as $cur
     | def ncur: [$cur[] as $b | count($b)] | add;
     . as $t | ($cur + $old) as $bs
-    | if test("[\r\u0085\u2028\u2029]") or any($bs[]; . as $b | $t | scan($b | rtrimstr("\n")) | .eof) then "yaml-doubt\n"
-      elif any($bs[]; . as $b | $t | mix($b)) then "yaml-mix\n"
+    | (if any($bs[]; . as $b | $t | count($b) > 0) then " held\n" else "\n" end) as $held
+    | if test("[\r\u0085\u2028\u2029]") or any($bs[]; . as $b | $t | scan($b | rtrimstr("\n")) | .eof) then "yaml-doubt" + $held
+      elif any($bs[]; . as $b | $t | mix($b)) then "yaml-mix" + $held
       elif $op == "uninstall" then cutall($bs) as $r
-        | if any($bs[]; . as $b | $r | count($b) > 0) then "yaml-doubt\n" else "ok\n" + $r end
+        | if any($bs[]; . as $b | $r | count($b) > 0) then "yaml-doubt" + $held else "ok\n" + $r end
       else cutall($old) as $t0 | ($t0 | cutall($cur)) as $bare
         | if $bare | plain | not then
-            if ($t0 | ncur) == 1 and $t0 == $t and ($bare | test("hooks") | not) then "ok\n" + $t else "yaml-shape\n" end
-          elif $bare | test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then "yaml-hooks\n"
+            if ($t0 | ncur) == 1 and $t0 == $t and ($bare | test("hooks(?!_auto_accept)") | not) then "ok\n" + $t else "yaml-shape" + $held end
+          elif $bare | test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then "yaml-hooks" + $held
           else (if ($t0 | ncur) == 1 then $t0
                 else $bare | (if . == "" or endswith("\n") then . else . + "\n" end) + $now end) as $r
-            | if ($r | ncur) == 1 and all($old[]; . as $b | $r | count($b) == 0) then "ok\n" + $r else "yaml-doubt\n" end
+            | if ($r | ncur) == 1 and all($old[]; . as $b | $r | count($b) == 0) then "ok\n" + $r else "yaml-doubt" + $held end
           end
       end' <"$in" >"$out" 2>/dev/null || return 1
-  IFS= read -r why <"$out" || return 1
+  IFS=' ' read -r why held <"$out" || return 1
   case $why in
   ok) tail -n +2 -- "$out" ;;
-  yaml-mix | yaml-doubt | yaml-shape | yaml-hooks) PLAN_WHY=$why; return 1 ;;
+  yaml-mix | yaml-doubt | yaml-shape | yaml-hooks) PLAN_WHY=$why PLAN_HELD=$held; return 1 ;;
   *) return 1 ;;
   esac
 }
@@ -344,10 +358,12 @@ plan_file() { # plan_file install|uninstall <agent> present|absent
 # is empty or blank), yaml-mix, yaml-doubt, yaml-shape, yaml-hooks.
 # The plan is made from a snapshot, SNAP (empty: there was no file), which
 # same_file, the backup and write_target's last check read: what the plan
-# replaces is what it was made from.
+# replaces is what it was made from. It holds the target's bytes, not its
+# mode: a read-only hooks file leaves a snapshot the next plan can replace.
 plan_now() {
   local fn=plan_${REG_SHAPE[$2]//-/_}
   PLAN_WHY=""
+  PLAN_HELD=""
   SNAP=""
   if [ -L "$AGENT_TARGET" ] || { [ -e "$AGENT_TARGET" ] && [ ! -f "$AGENT_TARGET" ]; }; then
     PLAN_WHY=not-file
@@ -355,7 +371,7 @@ plan_now() {
   fi
   if [ -f "$AGENT_TARGET" ]; then
     SNAP=$plan_dir/snap
-    cp -- "$AGENT_TARGET" "$SNAP" 2>/dev/null || return 1
+    cat -- "$AGENT_TARGET" >"$SNAP" 2>/dev/null || return 1
     "$fn" "$1" "$2" present 2>/dev/null <"$SNAP" >"$3" || return 1
   else
     case ${REG_SHAPE[$2]} in
@@ -419,7 +435,7 @@ write_target() {
 # the registry always wires (detect -) ends the installer, as the hooks are
 # its purpose; any other is left out with a warning.
 refused() {
-  local base block
+  local base block shape="is not a plain list of top-level keys in the first column (it starts with a byte order mark, is indented or in braces as a whole, has a '...' or a second '---' line, a merge key, or a first-column line that is no key this installer can read)"
   base=$(basename "$AGENT_PATH")
   if [ "${REG_DETECT[$1]}" = - ]; then
     case $PLAN_WHY in
@@ -434,7 +450,13 @@ refused() {
   not-file) warn "$AGENT_PATH is not a regular file; left exactly as it is, no $LABEL hooks added" ;;
   yaml-mix) warn "$AGENT_PATH: lines of your own follow our block, indented under its hooks key; left exactly as it is, no $LABEL hooks added. Move those lines out of our block by hand (or remove the block), then run install.sh again" ;;
   yaml-hooks) warn "$AGENT_PATH has a hooks: key of its own; left exactly as it is, no $LABEL hooks added" ;;
-  yaml-shape) warn "$AGENT_PATH is not a plain list of top-level keys in the first column (it starts with a byte order mark, is indented or in braces as a whole, has a '...' or a second '---' line, a merge key, or a key this installer cannot read); left exactly as it is, no $LABEL hooks added" ;;
+  yaml-shape)
+    if [ -n "$PLAN_HELD" ]; then
+      warn "$AGENT_PATH $shape, and it holds our block next to another \"hooks\", more than once, or in an older form: this installer cannot check it; left exactly as it is"
+    else
+      warn "$AGENT_PATH $shape; left exactly as it is, no $LABEL hooks added"
+    fi
+    ;;
   yaml-doubt) warn "$AGENT_PATH has Windows line ends or another line break that is no newline, ends in our block without its last newline, or holds our block in a way this installer cannot take apart; left exactly as it is, no $LABEL hooks added" ;;
   *)
     if [ -n "${2:-}" ]; then
@@ -446,13 +468,18 @@ refused() {
   esac
   # The block to paste by hand. Next to a hooks key of the user's it goes
   # without its own "hooks:" line: a second hooks key would take the place
-  # of the first, and the user's own hooks would stop running.
+  # of the first, and the user's own hooks would stop running. A file that
+  # already holds our block (PLAN_HELD) is never told to add it: pasted a
+  # second time it is that second hooks key.
   [ "${REG_SHAPE[$1]}" = yaml ] && [ "$PLAN_WHY" != yaml-mix ] || return 0
   block=$(<"$WIRING")
   if [ "$PLAN_WHY" = yaml-hooks ]; then
     printf '\nTo add them by hand, put these entries under the hooks: key %s already has, never a second hooks: key (a loader keeps only the last one, and your own hooks would stop running). Where your key already holds one of these events, add our "- command" entry to that event'"'"'s list instead of a second key for the event:\n\n%s\n' "$AGENT_PATH" "${block#hooks:$'\n'}"
+    [ -z "$PLAN_HELD" ] || printf '\n%s also holds our block, as a hooks: key of its own: remove that block once the entries are under your key.\n' "$AGENT_PATH"
+  elif [ -n "$PLAN_HELD" ]; then
+    printf '\n%s already holds our block: do not add it a second time (a loader keeps only the last hooks: key). The file needs it once, as this version writes it:\n\n%s\n' "$AGENT_PATH" "$block"
   else
-    printf '\nTo add them by hand, put this block into %s:\n\n%s\n' "$AGENT_PATH" "$block"
+    printf '\nTo add them by hand, put this block into %s, unless it is already there:\n\n%s\n' "$AGENT_PATH" "$block"
   fi
 }
 
@@ -537,17 +564,25 @@ install_agent() {
 # A file that held nothing but ours is removed (after that backup) when the
 # row's flags say rm-empty; a file of the file shape, ours, is removed. As
 # for install_agent, a file is replaced or removed only while it is still
-# the one planned from: three tries, then it is left. Once ours are out, the
+# the one planned from: three tries, then it is left. A file that is gone
+# when a try plans (SNAP empty: another writer removed it since the last
+# one) holds nothing of ours any more: said, and done. Once ours are out, the
 # agent's uninstall_note, if it has one, says what is left to do by hand.
 removed_note() { if declare -F uninstall_note >/dev/null; then uninstall_note; fi; }
 uninstall_agent() {
-  local a=$1 plan=$plan_dir/plan
+  local a=$1 plan=$plan_dir/plan try planned
   load_agent "$a"
   [ -f "$AGENT_PATH" ] || return 0
   legacy_backups
   say "Removing our hooks from $AGENT_PATH"
-  for _ in 1 2 3; do
-    if ! plan_now uninstall "$a" "$plan"; then
+  for try in 1 2 3; do
+    plan_now uninstall "$a" "$plan" && planned=1 || planned=0
+    if [ -z "$SNAP" ] && [ "$PLAN_WHY" != not-file ]; then
+      say "$AGENT_PATH is gone; nothing left to remove"
+      [ "$try" = 1 ] || removed_note
+      return 0
+    fi
+    if [ "$planned" = 0 ]; then
       if [ "$PLAN_WHY" = yaml-mix ]; then
         warn "$AGENT_PATH: lines of your own follow our block, indented under its hooks key; left exactly as it is. Remove our block (the lines that call omarchy-agent-alert, and the hooks key above them if nothing of yours is left under it) by hand"
       elif [ "${REG_SHAPE[$a]}" = file ]; then

@@ -729,12 +729,14 @@ ok "zkey: a value its UI rewrote (enabled, a null event) is ours: left by the in
 # another writer's to that file ("late<k>: 1"), $RACE_N times in all: a
 # change between the plan and the rename. The scripts plan again from the
 # file as it is then, three tries in all, and past that write nothing.
+# With RACE_RM set it removes the file instead.
 mkdir "$T/race"
 cat >"$T/race/cp" <<FAKE
 #!/bin/bash
 case \${!#} in "\$RACE_FILE".ai-dots.bak.*.tmp)
   if [ "\$(wc -l <"\$RACE_COUNT")" -lt "\$RACE_N" ]; then
-    echo x >>"\$RACE_COUNT"; printf 'late%s: 1\n' "\$(wc -l <"\$RACE_COUNT")" >>"\$RACE_FILE"
+    echo x >>"\$RACE_COUNT"
+    if [ -n "\${RACE_RM:-}" ]; then rm -f "\$RACE_FILE"; else printf 'late%s: 1\n' "\$(wc -l <"\$RACE_COUNT")" >>"\$RACE_FILE"; fi
   fi ;;
 esac
 exec '$(command -v cp)' "\$@"
@@ -758,8 +760,31 @@ race 3 "$PLUGIN/install.sh" --yes || fail "race, three times: install.sh failed:
 printf 'model: x\nlate1: 1\nlate2: 1\nlate3: 1\n' | cmp -s - "$f" || fail "race, three times: the file is not the other writer's: $(cat "$f")"
 grep -q "changed while it was being written, three times" "$T/race.out" || fail "race, three times: not said: $(cat "$T/race.out")"
 grep -q "hooks  : not added to $f" "$T/race.out" || fail "race, three times: the summary does not say the hooks are not added"
+# The file removed by another writer between the uninstaller's plan and its
+# write: nothing of ours is left. Said, no error, and the script goes on.
+{ printf 'model: x\n'; cat "$(zwiring zyaml)"; } >"$f"; rm -f "$f".ai-dots.bak.*
+RACE_RM=1 race 1 "$PLUGIN/uninstall.sh" || fail "race, the file gone: uninstall.sh failed: $(cat "$T/race.out")"
+[ ! -e "$f" ] || fail "race, the file gone: it is back: $(cat "$f")"
+grep -q "$f is gone; nothing left to remove" "$T/race.out" || fail "race, the file gone: not said: $(cat "$T/race.out")"
+! grep -q 'no backup\|cannot stat\|error' "$T/race.out" || fail "race, the file gone: reported as an error: $(cat "$T/race.out")"
+{ printf 'model: x\n'; cat "$(zwiring zyaml)"; } | cmp -s - "$f".ai-dots.bak.[0-9]* || fail "race, the file gone: the backup is not the file as it was"
+rm -f "$f".ai-dots.bak.*
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "race, the file gone: re-install failed"
+rm -f "$f" "$f".ai-dots.bak.*
+ok "zyaml, a change by another writer between plan and rename: planned again from the file as it is then and kept, the backup the replaced file; changed three times: nothing written, said so; removed under the uninstaller: said, no error"
+# --- read-only hooks files ---------------------------------------------------------
+# The snapshot a plan is made from holds the file's bytes, not its mode: a
+# read-only hooks file (one that needs no change, then one that does) does
+# not stop the next plan, in either script.
+printf 'model: x\n' >"$f"; chmod 400 "$f"; chmod 444 "$SETTINGS"
+"$PLUGIN/install.sh" --yes >"$T/ro.out" 2>&1 || fail "read-only: install.sh failed: $(cat "$T/ro.out")"
+{ printf 'model: x\n'; cat "$(zwiring zyaml)"; } | cmp -s - "$f" || fail "read-only: the block is not added to a file of mode 400: $(cat "$T/ro.out")"
+chmod 400 "$f"; chmod 444 "$SETTINGS"
+"$PLUGIN/uninstall.sh" >"$T/ro.out" 2>&1 || fail "read-only: uninstall.sh failed: $(cat "$T/ro.out")"
+printf 'model: x\n' | cmp -s - "$f" || fail "read-only: the block is not taken out of a file of mode 400: $(cat "$T/ro.out")"
+! grep -q 'omarchy-agent-alert' "$SETTINGS" || fail "read-only: our hooks are left in a settings.json of mode 444: $(cat "$T/ro.out")"
 rm -f "$f" "$f".ai-dots.bak.* "$T/fake/zyamltool"
-ok "zyaml, a change by another writer between plan and rename: planned again from the file as it is then and kept, the backup the replaced file; changed three times: nothing written, said so"
+ok "a read-only hooks file (settings.json 444, a yaml file 400): both scripts read and replace it"
 # zfile: ZFILE_HOME names its home
 printf '#!/bin/sh\n' >"$T/fake/zfiletool"; chmod +x "$T/fake/zfiletool"
 ZFILE_HOME="$T/zfhome" "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "zfile with ZFILE_HOME: install failed"
@@ -958,14 +983,14 @@ ok "a \$USER that is no plain name (../../../victim): the old-plugin step is ski
 # in by a merge key, behind a line break that is no newline, with an escape
 # in its quotes), and on a document the append would break (indented or in
 # braces as a whole, a list, a "..." or a second "---" line, a key without
-# its space).
+# its space, a list item under a key that has a value or lines of its own).
 ztool zyaml
 F=$HOME/.zyaml/config.yaml; mkdir -p "$(dirname "$F")"
 BLOCK=$(cat "$PLUGIN/hooks/zyaml-hooks.yaml"; echo .); BLOCK=${BLOCK%.}
 for c in '\xef\xbb\xbfhooks:\n  pre_tool_call:\n    - command: guard\n' '? hooks\n: {pre_tool_call: []}\n' '!!str hooks:\n  x: 1\n' \
   '&k hooks:\n  x: 1\n' 'base: &b\n  hooks:\n    x: 1\n<<: *b\n' 'model: x\xe2\x80\xa8hooks:\n  x: 1\n' 'model: x\xc2\x85hooks:\n  x: 1\n' \
   '"ho\\x6fks":\n  x: 1\n' '  model: x\n  other: 1\n' '{model: x}\n' '- a\n' 'model: x\n...\n' 'model: x\n---\nother: 1\n' 'model:x\n' \
-  '--- {model: x}\n' '%YAML 1.1\n---\nmodel: x\n'; do
+  '--- {model: x}\n' '%YAML 1.1\n---\nmodel: x\n' 'model: x\n- a\n' 'model:\n  a: 1\n- b\n' 'list:\n-a\n'; do
   printf '%b' "$c" >"$F"
   keep "zyaml '$c', install" "$F" "$PLUGIN/install.sh" --yes
   grep -q "$F .*left exactly as it is, no zyaml hooks added" "$T/keep.out" || fail "zyaml '$c', install: not refused with a reason: $(cat "$T/keep.out")"
@@ -976,15 +1001,17 @@ for c in '\xef\xbb\xbfhooks:\n  pre_tool_call:\n    - command: guard\n' '? hooks
 done
 # Accepted, the block appended and the user's bytes kept: comments and blank
 # lines, "---" as the first line, a last line without its newline, quoted
-# keys, a block scalar that holds the word, a value in brackets over lines.
-for c in 'model: x\n' '# c\n\nmodel: x\n  # in\n\nother:\n  - a\n# end\n' '---\nmodel: x\n' '# c\n--- # d\nmodel: x\n' \
+# keys, a block scalar that holds the word, a value in brackets over lines,
+# a list under a key with its items in the first column (as PyYAML and
+# ruamel write one by default).
+for c in 'model: x\ntoolsets:\n- a\n- name: b\n  url: c\n-\n  d: 1\n# c\n\n- e\nother: 1\n' 'list: # c\n- a\n' 'model: x\n' '# c\n\nmodel: x\n  # in\n\nother:\n  - a\n# end\n' '---\nmodel: x\n' '# c\n--- # d\nmodel: x\n' \
   '"model": x\n\x27other\x27 : 1\n' 'notes: |\n  hooks: no\n\n  text\nlist: [a,\n  b]\n_v-1: 2\n'; do
   yaml_to install "$c" "$c$BLOCK"
   yaml_to uninstall "$c$BLOCK" "$c"
 done
 yaml_to install 'model: x' "model: x\n$BLOCK"
 rm -f "$F" "$F".*bak.* "$T/fake/zyamltool"
-ok "zyaml: a hooks key in a form the text test missed, and a document the append would break, are refused byte for byte on both scripts; plain documents (comments, ---, quoted keys, block scalars, no last newline) get the block"
+ok "zyaml: a hooks key in a form the text test missed, and a document the append would break, are refused byte for byte on both scripts; plain documents (comments, ---, quoted keys, block scalars, first-column lists, no last newline) get the block"
 # --- L1: a hooks key of the user's is named, and no second one is suggested -------
 # The refusal says the file has a hooks key of its own and prints our event
 # entries without their "hooks:" line: pasted as a second hooks key they
@@ -1005,6 +1032,23 @@ done
 printf '{model: x}\n' >"$F"
 keep "zyaml, another refusal" "$F" "$PLUGIN/install.sh" --yes
 sed -n '/^To add them by hand/,$p' "$T/keep.out" | grep -qx 'hooks:' || fail "zyaml, a refusal without a hooks key of the user's: the block is not printed whole"
+grep -q "^To add them by hand, put this block into $F, unless it is already there:" "$T/keep.out" || fail "zyaml, a refusal without our block: the advice does not say 'unless it is already there': $(cat "$T/keep.out")"
+# A refused file that already holds our block is never told to add it: a
+# document that is not plain with another "hooks" in it or the block twice,
+# a block cut at the end, a hooks key of the user's next to the block.
+B=$PLUGIN/hooks/zyaml-hooks.yaml
+held() { # held <label>: the installer refuses $F, says the block is there, and does not say to add it
+  keep "zyaml, $1, install" "$F" "$PLUGIN/install.sh" --yes
+  ! grep -q "Added the hooks to $F\|$F already holds the hooks" "$T/keep.out" || fail "zyaml, $1: not refused: $(cat "$T/keep.out")"
+  ! grep -q 'To add them by hand' "$T/keep.out" || fail "zyaml, $1: a file that holds our block is told to add it: $(cat "$T/keep.out")"
+  grep -q "^$F already holds our block: do not add it a second time" "$T/keep.out" || fail "zyaml, $1: not told that the block is there: $(cat "$T/keep.out")"
+}
+{ printf '\xef\xbb\xbfmodel: x\n'; cat "$B"; printf '? hooks\n: {}\n'; } >"$F"; held "not plain, our block and another hooks"
+{ printf '{model: x}\n'; cat "$B" "$B"; } >"$F"; held "not plain, our block twice"
+{ printf 'model: x\n'; cat "$B"; } >"$F"; truncate -s -1 "$F"; held "our block cut at the end"
+{ printf 'hooks:\n  on_tool_call:\n    - command: mine\n'; cat "$B"; } >"$F"
+keep "zyaml, a hooks key of the user's and our block" "$F" "$PLUGIN/install.sh" --yes
+grep -q "^$F also holds our block, as a hooks: key of its own" "$T/keep.out" || fail "zyaml, a hooks key of the user's and our block: the block is not named: $(cat "$T/keep.out")"
 rm -f "$F" "$T/fake/zyamltool"
-ok "zyaml, a hooks key of the user's: named as the reason; the event entries printed without a second hooks: line, with the warning; any other refusal prints the whole block"
+ok "zyaml, a hooks key of the user's: named as the reason; the event entries printed without a second hooks: line, with the warning; any other refusal prints the whole block; a refused file that holds our block is not told to add it"
 echo PASS
