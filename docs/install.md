@@ -74,7 +74,7 @@ omarchy plugin add file://$PWD/omarchy-workspace-dots
 ~/.config/omarchy/plugins/dabu333.workspace-dots/install.sh
 ```
 
-`install.sh` backs up `settings.json` as `<file>.bak.<epoch>` when it changes
+`install.sh` backs up `settings.json` as `<file>.ai-dots.bak.<epoch>` when it changes
 it. It ends with `Installed ai_dots v<version>.` and the paths it
 wrote. What it does, step by step — and what you would do by hand:
 
@@ -193,7 +193,9 @@ differs from what is there it says what it adds and asks first (`--yes`
 answers). A file it cannot read as that agent's hooks file is left byte for
 byte, with a warning (for Claude Code, whose hooks are the plugin's purpose,
 the installer stops there). It writes through a symlink onto the real file,
-mode 600, after a backup `<file>.bak.<epoch>` next to that file; when the
+mode 600, after a backup `<file>.ai-dots.bak.<epoch>` next to that file; of
+those it keeps the newest two and prunes no file of any other name (the
+`<file>.bak.<epoch>` backups of releases up to 1.7.2 are yours to delete). When the
 backup cannot be written, `install.sh` and `uninstall.sh` end with an error
 and leave the file exactly as it is. A hook is ours when it equals one this
 plugin writes (`hooks/<agent>-hooks.json`) or an older release wrote

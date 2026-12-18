@@ -71,7 +71,7 @@ dropping every `enabled` key and every event whose value is `null`. A value
 under `"ai-dots"` that is not ours, or a file that is no JSON object, is left
 exactly as it is, with a warning.
 
-`install.sh` adds the key (mode 600; a backup `<file>.bak.<epoch>` when an
+`install.sh` adds the key (mode 600; a backup `<file>.ai-dots.bak.<epoch>` when an
 existing file changes) and leaves an equal one as it is. `uninstall.sh`
 removes the key, and removes the file after a backup when nothing else is
 left in it. By hand: `jq '{"ai-dots": .}' hooks/antigravity-hooks.json >

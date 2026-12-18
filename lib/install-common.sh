@@ -62,8 +62,9 @@ fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # Back up the file settings.json resolves to, next to it (a symlink into an
 # encrypted drive keeps its backups there), and keep two: this one and the
-# newest before it. Only <target>.bak.<epoch> is ours: a .bak file under
-# another name is the user's.
+# newest before it. Only <target>.ai-dots.bak.<epoch> is ours: any other
+# .bak file is the user's, the <target>.bak.<epoch> of releases up to 1.7.2
+# included.
 # The guard every change to a hooks file passes first: without a whole,
 # private backup under that name this ends the script, before anything is
 # pruned and before the caller touches the original. The copy goes into a
@@ -71,13 +72,26 @@ fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 # complete, so a half-written copy never counts as a backup and a link or
 # folder planted under the backup's name is not written through.
 backup_settings() { # backup_settings <target>
-  local f tmp
-  if ! { tmp=$(mktemp "$1.bak.XXXXXX.tmp") && cp -- "$1" "$tmp" && mv -fT -- "$tmp" "$1.bak.$ts"; }; then
+  local f n tmp newest="" old=()
+  if ! { tmp=$(mktemp "$1.ai-dots.bak.XXXXXX.tmp") && cp -- "$1" "$tmp" && mv -fT -- "$tmp" "$1.ai-dots.bak.$ts"; }; then
     [ -z "$tmp" ] || rm -f -- "$tmp"
     fail "no backup of $1 could be written; the file is left exactly as it is"
   fi
-  for f in "$1".bak.[0-9]*; do if [[ $f =~ \.bak\.[0-9]+$ && $f != "$1.bak.$ts" ]]; then printf '%s\n' "$f"; fi; done |
-    sort -V | head -n -1 | while IFS= read -r f; do rm -f -- "$f"; done
+  # The older ones: plain digits after the name and nothing else (at most
+  # 18, so bash can compare them). All but the newest go.
+  for f in "$1".ai-dots.bak.[0-9]*; do
+    n=${f#"$1".ai-dots.bak.}
+    [[ $n != *[!0-9]* && ${#n} -le 18 && $n != "$ts" ]] || continue
+    if [ -z "$newest" ]; then
+      newest=$f
+    elif ((10#$n > 10#${newest#"$1".ai-dots.bak.})); then
+      old+=("$newest")
+      newest=$f
+    else
+      old+=("$f")
+    fi
+  done
+  [ ${#old[@]} = 0 ] || rm -f -- "${old[@]}"
 }
 # Before v1.4 the backup of settings.json was a plain copy beside the link,
 # outside the encrypted drive. Name such copies beside a linked AGENT_PATH;
@@ -451,7 +465,7 @@ install_agent() {
     return 0
   fi
   if declare -F install_question >/dev/null; then install_question; else ask_generic "$a"; fi
-  if [ -f "$AGENT_TARGET" ] && [ "${REG_SHAPE[$a]}" != file ]; then echo "A backup is written first: $AGENT_TARGET.bak.$ts"; fi
+  if [ -f "$AGENT_TARGET" ] && [ "${REG_SHAPE[$a]}" != file ]; then echo "A backup is written first: $AGENT_TARGET.ai-dots.bak.$ts"; fi
   if [ "$assume_yes" = 1 ]; then
     echo "Adding the hooks (--yes)."
     answer=y
@@ -470,7 +484,7 @@ install_agent() {
   mkdir -p "$(dirname "$AGENT_TARGET")" || fail "could not make the folder of $AGENT_PATH"
   if [ -f "$AGENT_TARGET" ] && [ "${REG_SHAPE[$a]}" != file ]; then
     backup_settings "$AGENT_TARGET"
-    say "backup: $AGENT_TARGET.bak.$ts"
+    say "backup: $AGENT_TARGET.ai-dots.bak.$ts"
   fi
   write_target "$plan"
   AGENT_STATE[$a]=added
@@ -509,7 +523,7 @@ uninstall_agent() {
     return 0
   fi
   backup_settings "$AGENT_TARGET"
-  say "backup: $AGENT_TARGET.bak.$ts"
+  say "backup: $AGENT_TARGET.ai-dots.bak.$ts"
   if [ "${REG_FLAGS[$a]}" = rm-empty ] && { [ ! -s "$plan" ] || [ "$(jq -c . "$plan" 2>/dev/null)" = '{}' ]; }; then
     rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
     say "$AGENT_PATH held nothing else; removed"

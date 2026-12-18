@@ -81,7 +81,7 @@ The installer appends one group of ours to the end of each event's list,
 only where that exact group is not there yet, and takes out entries of ours
 elsewhere (ours: a command equal to one in `hooks/codex-hooks.json`); your
 own hooks, a wrapper of the helper included, keep their places and their text. The file gets mode
-600, and a backup `<file>.bak.<epoch>` when an existing file changes.
+600, and a backup `<file>.ai-dots.bak.<epoch>` when an existing file changes.
 For this file and for `settings.json` alike, the backup comes first: when it
 cannot be written, `install.sh` and `uninstall.sh` end with an error and
 leave the file exactly as it is.

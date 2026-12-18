@@ -2,7 +2,7 @@
 # ai_dots — installer. Idempotent; safe to re-run.
 # Asks before it changes an agent's hooks file (--yes answers yes; "no" leaves
 # the file alone and installs the rest). A hooks file is backed up as
-# <file>.bak.<epoch> next to the file it resolves to, only when the merge
+# <file>.ai-dots.bak.<epoch> next to the file it resolves to, only when the merge
 # changes it; the newest two are kept.
 set -euo pipefail
 
