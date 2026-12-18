@@ -103,6 +103,16 @@ call, and `post_tool_call` tells the dot what it needs.
   source and its documentation.
 - `pre_llm_call`'s payload holds the conversation so far: the helper reads
   it once per turn, and keeps nothing of it but the fields named above.
+  A payload above 64 KB reaches jq through a bash here-string, which bash
+  stages in a temp file in `$TMPDIR` (default `/tmp`, mode 400) that it
+  unlinks at once: for that moment the conversation lies on disk, readable
+  only by you.
+- The helper creates its state folder (`~/.local/state/omarchy`) before it
+  sets `umask 077`, so the folder gets your usual mode (755 under umask
+  022), and its lock is a `flock` on that folder: another user could hold
+  the lock and stall every hook for 5 s (the change dropped and logged)
+  only if your home lets other users in (a new home is 700 on Omarchy:
+  `HOME_MODE 0700` in `/etc/login.defs`).
 - Profiles: only the default profile (`~/.hermes`) is wired.
 
 ## When Hermes rewrites `config.yaml`
