@@ -147,5 +147,11 @@ else: no allowlist entry and no switch that skips the question. A change to
 a command string would make every user allow that hook again, so
 `tests/hermes.sh` holds the nine pairs and fails when one moves.
 
+`uninstall.sh` takes the block out and leaves your answers in Hermes's
+allowlist. It prints one `hermes hooks revoke '<command>'` line for each of
+the four distinct command strings (`revoke` takes one exact command string
+and drops its entries for every event, `hermes_cli/subcommands/hooks.py`);
+it runs none of them.
+
 Hermes reads its hooks at start: a session that was running before the
 install shows no dot until Hermes is started again.

@@ -217,8 +217,7 @@ cp "$W/home/.hermes/config.yaml" "$W/config.before"
   # shellcheck source=../lib/install-common.sh
   . "$REPO/lib/install-common.sh"
   # shellcheck disable=SC2034 # read by install_agent
-  assume_yes=1 helper=$REPO/bin/omarchy-agent-alert
-  PATH=$W/bin:$PATH install_agent hermes
+  assume_yes=1 helper=$REPO/bin/omarchy-agent-alert PATH=$W/bin:$PATH install_agent hermes
   echo "state: ${AGENT_STATE[hermes]}"
 ) >"$W/agent.out" 2>&1 </dev/null
 if ! grep -q 'already holds the hooks; left as it is' "$W/agent.out" || grep -q 'Add the hooks\|Adding the hooks' "$W/agent.out" ||
@@ -226,9 +225,24 @@ if ! grep -q 'already holds the hooks; left as it is' "$W/agent.out" || grep -q 
   fail "install_agent over a rewritten block: $(cat "$W/agent.out")"
 fi
 cmp -s "$W/config.before" "$W/home/.hermes/config.yaml" || fail "install_agent over a rewritten block changed config.yaml"
+# The uninstaller takes the block out and prints (only prints) one
+# `hermes hooks revoke '<command>'` per distinct command of the wiring: the
+# answers stay in Hermes's allowlist until revoked (hermes_cli/subcommands/
+# hooks.py, revoke: one exact command string, every event of it).
+{ printf 'model:\n  default: m\n'; cat "$BLOCK"; } >"$W/home/.hermes/config.yaml"
+(
+  here=$REPO HOME=$W/home TMPDIR=$W/tmp
+  # shellcheck source=../lib/install-common.sh
+  . "$REPO/lib/install-common.sh"
+  uninstall_agent hermes
+) >"$W/agent.out" 2>&1 </dev/null
+printf 'model:\n  default: m\n' | cmp -s - "$W/home/.hermes/config.yaml" || fail "uninstall_agent: the block is not taken out: $(cat "$W/home/.hermes/config.yaml")"
+want=$(entries | cut -d' ' -f2- | sort -u | sed "s/.*/  hermes hooks revoke '&'/")
+[ "$(grep -c "hermes hooks revoke" "$W/agent.out")" = 4 ] && [ "$(grep "hermes hooks revoke" "$W/agent.out" | sort)" = "$want" ] ||
+  fail "uninstall_agent: the revoke lines are not one per distinct command: $(cat "$W/agent.out")"
 left=("$W/tmp"/*)
 [ ! -e "${left[0]}" ] || fail "a plan left its folder behind: ${left[*]##*/}"
-ok "the block as Hermes's own writers lay it out ($nr layouts) is the current one: install leaves the file as it is (no question, state present), uninstall takes the block out, the user's lines stay"
+ok "the block as Hermes's own writers lay it out ($nr layouts) is the current one: install leaves the file as it is (no question, state present), uninstall takes the block out, the user's lines stay, and names the four commands to revoke"
 
 # --- 2. the recorded traces -------------------------------------------------------
 nf=0

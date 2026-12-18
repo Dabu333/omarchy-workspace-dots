@@ -127,7 +127,7 @@ its tests.
    declarations of the contract.
 3. `lib/agents/<name>.install.sh`: `LABEL`, `DECIDING`, `DECIDING_NEEDED`
    and, when needed, `install_check`, `install_question`, `install_note`,
-   `install_declined`.
+   `install_declined`, `uninstall_note`.
 4. The wiring: `hooks/<name>-hooks.json` (shapes `events`,
    `events-inplace`, `key`), `hooks/<name>-hooks.yaml` (`yaml`) or
    `hooks/<name>/<file>` (`file`); every command calls

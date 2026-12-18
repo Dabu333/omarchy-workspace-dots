@@ -125,11 +125,11 @@ trap 'rm -rf -- "$plan_dir"' EXIT
 
 # load_agent <agent>: the agent's install file (LABEL, DECIDING,
 # DECIDING_NEEDED and the optional LEGACY_BACKUPS, install_check,
-# install_question, install_note, install_declined), AGENT_PATH /
+# install_question, install_note, install_declined, uninstall_note), AGENT_PATH /
 # AGENT_TARGET and WIRING.
 # Every name it may set is reset first: nothing carries over between agents.
 load_agent() {
-  unset -f install_check install_question install_note install_declined
+  unset -f install_check install_question install_note install_declined uninstall_note
   LABEL=$1
   LEGACY_BACKUPS=""
   DECIDING=()
@@ -534,7 +534,9 @@ install_agent() {
 # A file that held nothing but ours is removed (after that backup) when the
 # row's flags say rm-empty; a file of the file shape, ours, is removed. As
 # for install_agent, a file is replaced or removed only while it is still
-# the one planned from: three tries, then it is left.
+# the one planned from: three tries, then it is left. Once ours are out, the
+# agent's uninstall_note, if it has one, says what is left to do by hand.
+removed_note() { if declare -F uninstall_note >/dev/null; then uninstall_note; fi; }
 uninstall_agent() {
   local a=$1 plan=$plan_dir/plan
   load_agent "$a"
@@ -556,6 +558,7 @@ uninstall_agent() {
       unchanged || continue
       rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
       say "$AGENT_PATH was ours; removed"
+      removed_note
       return 0
     fi
     if same_file "$a" "$plan"; then
@@ -569,9 +572,13 @@ uninstall_agent() {
       unchanged || continue
       rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
       say "$AGENT_PATH held nothing else; removed"
+      removed_note
       return 0
     fi
-    write_target "$plan" && return 0
+    if write_target "$plan"; then
+      removed_note
+      return 0
+    fi
   done
   warn "$AGENT_PATH changed while our hooks were being taken out, three times; left as it is. Run uninstall.sh again once nothing else writes it"
 }
