@@ -244,8 +244,9 @@ want=$(entries | cut -d' ' -f2- | sort -u | sed "s/.*/  hermes hooks revoke '&'/
 # mark, a merge key, a "..." line) that already holds our block, pasted by
 # hand or rewritten by Hermes, holds the hooks: nothing to write. Unless
 # anything else in it says "hooks" (a key of the user's that the plain test
-# cannot see in such a document): then it stays refused, as before.
-for doc in '\357\273\277model: x\n' 'base: &b\n  a: 1\nmodel:\n  <<: *b\n<<: *b\n' 'model: x\n...\n'; do
+# cannot see in such a document): then it stays refused, as before. Hermes's
+# own key hooks_auto_accept is no hooks key.
+for doc in '\357\273\277hooks_auto_accept: false\n' '\357\273\277model: x\n' 'base: &b\n  a: 1\nmodel:\n  <<: *b\n<<: *b\n' 'model: x\n...\n'; do
   for b in "$BLOCK" "$WSDOTS_TESTS_DIR/fixtures/hermes/rewritten-pyyaml.yaml"; do
     { printf %b "$doc"; cat "$b"; } >"$W/odd"
     plan install <"$W/odd" >"$W/out" 2>"$W/err" || fail "a document that is not plain, with our block ($(basename "$b")) after '$doc': refused"
@@ -255,9 +256,14 @@ for doc in '\357\273\277model: x\n' 'base: &b\n  a: 1\nmodel:\n  <<: *b\n<<: *b\
   done
 done
 printf 'model: x\n...\n' | plan install >/dev/null 2>&1 && fail "a document that is not plain, without our block: not refused"
+# Hermes's default toolsets list, as its two writers that set a list flush
+# with its key save it: a plain document, the block is appended.
+printf 'hooks_auto_accept: false\ntoolsets:\n- hermes-cli\ndisplay:\n  skin: x\n' >"$W/flush"
+plan install <"$W/flush" >"$W/out" 2>"$W/err" || fail "a config with its toolsets list in the first column: refused"
+cat "$W/flush" "$BLOCK" | cmp -s - "$W/out" || fail "a config with its toolsets list in the first column: the block is not appended: $(cat "$W/out")"
 left=("$W/tmp"/*)
 [ ! -e "${left[0]}" ] || fail "a plan left its folder behind: ${left[*]##*/}"
-ok "the block as Hermes's own writers lay it out ($nr layouts) is the current one: install leaves the file as it is (no question, state present), uninstall takes the block out, the user's lines stay, and names the four commands to revoke; a document that is not plain but holds the block (and no other hooks) holds the hooks"
+ok "the block as Hermes's own writers lay it out ($nr layouts) is the current one: install leaves the file as it is (no question, state present), uninstall takes the block out, the user's lines stay, and names the four commands to revoke; a document that is not plain but holds the block (and no other hooks) holds the hooks; a toolsets list in the first column gets the block"
 
 # --- 2. the recorded traces -------------------------------------------------------
 nf=0

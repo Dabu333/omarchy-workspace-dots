@@ -73,13 +73,17 @@ call, and `post_tool_call` tells the dot what it needs.
 ## Limits
 
 - The installer appends the block only to a `config.yaml` it can read as
-  plain top-level `key:` lines in the first column; a file with a `hooks:`
-  key of your own, a byte order mark, a merge key, an indented or `{…}`
-  top level, `...` or a second `---` is left as it is, and the installer
-  prints what to add by hand: next to your own `hooks:` key, the event
-  entries go under that key, never as a second `hooks:` key. Such a file
-  that already holds our block (in any of the layouts below) and says
-  `hooks` nowhere else is reported as holding the hooks, and left as it is.
+  plain top-level `key:` lines in the first column (a list under such a
+  key may have its `- ` items in the first column too); a file with a
+  `hooks:` key of your own, a byte order mark, a merge key, an indented or
+  `{…}` top level, `...` or a second `---` is left as it is, and the
+  installer prints what to add by hand: next to your own `hooks:` key, the
+  event entries go under that key, never as a second `hooks:` key. Such a
+  file that already holds our block (in any of the layouts below) and says
+  `hooks` nowhere else (`hooks_auto_accept` does not count) is reported as
+  holding the hooks, and left as it is. A file the installer leaves as it
+  is and that already holds our block is told so, never to add the block a
+  second time.
   A `config.yaml` that is exactly `{}` is one of those files: replace the
   `{}` with the block by hand (the installer does not rewrite text of
   yours to make room for it).
