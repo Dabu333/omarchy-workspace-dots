@@ -1,29 +1,49 @@
 # ai_dots
 
-![Drawing of a bar with five pills and a legend: 1 white dot, working; 2 yellow dot, needs you; 3 green dot, finished; 4 red dot, failed; 5 no dot, no session. White and yellow pulse; green and red stay until you have seen the workspace.](assets/readme/states.png)
+**Stop cycling through workspaces to check.** Start your AI coding agents on
+several workspaces and stay on the one in front of you: each workspace
+number in the Omarchy bar carries a dot that tells you what its agent is
+doing.
+
+![Animation of the ai_dots card: in the bar and on a glass plate the workspace numbers 1 to 4 carry a white, a yellow, a green and a red dot; white pulses slowly, yellow twice as fast. A spotlight moves through the states in turn: waiting, done, failed, working. The dot on the i of the ai_dots lettering takes that state's colour, its number, dot and word are lit, the other three dimmed.](assets/readme/card.gif)
 
 ## Why ai_dots
 
-- **Know where you are needed.** A yellow dot means a Claude Code or Codex
-  session is blocked on your answer. You see it on the workspace number, from any
-  workspace.
-- **Multitask without checking.** Start work on several workspaces and stay
-  on the one in front of you. White is still working, green is finished, red
-  has failed.
+- **Know where you are needed.** A yellow dot means an agent is blocked on
+  your answer. You see it on the workspace number, from any workspace.
+- **Multitask without checking.** White is still working, green is
+  finished, red has failed.
 - **Hear it too.** A sound plays when a session finishes, fails or needs you.
 - **Dots that stay right.** Move a terminal to another workspace and its dot
   moves with it. Works across several monitors.
-- **Claude Code and Codex, side by side.** Sessions of both show in the same
-  pills, with the same colours.
+- **Five agents, one bar.** Claude Code, Codex, Hermes, Antigravity and Grok
+  Build show in the same pills, with the same colours; terminals running
+  herdr work too (each agent: [docs/agents/](docs/agents/)).
 - **Fits your desktop.** The dots take your theme's colours, and
   `uninstall.sh` removes what `install.sh` added.
 
-For Claude Code, Codex, Hermes, Antigravity and Grok Build users on Omarchy
-(the coding agents it knows: [docs/agents/](docs/agents/)).
+![Simulated screen recording of an Omarchy desktop with five workspaces: 1 Claude Code, 2 Codex, 3 Hermes, 4 Grok Build, 5 herdr with a Codex and a Claude Code pane. A magnified view of the bar shows each workspace number with its dot, all white: working. Workspace 2 turns yellow, Codex needs you; the user clicks 2, approves the command, and the dot turns white. Workspace 3 turns green, Hermes is done; the user reads the result and starts the next task, white again. Workspace 5 turns red, Claude Code's turn failed; the user retries. Workspace 4 is still white, still working. Closing card: Stay where you are. The bar tells you who needs you.](assets/readme/demo.gif)
+
+## Quick start
+
+In a terminal inside your Omarchy session:
+
+```bash
+omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots
+~/.config/omarchy/plugins/dabu333.workspace-dots/install.sh
+```
+
+The first command adds the plugin, the second connects your agents. It asks
+before it changes each agent's settings. Details: [Install](#install).
+
+## The dots
+
+![Drawing of a bar with five pills and a legend: 1 white dot, working; 2 yellow dot, needs you; 3 green dot, finished; 4 red dot, failed; 5 no dot, no session. White and yellow pulse; green and red stay until you have seen the workspace.](assets/readme/states.png)
 
 Workspace pills in the Omarchy bar carry a status light for the
 coding-agent sessions on that workspace — top-left of the pill, visible on the focused
-workspace too.
+workspace too. The table shows Claude Code's sessions; the other agents
+follow below it.
 
 | Dot | Meaning | Colour | Pulse | Goes away when |
 |---|---|---|---|---|
@@ -37,7 +57,7 @@ white. For yellow, green and red the workspace number takes the same colour;
 a merely running session leaves the number alone. Green, red and yellow also
 play a sound (see Sound).
 
-The table describes Claude Code. A Codex session shows white, yellow and
+A Codex session shows white, yellow and
 green in the same way, by Codex's own events
 ([docs/agents/codex.md](docs/agents/codex.md)); it never shows red, because
 Codex reports no failed turn (see Known limits). A Hermes session shows all
@@ -49,7 +69,6 @@ white, yellow and green
 
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
-![Animation of the ai_dots card: in the bar and on a glass plate the workspace numbers 1 to 4 carry a white, a yellow, a green and a red dot; white pulses slowly, yellow twice as fast. A spotlight moves through the states in turn: waiting, done, failed, working. The dot on the i of the ai_dots lettering takes that state's colour, its number, dot and word are lit, the other three dimmed.](assets/readme/card.gif)
 
 v1.8.0 adds Hermes, Antigravity and Grok Build: their sessions get dots in the same pills (checked with **Hermes Agent v0.21.1**, **Antigravity CLI 1.5.32** and **Grok Build 2.0.21**). Claude Code's and Codex's hooks are unchanged; backups are now named `<file>.ai-dots.bak.<epoch>`.
 v1.7.2 made that backup a hard rule: when it cannot be written, `install.sh` and `uninstall.sh` stop and leave your `settings.json` and Codex's `hooks.json` exactly as they are; the dots and the hooks are unchanged.
@@ -67,7 +86,7 @@ each version, and what the older ones were verified on:
 
 ## Several sessions
 
-Each session, Claude Code's or Codex's, has its own record, keyed by agent
+Each agent session has its own record, keyed by agent
 and session id, and each record holds the **window address(es)** of the terminal the session runs in.
 The bar maps those addresses to workspaces live:
 

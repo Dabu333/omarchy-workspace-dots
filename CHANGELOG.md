@@ -39,6 +39,10 @@
   `AGENT_ALERT_PLAYER`.
   Claude Code's and Codex's hooks are unchanged, so neither asks for a new
   review.
+  The README opens with what the plugin does for you and a two-command
+  quick start; the marketplace card is now an animation (`preview.gif`,
+  rendered with `preview.png` and `assets/readme/card.gif` by
+  `assets/preview/render.sh`) and lists the five agents.
 - **v1.7.2**: fourth round of the marketplace review. The backup
   that comes before every change to Claude Code's `settings.json` or Codex's
   `hooks.json` could fail without stopping the script: a failed copy was
