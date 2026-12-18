@@ -77,13 +77,20 @@ case "\$1 \$2" in
 esac
 FAKE
 chmod +x "$T"/fake/*
-# No Codex until the Codex part at the end: a codex on this machine's PATH
-# would add a second question to every run above it.
+# No other agent until its part at the end: an agent of the registry found
+# on this machine's PATH (codex, say) would add a question to every run
+# above it. A PATH folder that holds one of the registry's detect programs
+# is replaced by one of links to all else in it.
 unset CODEX_HOME
-# A PATH folder that holds codex is replaced by one of links to all else in it.
+DETECT=$(. "$REPO/lib/registry.sh"; registry_rows "$REPO/lib/agents/registry"
+  for a in "${AGENTS[@]}"; do [ "${REG_DETECT[$a]}" = - ] || tr ',' '\n' <<<"${REG_DETECT[$a]}"; done)
 PATH=$(n=0; tr ':' '\n' <<<"$PATH" | while IFS= read -r d; do
-  if [ -x "$d/codex" ]; then
-    n=$((n + 1)); mkdir "$T/path$n"; cp -s "$d"/* "$T/path$n/" 2>/dev/null; rm -f "$T/path$n/codex"; d="$T/path$n"
+  hit=""
+  for p in $DETECT; do [ ! -x "$d/$p" ] || hit=1; done
+  if [ -n "$hit" ]; then
+    n=$((n + 1)); mkdir "$T/path$n"; cp -s "$d"/* "$T/path$n/" 2>/dev/null
+    for p in $DETECT; do rm -f "$T/path$n/$p"; done
+    d="$T/path$n"
   fi
   printf '%s\n' "$d"
 done | paste -sd:)
@@ -559,4 +566,154 @@ cp "$T/cx.wrap" "$CX"
 no_backup "install, a Codex hooks.json" "$CX" "$PLUGIN/install.sh" --yes
 ok "no backup, no change: installer and uninstaller stop with an error, settings.json and Codex's hooks.json byte-identical (held only ours, held more), older backups and nothing else next to them"
 
+
+# --- the other shapes, on scratch rows -------------------------------------------
+# Three agents of this test's own, appended to the plugin copy's registry,
+# one per shape that Claude Code and Codex do not use: key (one top-level
+# "ai-dots" key in a JSON file, rm-empty), yaml (a verbatim block) and file
+# (a file of our own, its home named by ZFILE_HOME when that is set). Each
+# has a wiring, a retired form and a detect program that is not on PATH
+# until its cases start. Per shape: no detect program, nothing touched;
+# created, mode 600; a second run byte-identical; foreign content kept in
+# place; a retired form replaced; files this cannot read byte-identical on
+# both scripts; n and y; a failing backup stops both scripts with the file
+# byte-identical; a symlinked target is written through; the uninstaller
+# takes exactly ours out.
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install before the shapes failed"   # Claude Code's and Codex's hooks in place: no question of theirs below
+# shellcheck disable=SC2088 # the hook text holds a literal ~
+CMD="~/.config/omarchy/plugins/$ID/bin/omarchy-agent-alert"
+cat >>"$PLUGIN/lib/agents/registry" <<'ROWS'
+zkey   key   zkeytool   zkey   ~/.zkey   -           hooks.json          rm-empty
+zyaml  yaml  zyamltool  zyaml  ~/.zyaml  -           config.yaml         -
+zfile  file  zfiletool  zfile  ~/.zfile  ZFILE_HOME  hooks/ai-dots.json  -
+ROWS
+for z in zkey zyaml zfile; do echo "LABEL=$z" >"$PLUGIN/lib/agents/$z.install.sh"; done
+jq -n --arg c "$CMD" '{PreToolUse: [{matcher: "*", hooks: [{type: "command", command: ($c + " --agent zkey running"), timeout: 10}]}],
+  Stop: [{type: "command", command: ($c + " --agent zkey done"), timeout: 10}]}' >"$PLUGIN/hooks/zkey-hooks.json"
+printf 'hooks:\n  on_session_start:\n    - command: "%s --agent zyaml running"\n      timeout: 10\n' "$CMD" >"$PLUGIN/hooks/zyaml-hooks.yaml"
+mkdir -p "$PLUGIN/hooks/zfile/hooks"
+jq -n --arg c "$CMD" '{hooks: {Stop: [{hooks: [{type: "command", command: ($c + " --agent zfile done"), timeout: 10}]}]}}' >"$PLUGIN/hooks/zfile/hooks/ai-dots.json"
+OLD_ZFILE='{"old": true}'
+jq --arg y $'hooks:\n  old_block: 1\n' --arg f "$(printf '%s\n' "$OLD_ZFILE" | sha256sum | cut -d' ' -f1)" \
+  '. + {zkey: [{Stop: [{type: "command", command: "old zkey", timeout: 10}]}], zyaml: [$y], zfile: [$f]}' \
+  "$PLUGIN/hooks/retired-commands.json" >"$T/retired" && cp "$T/retired" "$PLUGIN/hooks/retired-commands.json"
+zpath() { case $1 in zkey) echo "$HOME/.zkey/hooks.json" ;; zyaml) echo "$HOME/.zyaml/config.yaml" ;; zfile) echo "$HOME/.zfile/hooks/ai-dots.json" ;; esac; }
+zwiring() { case $1 in zyaml) echo "$PLUGIN/hooks/zyaml-hooks.yaml" ;; zfile) echo "$PLUGIN/hooks/zfile/hooks/ai-dots.json" ;; *) echo "$PLUGIN/hooks/$1-hooks.json" ;; esac; }
+holds_ours() { # holds_ours <z> <file>
+  case $1 in
+  zkey) jq -e --slurpfile w "$(zwiring zkey)" '.["ai-dots"] == $w[0]' "$2" >/dev/null 2>&1 ;;
+  zyaml) [[ $(cat "$2" 2>/dev/null) == *"$(cat "$(zwiring zyaml)")"* ]] ;;
+  zfile) cmp -s "$2" "$(zwiring zfile)" ;;
+  esac
+}
+# foreign content, and what of it must survive an install and an uninstall
+foreign() { case $1 in zkey) echo '{"mine": {"Stop": [{"type": "command", "command": "notify-send mine"}]}}' ;; zyaml) printf 'model: x\nproviders:\n  a: 1\n' ;; esac; }
+kept() { case $1 in zkey) jq -c '.mine' "$2" ;; zyaml) head -3 "$2" ;; esac; }
+# files the installer cannot take as the agent's, one per line (\n for newlines)
+bad_ones() {
+  case $1 in
+  zkey) printf '%s\n' '[]' 'not json' '{"ai-dots": {"Stop": [{"command": "a hook of the user'"'"'s"}]}}' ;;
+  zyaml) printf '%s\n' 'hooks:\n  on_tool_call:\n    - command: mine\n' 'model: x\n"hooks" : []\n' 'caf\xe9: 1\n' ;;
+  zfile) printf '%s\n' '{"mine": true}\n' ;;
+  esac
+}
+for z in zkey zyaml zfile; do
+  f=$(zpath "$z")
+  # no detect program: nothing touched
+  "$PLUGIN/install.sh" --yes >"$T/$z.0.out" 2>&1 || fail "$z, not detected: install.sh failed: $(cat "$T/$z.0.out")"
+  [ ! -e "$HOME/.$z" ] || fail "$z, not detected: the installer made $HOME/.$z"
+  printf '#!/bin/sh\n' >"$T/fake/${z}tool"; chmod +x "$T/fake/${z}tool"
+  # created
+  "$PLUGIN/install.sh" --yes >"$T/$z.1.out" 2>&1 || fail "$z, created: install.sh failed: $(cat "$T/$z.1.out")"
+  { holds_ours "$z" "$f" && [ "$(stat -c %a "$f")" = 600 ]; } || fail "$z, created: $(cat "$f" 2>&1)"
+  [ "$z" != zyaml ] || cmp -s "$f" "$(zwiring zyaml)" || fail "zyaml, created: the file is not the block alone: $(cat "$f")"
+  cp "$f" "$T/$z.first"
+  "$PLUGIN/install.sh" --yes >"$T/$z.2.out" 2>&1 || fail "$z, second run failed"
+  { cmp -s "$f" "$T/$z.first" && grep -q "$f already holds the hooks" "$T/$z.2.out"; } || fail "$z, second run: changed, or not reported as there: $(cat "$T/$z.2.out")"
+  # the uninstaller: ours go (rm-empty for zkey, zfile's own file)
+  "$PLUGIN/uninstall.sh" >"$T/$z.un.out" 2>&1 || fail "$z, uninstall failed: $(cat "$T/$z.un.out")"
+  case $z in zyaml) [ ! -s "$f" ] || fail "zyaml, uninstall: left $(cat "$f")" ;; *) [ ! -e "$f" ] || fail "$z, uninstall: left $(cat "$f")" ;; esac
+  rm -f "$f" "$f".bak.*
+  # foreign content kept in place (zfile: a foreign file of that name is refused)
+  if [ "$z" != zfile ]; then
+    printf '%b\n' "$(foreign "$z")" >"$f"; want=$(kept "$z" "$f"); cp "$f" "$T/$z.foreign"
+    "$PLUGIN/install.sh" --yes >"$T/$z.3.out" 2>&1 || fail "$z, foreign: install.sh failed"
+    { holds_ours "$z" "$f" && [ "$(kept "$z" "$f")" = "$want" ]; } || fail "$z, foreign: $(cat "$f")"
+    [ "$z" != zkey ] || [ "$(jq -c 'keys_unsorted' "$f")" = '["mine","ai-dots"]' ] || fail "zkey, foreign: key order $(jq -c keys_unsorted "$f")"
+    ls "$f".bak.* >/dev/null 2>&1 || fail "$z, foreign: no backup"
+    "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "$z, foreign: uninstall failed"
+    { ! holds_ours "$z" "$f" && [ "$(kept "$z" "$f")" = "$want" ]; } || fail "$z, foreign, uninstall: $(cat "$f")"
+    [ "$z" != zyaml ] || cmp -s "$f" "$T/zyaml.foreign" || fail "zyaml, foreign, uninstall: not the user's file again: $(cat "$f")"
+    rm -f "$f" "$f".bak.*
+  fi
+  # a retired form is replaced, and is ours to remove
+  case $z in
+  zkey) jq -n '{"ai-dots": {Stop: [{type: "command", command: "old zkey", timeout: 10}]}}' >"$f" ;;
+  zyaml) printf 'model: x\nhooks:\n  old_block: 1\n' >"$f" ;;
+  zfile) printf '%s\n' "$OLD_ZFILE" >"$f" ;;
+  esac
+  "$PLUGIN/install.sh" --yes >"$T/$z.4.out" 2>&1 || fail "$z, retired: install.sh failed"
+  holds_ours "$z" "$f" || fail "$z, retired form: not replaced: $(cat "$f")"
+  [ "$z" != zyaml ] || ! grep -q old_block "$f" || fail "zyaml, retired block still there: $(cat "$f")"
+  "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "$z, retired: uninstall failed"
+  rm -f "$f" "$f".bak.*
+  # files it cannot take: byte-identical on both scripts
+  while IFS= read -r bad; do
+    printf '%b' "$bad" >"$f"; cp "$f" "$T/$z.bad"
+    "$PLUGIN/install.sh" --yes >"$T/$z.bad.out" 2>&1 || fail "$z: install.sh failed over '$bad'"
+    { cmp -s "$f" "$T/$z.bad" && grep -q 'left exactly as it is' "$T/$z.bad.out"; } || fail "$z: install over '$bad': $(cat "$f") / $(cat "$T/$z.bad.out")"
+    [ "$z" != zyaml ] || grep -qF "$(sed -n 2p "$(zwiring zyaml)")" "$T/$z.bad.out" || fail "zyaml: the refusal over '$bad' does not print the block to paste"
+    "$PLUGIN/uninstall.sh" >"$T/$z.bad.out" 2>&1 || fail "$z: uninstall.sh failed over '$bad'"
+    cmp -s "$f" "$T/$z.bad" || fail "$z: uninstall changed '$bad': $(cat "$f")"
+  done < <(bad_ones "$z")
+  rm -f "$f" "$f".bak.*
+  # n and y; Claude Code's and Codex's hooks in place first, so the one question is this agent's
+  rm -f "$T/fake/${z}tool"; "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "$z: re-install of the others failed"
+  printf '#!/bin/sh\n' >"$T/fake/${z}tool"; chmod +x "$T/fake/${z}tool"
+  printf 'n\n' | timeout 60 script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/$z.n.out" 2>&1 || fail "$z, n: install.sh failed"
+  { grep -q 'Add the hooks? \[y/N\]' "$T/$z.n.out" && [ ! -e "$f" ]; } || fail "$z, n: asked? created? $(cat "$T/$z.n.out")"
+  printf 'y\n' | timeout 60 script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/$z.y.out" 2>&1 || fail "$z, y: install.sh failed"
+  holds_ours "$z" "$f" || fail "$z, y: $(cat "$T/$z.y.out")"
+  # a symlinked target is written through, the link stays (zfile: a link to
+  # no file yet, as a foreign file there would be refused)
+  "$PLUGIN/uninstall.sh" >/dev/null 2>&1; rm -f "$f" "$f".bak.*
+  mkdir -p "$T/drive/$z"; [ "$z" = zfile ] || printf '%b\n' "$(foreign "$z")" >"$T/drive/$z/target"; ln -s "$T/drive/$z/target" "$f"
+  "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "$z, symlink: install.sh failed"
+  { [ -L "$f" ] && holds_ours "$z" "$T/drive/$z/target"; } || fail "$z, symlink: $(ls -l "$f") $(cat "$T/drive/$z/target")"
+  # a failing backup stops both scripts, the file byte-identical (zfile makes no backup)
+  if [ "$z" != zfile ]; then
+    cat >"$T/nocp/cp" <<FAKE
+#!/bin/bash
+for a in "\$@"; do case \${a##*/} in target) echo "cp: cannot copy \$a (test)" >&2; exit 1 ;; esac; done
+exec '$(command -v cp)' "\$@"
+FAKE
+    no_backup "$z, uninstall" "$f" "$PLUGIN/uninstall.sh"
+    "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "$z: uninstall failed"
+    no_backup "$z, install" "$f" "$PLUGIN/install.sh" --yes
+  fi
+  "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "$z: last uninstall failed"
+  rm -f "$f" "$T/drive/$z/target"* "$T/fake/${z}tool"
+  case $z in
+  zfile) ok "zfile (file shape): not detected, untouched; created mode 600; second run byte-identical; ours removed; retired replaced; a foreign file of that name byte-identical on both scripts; n/y; written through a symlink" ;;
+  *) ok "$z (${z#z} shape): not detected, untouched; created mode 600; second run byte-identical; ours removed; foreign content kept in place; retired replaced; unreadable byte-identical on both scripts; n/y; written through a symlink; no backup, no change" ;;
+  esac
+done
+# zkey: a value the agent's own UI rewrote ("enabled" dropped or set, an event null) is still ours
+printf '#!/bin/sh\n' >"$T/fake/zkeytool"; chmod +x "$T/fake/zkeytool"
+f=$(zpath zkey)
+jq --slurpfile w "$(zwiring zkey)" -n '{"ai-dots": ($w[0] + {enabled: false, SessionStart: null} | .Stop[0].enabled = true)}' >"$f"; cp "$f" "$T/zkey.ui"
+"$PLUGIN/install.sh" --yes >"$T/zkey.ui.out" 2>&1 || fail "zkey, rewritten by its UI: install failed"
+{ cmp -s "$f" "$T/zkey.ui" && grep -q 'already holds' "$T/zkey.ui.out"; } || fail "zkey, rewritten by its UI: changed by the installer: $(cat "$f")"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "zkey, rewritten by its UI: uninstall failed"
+[ ! -e "$f" ] || fail "zkey, rewritten by its UI: not removed: $(cat "$f")"
+rm -f "$f".bak.* "$T/fake/zkeytool"
+ok "zkey: a value its UI rewrote (enabled, a null event) is ours: left by the installer, removed by the uninstaller"
+# zfile: ZFILE_HOME names its home
+printf '#!/bin/sh\n' >"$T/fake/zfiletool"; chmod +x "$T/fake/zfiletool"
+ZFILE_HOME="$T/zfhome" "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "zfile with ZFILE_HOME: install failed"
+{ holds_ours zfile "$T/zfhome/hooks/ai-dots.json" && [ ! -e "$(zpath zfile)" ]; } || fail "zfile: ZFILE_HOME not honoured"
+ZFILE_HOME="$T/zfhome" "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "zfile with ZFILE_HOME: uninstall failed"
+[ ! -e "$T/zfhome/hooks/ai-dots.json" ] || fail "zfile: the uninstaller left \$ZFILE_HOME/hooks/ai-dots.json"
+rm -f "$T/fake/zfiletool"
+ok "zfile: the row's env variable names the home for installer and uninstaller"
 echo PASS
