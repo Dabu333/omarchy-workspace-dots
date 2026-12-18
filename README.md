@@ -22,6 +22,8 @@ doing.
 - **Fits your desktop.** The dots take your theme's colours, and
   `uninstall.sh` removes what `install.sh` added.
 
+![Simulated screen recording of an Omarchy desktop with five workspaces: 1 Claude Code, 2 Codex, 3 Hermes, 4 Grok Build, 5 herdr with a Codex and a Claude Code pane. A magnified view of the bar shows each workspace number with its dot, all white: working. Workspace 2 turns yellow, Codex needs you; the user clicks 2, approves the command, and the dot turns white. Workspace 3 turns green, Hermes is done; the user reads the result and starts the next task, white again. Workspace 5 turns red, Claude Code's turn failed; the user retries. Workspace 4 is still white, still working. Closing card: Stay where you are. The bar tells you who needs you.](assets/readme/demo.gif)
+
 ## Quick start
 
 In a terminal inside your Omarchy session:
