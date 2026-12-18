@@ -88,6 +88,25 @@ call, and `post_tool_call` tells the dot what it needs.
   it once per turn, and keeps nothing of it but the fields named above.
 - Profiles: only the default profile (`~/.hermes`) is wired.
 
+## When Hermes rewrites `config.yaml`
+
+Hermes saves `config.yaml` itself (a model switch, an MCP server added, a
+setup step), through one of two YAML writers, and both fold our long
+command lines: the block keeps its meaning and its consent (the command
+strings are the same), but not its text. Each writer gives it one of three
+layouts and turns each of them into one of them again (Hermes Agent
+v0.21.1's own writers, run on the block; `tests/fixtures/hermes/rewritten-*.yaml`).
+Those three are listed under `hermes` in `hooks/retired-commands.json`, so
+the installer and the uninstaller know the rewritten block as ours: an
+install puts the current block at the end in its place, an uninstall takes
+it out. A layout a later Hermes writes differently is not known: the
+uninstaller then says the file holds none of our hooks, and the `hooks:`
+key is yours to delete by hand.
+
+A hook whose helper is gone (the plugin removed, the block still there)
+does not stop Hermes: it cannot start the command, logs a warning and goes
+on (`agent/shell_hooks.py`, a spawn error fails open).
+
 ## Consent, and why the wiring is frozen
 
 Hermes runs a shell hook only once you have allowed it: at its next start

@@ -140,6 +140,45 @@ if [ "$#" -gt 0 ]; then
   exit 1
 fi
 
+# Hermes rewrites config.yaml itself (a model switch, an MCP server added, a
+# setup step), through one of two serialisers, and both fold our long command
+# lines. The three layouts they give our block (tests/fixtures/hermes/
+# rewritten-*.yaml, written by Hermes Agent v0.21.1's own writers; each
+# writer turns each of them into one of them again) are listed under hermes
+# in hooks/retired-commands.json, so the install engine (plan_yaml) still
+# knows the block as ours: an install puts the current block in its place,
+# an uninstall takes it out, the user's lines stay byte for byte.
+BLOCK=$WIRING
+plan() { # plan install|uninstall < config.yaml
+  (
+    here=$REPO
+    # shellcheck source=../lib/install-common.sh
+    . "$REPO/lib/install-common.sh" >/dev/null 2>&1
+    WIRING=$BLOCK
+    plan_dir=$(mktemp -d "$W/plan.XXXXXX")
+    plan_yaml "$1" hermes
+  )
+}
+# The block's meaning as text: quotes gone, a folded line joined to its key.
+flat() { sed -e 's/"//g' -e 's/[[:space:]]*$//' "$1" | awk '/^        [^ ]/ { sub(/^ +/, ""); line = line " " $0; next } NR > 1 { print line } { line = $0 } END { print line }'; }
+nr=0
+for f in "$WSDOTS_TESTS_DIR"/fixtures/hermes/rewritten-*.yaml; do
+  [ -e "$f" ] || fail "no rewritten layouts in $WSDOTS_TESTS_DIR/fixtures/hermes"
+  n=$(basename "$f")
+  cmp -s <(flat "$f") <(flat "$BLOCK") || fail "$n does not say what the wiring says"
+  jq -e --rawfile b "$f" '.hermes | index($b) != null' "$REPO/hooks/retired-commands.json" >/dev/null ||
+    fail "$n is not listed under hermes in hooks/retired-commands.json"
+  { printf 'model:\n  default: m\n'; cat "$f"; printf '# a comment of Hermes\ndisplay:\n  skin: x\n'; } >"$W/rewritten"
+  printf 'model:\n  default: m\n# a comment of Hermes\ndisplay:\n  skin: x\n' >"$W/users"
+  plan install <"$W/rewritten" >"$W/out" 2>"$W/err" || fail "install over $n: refused: $(cat "$W/err")"
+  cat "$W/users" "$BLOCK" | cmp -s - "$W/out" || fail "install over $n wrote: $(cat "$W/out")"
+  plan uninstall <"$W/rewritten" >"$W/out" 2>"$W/err" || fail "uninstall over $n: refused: $(cat "$W/err")"
+  cmp -s "$W/users" "$W/out" || fail "uninstall over $n left: $(cat "$W/out")"
+  nr=$((nr + 1))
+done
+[ "$nr" -eq 3 ] || fail "expected 3 rewritten layouts, found $nr"
+ok "the block as Hermes's own writers lay it out ($nr layouts) is ours: install renews it, uninstall takes it out, the user's lines stay"
+
 # --- 2. the recorded traces -------------------------------------------------------
 nf=0
 for f in "$WSDOTS_TESTS_DIR"/fixtures/hermes/*.jsonl; do
