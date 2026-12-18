@@ -1,0 +1,81 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent grok running || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent grok running || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent grok running || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent grok input || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent grok done || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "StopCancelled": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent grok clear || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent grok clear || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

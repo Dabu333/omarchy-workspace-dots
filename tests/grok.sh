@@ -126,7 +126,7 @@ Stop done
 StopCancelled clear
 UserPromptSubmit running'
 [ "$(jq -r 'keys | join(" ")' "$WIRING")" = hooks ] || fail "the wiring has other top-level keys than hooks: $(jq -c keys "$WIRING")"
-got=$(jq -r "$WSDOTS_HELPER_SUB"'.hooks | to_entries[] | "\(.key) \(.value[0].hooks[0].command | helper_sub | sub("^--agent grok "; ""))"' "$WIRING" | sort)
+got=$(jq -r "$WSDOTS_HELPER_SUB"'.hooks | to_entries[] | "\(.key) \(.value[0].hooks[0].command | helper_sub | sub("^--agent grok "; ""))"' "$WIRING" | LC_ALL=C sort)
 [ "$got" = "$WANT" ] || fail "the wiring's events and states are not the table: $got"
 [ "$(jq '[.hooks[] | length == 1 and (.[0].hooks | length) == 1 and (.[0] | has("matcher") | not)] | all' "$WIRING")" = true ] ||
   fail "an event with more than one group or hook, or with a matcher"
@@ -287,7 +287,10 @@ echo $? >"$d/done"
 RUN
 under() {
   local h
-  for h in "$@"; do [ "$h" = -- ] || ln -sfn "$BASH" "$H/$h"; done
+  for h in "$@"; do
+    [ "$h" != -- ] || break
+    ln -sfn "$BASH" "$H/$h"
+  done
   rm -f "$H/pid" "$H/done" "$H/chain"
   XDG_STATE_HOME="$W/state" AGENT_ALERT_CLIENT_MAP="" HYPRLAND_INSTANCE_SIGNATURE="" setsid -f "$H/$1" "$H/run.sh" "$H" "${@:2}" </dev/null >/dev/null 2>&1
   wait_for 5 "the helper under $*" test -s "$H/done" || fail "the helper under $* did not finish within 5 s"
@@ -296,8 +299,9 @@ rm -rf "$W/state"
 ev UserPromptSubmit >"$H/payload"
 under grok sh node sh -- "$HELPER" running
 under grok sh node sh -- "$HELPER" --agent claude running
+under claude grok sh node sh -- "$HELPER" running
 [ ! -e "$STATE" ] || [ "$(jq -c .sessions "$STATE")" = '{}' ] || fail "a Claude hook under grok wrote: $(cat "$STATE")"
-grep -q "no claude process above the hook" "$W/state/omarchy/agent-alert.log" || fail "a Claude hook under grok logged no drop"
+[ "$(grep -c "no claude process above the hook" "$W/state/omarchy/agent-alert.log")" = 3 ] || fail "the three Claude hooks under grok did not log one drop each"
 grokpid() { jq -r --arg k "grok:$S" '.sessions[$k].pid // "none"' "$STATE" 2>/dev/null || echo none; }
 under grok sh node sh -- "$HELPER" --agent grok running
 [ "$(grokpid)" = "$(awk '$1 == "grok" { print $2 }' "$H/chain")" ] ||
@@ -305,6 +309,6 @@ under grok sh node sh -- "$HELPER" --agent grok running
 ev SessionEnd >"$H/payload"
 under node sh -- "$HELPER" --agent grok clear
 [ "$(jq -c .sessions "$STATE")" = '{}' ] || fail "SessionEnd without grok above did not clear: $(cat "$STATE")"
-ok "cross-fire: under grok a Claude hook writes nothing (one log line), a Grok hook writes; SessionEnd clears without grok above"
+ok "cross-fire: under grok a Claude hook writes nothing and logs the drop, a Grok hook writes with grok's pid; SessionEnd clears without grok above"
 
 echo "PASS: tests/grok.sh ($nf traces)"
