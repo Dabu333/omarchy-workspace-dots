@@ -268,3 +268,26 @@ Facts these traces established (Codex 0.175.0):
   else; the turn's `Stop` follows.
 - `SessionStart`, `PreCompact` and `PostCompact` fire and are not wired: the
   helper has no use for them.
+
+## Hermes traces (`hermes/`, 2026-12-18, Hermes Agent v0.21.1, claude-haiku-5-5)
+
+Hook traces of real interactive Hermes sessions in a terminal, one line per
+hook event (`{"t_ns", "payload"}`), from three capture runs with a shell
+hook on every event. `tests/hermes.sh` replays them through the helper as
+`hooks/hermes-hooks.yaml` wires it and checks its invariants A to E after
+every event; `tests/replay.sh` does not read this folder. Scrubbed before
+they entered git, by an allowlist: of a payload only `hook_event_name`,
+`session_id`, `tool_name`, an emptied `tool_input` and those fields of
+`extra` that hold an id, the model, the platform, the surface, a status, a
+flag, a reason, a duration or a choice are kept. The working directory, tool
+inputs and results, approval commands, subagent goals and summaries, and the
+conversation that `pre_llm_call` carries are dropped, and so is the
+capture's record of the hook's ancestor processes.
+
+| Fixture | Scenario |
+|---|---|
+| `hermes/session.jsonl` | run 1, three session ids: turns with `terminal`, `web_search` and `web_extract` calls, an approval answered by Hermes's own model (`surface: smart`), `/new` |
+| `hermes/interrupt.jsonl` | run 2: Ctrl+C while the model answers: `on_session_end` with `interrupted: true` and `completed: true` |
+| `hermes/approval.jsonl` | run 2: two `terminal` commands, each approved by hand (`surface: cli`, 24 s and 10 s after the prompt opened) |
+| `hermes/delegation.jsonl` | run 2: a smart approval; a `delegate_task` subagent under a session id of its own (`subagent_start`, the child's events, `subagent_stop`), then the parent turn Hermes starts by itself; two more turns |
+| `hermes/clarify.jsonl` | run 3, three turns: a `clarify` question answered after 18.8 s (`pre_tool_call`, `post_tool_call` with `status: ok`, `on_session_end`); Ctrl+C before the model asks (`interrupted: true`, `completed: true`); Ctrl+C on the open question 3.4 s after it opened (`post_tool_call` with `status: ok`, then `on_session_end` with `interrupted: true` and `completed: false`); the exit |
