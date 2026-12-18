@@ -34,7 +34,7 @@
   no red dot (Codex reports no failed turn); a question Codex refuses
   outside plan mode shows yellow until the next event; a subagent that ends
   without reporting it keeps the dot white until your next prompt. Rules
-  and event table: `docs/design.md`, "Codex", and `docs/install.md`, "3b".
+  and event table: `docs/agents/codex.md`.
   Checked with Codex 0.175.0.
   For Codex the core's `write_state` takes one more optional argument, a jq
   expression for the list of who is at work, and writes `done` as `running`
