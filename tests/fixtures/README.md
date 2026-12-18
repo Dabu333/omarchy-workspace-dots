@@ -274,8 +274,8 @@ Facts these traces established (Codex 0.175.0):
 Hook traces of real interactive Hermes sessions in a terminal, one line per
 hook event (`{"t_ns", "payload"}`), from three capture runs with a shell
 hook on every event. `tests/hermes.sh` replays them through the helper as
-`hooks/hermes-hooks.yaml` wires it, an entry's `matcher` included, and
-checks its invariants A to E after every event; `tests/replay.sh` does not read this folder. Scrubbed before
+`hooks/hermes-hooks.yaml` wires it and checks its invariants A to E after
+every event; `tests/replay.sh` does not read this folder. Scrubbed before
 they entered git, by an allowlist: of a payload only `hook_event_name`,
 `session_id`, `tool_name`, an emptied `tool_input` and those fields of
 `extra` that hold an id, the model, the platform, the surface, a status, a
