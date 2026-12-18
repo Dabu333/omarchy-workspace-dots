@@ -115,8 +115,9 @@ $old"
 # file exactly as it is".
 
 # AGENT_STATE[<agent>]: what install_agent did. absent: not detected, or
-# skipped by its install_check; added: the file holds the hooks (now or
-# already); declined: the user said no; unreadable: refused, file untouched.
+# skipped by its install_check; added: this run added the hooks; present:
+# the file already held them and was left as it is; declined: the user said
+# no; unreadable: refused, file untouched.
 declare -A AGENT_STATE=() AGENT_PATHS=()
 # The plans go into a folder of this run's own, gone at exit.
 plan_dir=$(mktemp -d "${TMPDIR:-/tmp}/ai-dots-plan.XXXXXX")
@@ -238,8 +239,15 @@ plan_key() { # plan_key install|uninstall <agent>
 
 # Shape yaml: our wiring is a block of whole lines, found verbatim at the
 # start of a line (no YAML is parsed or merged: the user pastes the block).
-# Install: every retired block goes; a file left with exactly one current
-# block stays as it is, otherwise every copy goes and one is appended; a
+# The current block is the wiring as this plugin writes it or in one of the
+# layouts the agent's own writers give it when they save the file (folded,
+# sorted, reindented: the same hooks, the same command strings), each listed
+# verbatim under the agent in "current-layouts" of hooks/retired-commands.json;
+# the retired blocks, under the agent's own name there, are the ones an
+# older release wrote. Both are matched byte for byte: text that differs
+# from all of them by one byte is the user's. Install: every retired block
+# goes; a file left with exactly one current block, in any layout, stays as
+# it is, otherwise every copy goes and the wiring is appended; a
 # file with a top-level hooks key of its own is refused. Uninstall: every
 # current or retired block goes, every copy, until none is left. The file
 # passes through jq as text only when that is lossless (valid UTF-8, no
@@ -250,7 +258,7 @@ plan_key() { # plan_key install|uninstall <agent>
 # is no newline (a carriage return, U+0085, U+2028, U+2029: a YAML loader
 # starts a line there, this text does not),
 # a block cut at the end without its last newline, or a plan that does not
-# hold exactly one current block and no retired one (install) or still holds
+# hold exactly one current block (in any layout) and no retired one (install) or still holds
 # one (uninstall); yaml-hooks, on install, a top-level hooks key of the
 # user's; yaml-shape, on install, a document that is not plain.
 # Plain: past our blocks, every line that is not blank, a comment or
@@ -263,12 +271,11 @@ plan_key() { # plan_key install|uninstall <agent>
 # plain. A loader keeps the last of two hooks keys, so a block appended to
 # such a file could switch the user's own hooks off, or break the file.
 plan_yaml() { # plan_yaml install|uninstall <agent>
-  local in=$plan_dir/yaml.in out=$plan_dir/yaml.out why old
+  local in=$plan_dir/yaml.in out=$plan_dir/yaml.out why
   cat >"$in" || return 1
   # shellcheck disable=SC2094 # both only read it
   jq -jRs . <"$in" | cmp -s - "$in" || return 1
-  old=$(retired "$2") || return 1
-  jq -jRs --rawfile now "$WIRING" --argjson old "$old" --arg op "$1" '
+  jq -jRs --rawfile now "$WIRING" --slurpfile forms "$here/hooks/retired-commands.json" --arg a "$2" --arg op "$1" '
     # scan($x): the text around each copy of $x (a block without its last
     # newline) that starts a line and ends one; .eof: one ends the text.
     def scan($x): ("\n" + .) | split("\n" + $x) as $p
@@ -285,17 +292,19 @@ plan_yaml() { # plan_yaml install|uninstall <agent>
       | [split("\n")[] | select(test("^[ \t]*(?:#|$)") | not)]
       | (if (.[0] // "") | test("^---(?:[ \t]+#|[ \t]*$)") then .[1:] else . end)
       | ((.[0] // "k:") | test($key)) and all(.[] | select(test("^[ \t]") | not); test($key));
-    . as $t | ([$now] + $old) as $bs
+    ($forms[0][$a] // []) as $old | ([$now] + ($forms[0]["current-layouts"][$a] // [])) as $cur
+    | def ncur: [$cur[] as $b | count($b)] | add;
+    . as $t | ($cur + $old) as $bs
     | if test("[\r\u0085\u2028\u2029]") or any($bs[]; . as $b | $t | scan($b | rtrimstr("\n")) | .eof) then "yaml-doubt\n"
       elif any($bs[]; . as $b | $t | mix($b)) then "yaml-mix\n"
       elif $op == "uninstall" then cutall($bs) as $r
         | if any($bs[]; . as $b | $r | count($b) > 0) then "yaml-doubt\n" else "ok\n" + $r end
-      else cutall($old) as $t0 | ($t0 | cutall([$now])) as $bare
+      else cutall($old) as $t0 | ($t0 | cutall($cur)) as $bare
         | if $bare | plain | not then "yaml-shape\n"
           elif $bare | test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then "yaml-hooks\n"
-          else (if ($t0 | count($now)) == 1 then $t0
+          else (if ($t0 | ncur) == 1 then $t0
                 else $bare | (if . == "" or endswith("\n") then . else . + "\n" end) + $now end) as $r
-            | if ($r | count($now)) == 1 and all($old[]; . as $b | $r | count($b) == 0) then "ok\n" + $r else "yaml-doubt\n" end
+            | if ($r | ncur) == 1 and all($old[]; . as $b | $r | count($b) == 0) then "ok\n" + $r else "yaml-doubt\n" end
           end
       end' <"$in" >"$out" 2>/dev/null || return 1
   IFS= read -r why <"$out" || return 1
@@ -482,7 +491,7 @@ install_agent() {
   plan_now install "$a" "$plan" || { refused "$a"; return 0; }
   if same_file "$a" "$plan"; then
     chmod 600 "$AGENT_TARGET"
-    AGENT_STATE[$a]=added
+    AGENT_STATE[$a]=present
     say "$AGENT_PATH already holds the hooks; left as it is"
     return 0
   fi

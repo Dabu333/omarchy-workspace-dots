@@ -120,13 +120,17 @@ turn each of them into one of them again (Hermes Agent v0.21.1's own
 writers, run on the block; `tests/fixtures/hermes/rewritten-*.yaml`).
 ruamel leaves a blank at the end of some lines; four more layouts are those
 four without them, as an editor that trims lines saves them
-(`*-trimmed.yaml`). Those thirteen are listed under `hermes` in
-`hooks/retired-commands.json`, so
-the installer and the uninstaller know the rewritten block as ours: an
-install puts the current block at the end in its place, an uninstall takes
-it out. A layout a later Hermes writes differently is not known: the
-uninstaller then says the file holds none of our hooks, and the `hooks:`
-key is yours to delete by hand.
+(`*-trimmed.yaml`). Those thirteen are listed verbatim under
+`current-layouts.hermes` in `hooks/retired-commands.json`: the current
+block in another layout, not a retired one. An install over any of them
+says the file already holds the hooks and writes nothing (no question, and
+no consent prompts announced: Hermes already has your answers for those
+command strings); an uninstall takes the block out. The block is matched
+byte for byte, never by reading its meaning, so nothing that differs from
+our text by one byte is taken or removed as ours. A layout a later Hermes
+writes differently is not known: the installer then sees a `hooks:` key of
+yours and adds nothing, the uninstaller says the file holds none of our
+hooks, and the `hooks:` key is yours to delete by hand.
 
 A hook whose helper is gone (the plugin removed, the block still there)
 does not stop Hermes: it cannot start the command, logs a warning and goes

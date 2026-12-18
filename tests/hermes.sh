@@ -147,10 +147,12 @@ fi
 # our long command lines, two set the entries flush with their event, one
 # sorts the events. The layouts they give our block (tests/fixtures/hermes/
 # rewritten-*.yaml, written by Hermes Agent v0.21.1's own writers; each
-# writer turns each of them into one of them again) are listed under hermes
-# in hooks/retired-commands.json, so the install engine (plan_yaml) still
-# knows the block as ours: an install puts the current block in its place,
-# an uninstall takes it out, the user's lines stay byte for byte. ruamel
+# writer turns each of them into one of them again) are the current block,
+# not a retired one: listed under current-layouts.hermes in
+# hooks/retired-commands.json, and under hermes (the retired blocks) not at
+# all. So the install engine (plan_yaml) knows each as the hooks in place:
+# an install leaves the file byte for byte (no question, no write), an
+# uninstall takes the block out, the user's lines stay byte for byte. ruamel
 # leaves blanks at the end of some lines; an editor that trims them makes
 # one more layout of each such one (*-trimmed.yaml), listed as well.
 BLOCK=$WIRING
@@ -190,22 +192,43 @@ for f in "$WSDOTS_TESTS_DIR"/fixtures/hermes/rewritten-*.yaml; do
     { [ -e "${f%.yaml}-trimmed.yaml" ] && sed 's/[[:space:]]*$//' "$f" | cmp -s - "${f%.yaml}-trimmed.yaml"; } ||
       fail "$n has lines that end in blanks, and ${n%.yaml}-trimmed.yaml is not the same text without them"
   fi
-  jq -e --rawfile b "$f" '.hermes | index($b) != null' "$REPO/hooks/retired-commands.json" >/dev/null ||
-    fail "$n is not listed under hermes in hooks/retired-commands.json"
+  jq -e --rawfile b "$f" '(.["current-layouts"].hermes | index($b) != null) and (.hermes // [] | index($b) == null)' "$REPO/hooks/retired-commands.json" >/dev/null ||
+    fail "$n is not listed under current-layouts.hermes in hooks/retired-commands.json, or is listed as a retired block under hermes"
   { printf 'model:\n  default: m\n'; cat "$f"; printf '# a comment of Hermes\ndisplay:\n  skin: x\n'; } >"$W/rewritten"
   printf 'model:\n  default: m\n# a comment of Hermes\ndisplay:\n  skin: x\n' >"$W/users"
   plan install <"$W/rewritten" >"$W/out" 2>"$W/err" || fail "install over $n: refused: $(cat "$W/err")"
-  cat "$W/users" "$BLOCK" | cmp -s - "$W/out" || fail "install over $n wrote: $(cat "$W/out")"
+  cmp -s "$W/rewritten" "$W/out" || fail "install over $n would write: $(cat "$W/out")"
   plan uninstall <"$W/rewritten" >"$W/out" 2>"$W/err" || fail "uninstall over $n: refused: $(cat "$W/err")"
   cmp -s "$W/users" "$W/out" || fail "uninstall over $n left: $(cat "$W/out")"
   nr=$((nr + 1))
 done
 [ "$nr" -eq 13 ] || fail "expected 13 rewritten layouts, found $nr"
-[ "$(jq '.hermes | length' "$REPO/hooks/retired-commands.json")" = "$nr" ] ||
+[ "$(jq '.["current-layouts"].hermes | length' "$REPO/hooks/retired-commands.json")" = "$nr" ] ||
   fail "hooks/retired-commands.json lists a hermes layout that is no fixture"
+# The whole step, as install.sh runs it: over a rewritten block, no
+# question, no write, and the state "present" (install.sh announces
+# Hermes's consent prompts only for hooks added in this run).
+mkdir -p "$W/home/.hermes" "$W/bin"
+printf '#!/bin/sh\n' >"$W/bin/hermes"; chmod +x "$W/bin/hermes"
+{ printf 'model:\n  default: m\n'; cat "$WSDOTS_TESTS_DIR/fixtures/hermes/rewritten-ruamel-sorted-flush.yaml"; } >"$W/home/.hermes/config.yaml"
+cp "$W/home/.hermes/config.yaml" "$W/config.before"
+(
+  here=$REPO HOME=$W/home TMPDIR=$W/tmp
+  # shellcheck source=../lib/install-common.sh
+  . "$REPO/lib/install-common.sh"
+  # shellcheck disable=SC2034 # read by install_agent
+  assume_yes=1 helper=$REPO/bin/omarchy-agent-alert
+  PATH=$W/bin:$PATH install_agent hermes
+  echo "state: ${AGENT_STATE[hermes]}"
+) >"$W/agent.out" 2>&1 </dev/null
+if ! grep -q 'already holds the hooks; left as it is' "$W/agent.out" || grep -q 'Add the hooks\|Adding the hooks' "$W/agent.out" ||
+  ! grep -qx 'state: present' "$W/agent.out"; then
+  fail "install_agent over a rewritten block: $(cat "$W/agent.out")"
+fi
+cmp -s "$W/config.before" "$W/home/.hermes/config.yaml" || fail "install_agent over a rewritten block changed config.yaml"
 left=("$W/tmp"/*)
 [ ! -e "${left[0]}" ] || fail "a plan left its folder behind: ${left[*]##*/}"
-ok "the block as Hermes's own writers lay it out ($nr layouts) is ours: install renews it, uninstall takes it out, the user's lines stay"
+ok "the block as Hermes's own writers lay it out ($nr layouts) is the current one: install leaves the file as it is (no question, state present), uninstall takes the block out, the user's lines stay"
 
 # --- 2. the recorded traces -------------------------------------------------------
 nf=0

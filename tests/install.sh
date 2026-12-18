@@ -216,8 +216,12 @@ for run in 1 2; do
 $(cat "$T/install.$run.out")"
   if [ "$run" = 1 ]; then
     grep -q 'Add the hooks? \[y/N\]' "$T/install.1.out" || fail "run 1: the question was not asked"
+    grep -q 'settings watcher' "$T/install.1.out" || fail "run 1: no note on the hooks just added"
   else
     ! grep -q 'Add the hooks?' "$T/install.2.out" || fail "run 2: asked although nothing would change"
+    # nothing added, so nothing to do next: no note, but the summary names the hooks
+    ! grep -q 'settings watcher' "$T/install.2.out" || fail "run 2: the note for newly added hooks is printed although none were added"
+    grep -q "^  hooks  : $SETTINGS" "$T/install.2.out" || fail "run 2: the summary does not name the hooks"
   fi
   check_installed "$run"
   [ "$run" = 1 ] && cp "$T/drive/settings.json" "$T/after-run-1.json"
@@ -478,6 +482,7 @@ cp "$CX" "$T/cx.before"
 "$PLUGIN/install.sh" --yes >"$T/cx.3.out" 2>&1 || fail "second install.sh with codex failed"
 cmp -s "$CX" "$T/cx.before" || fail "codex, second run: hooks.json changed"
 grep -q 'already holds the hooks' "$T/cx.3.out" || fail "codex, second run: not reported as already there"
+! grep -q 'review the new hooks' "$T/cx.3.out" || fail "codex, second run: announces a review of hooks it did not add"
 ok "codex, second run: hooks.json byte-identical, nothing added twice"
 # asked on a terminal: Claude Code's hooks are in place, so the one question is Codex's
 rm -f "$CX"
