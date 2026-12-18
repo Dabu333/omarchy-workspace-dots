@@ -13,6 +13,7 @@
 #   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/helper.sh   # test the installed copy
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+claude_host "$@"
 need jq sha1sum
 [ -x "$WSDOTS_HELPER" ] || fail "helper not found: $WSDOTS_HELPER"
 
@@ -541,18 +542,18 @@ if command -v python3 >/dev/null 2>&1 && command -v ss >/dev/null 2>&1 && comman
   HERDR_SOCKET_PATH=$HSOCK AGENT_ALERT_CLIENT_MAP="$$ 2 a"$'\n'"$$ 3 b"$'\n'"$HCLI 7 hhh" hook running "$(ev UserPromptSubmit)"
   expect_gone "inherited HERDR_SOCKET_PATH, the walk finds windows on two workspaces"
   # Detached, the helper has neither a window nor a herdr server above it,
-  # wherever this test runs.
+  # wherever this test runs: only its claude (`under`).
   reset
-  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" >"$HD/payload"
-  HERDR_SOCKET_PATH=$HSOCK AGENT_ALERT_CLIENT_MAP="$HCLI 7 hhh" setsid -f "$WSDOTS_HELPER" running <"$HD/payload"
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" >"$HOSTD/payload"
+  HERDR_SOCKET_PATH=$HSOCK UNDER_MAP="$HCLI 7 hhh" under claude -- "$WSDOTS_HELPER" running
   wait_for 5 "detached helper" has_record "$S" ||
     fail "HERDR_SOCKET_PATH, no window on the way up: no record within 5 s"
   [ "$(jq -c '[.ws, .win]' <<<"$(record "$S")")" = '[[7],["hhh"]]' ] ||
     fail "HERDR_SOCKET_PATH, no window on the way up: expected the herdr client's window, got $(record "$S")"
   ok "HERDR_SOCKET_PATH, no window on the way up -> the herdr client's window: ws [7], win [hhh]"
   # In herdr, herdr plays its own sound; the helper plays none.
-  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev PermissionRequest "$X")" >"$HD/payload"
-  HERDR_SOCKET_PATH=$HSOCK AGENT_ALERT_CLIENT_MAP="$HCLI 7 hhh" loud setsid -f "$WSDOTS_HELPER" input <"$HD/payload"
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev PermissionRequest "$X")" >"$HOSTD/payload"
+  HERDR_SOCKET_PATH=$HSOCK UNDER_MAP="$HCLI 7 hhh" loud under claude -- "$WSDOTS_HELPER" input
   wait_for 5 "detached helper" state_is input || fail "HERDR_SOCKET_PATH, a prompt: not input within 5 s: $(record "$S")"
   heard "" "  a prompt of that herdr session (running -> input)"
   reset
@@ -1183,15 +1184,36 @@ under v/claude/versions/2.1.341 -- "$WSDOTS_HELPER" running
 [ "$(pid_of "claude:$S")" = "$HOSTPID" ] || fail "under 2.1.341 started as .../claude/versions/2.1.341: $(cat "$WSDOTS_STATE" 2>/dev/null)"
 ok "a process named 2.1.341 whose argv0 is .../claude/versions/2.1.341 is Claude Code"
 reset
+no_agent() { # no_agent <agent> <what>: no state file, one log line naming the missing agent
+  { [ ! -e "$WSDOTS_STATE" ] && [ "$(loglines)" = 1 ] && grep -q "no $1 process above the hook" "$ALOG"; } ||
+    fail "$2: $(cat "$WSDOTS_STATE" 2>/dev/null) log '$(cat "$ALOG" 2>/dev/null)'"
+  rm -f "$ALOG"
+}
+rm -f "$ALOG"
 under v/other/2.1.341 -- "$WSDOTS_HELPER" running
-[ "$(pid_of "claude:$S")" = null ] || fail "under 2.1.341 started as .../other/2.1.341: $(cat "$WSDOTS_STATE" 2>/dev/null)"
-reset
+no_agent claude "under 2.1.341 started as .../other/2.1.341"
 under claude codex -- "$WSDOTS_HELPER" running
-[ "$(pid_of "claude:$S")" = null ] || fail "a Claude hook under codex under claude: $(cat "$WSDOTS_STATE" 2>/dev/null)"
-reset
+no_agent claude "a Claude hook under codex under claude"
 under claude codex -- "$WSDOTS_HELPER" --agent codex running
 [ "$(pid_of "codex:$S")" = "$HOSTPID" ] || fail "a Codex hook under codex under claude: $(cat "$WSDOTS_STATE" 2>/dev/null)"
-ok "under codex under claude, codex is the agent: a Codex hook gets codex's pid, a Claude hook none; a 2.1.341 started from elsewhere is no agent"
+ok "under codex under claude, codex is the agent: a Codex hook gets codex's pid, a Claude hook writes nothing; a 2.1.341 started from elsewhere is no agent"
 reset
+
+# 21l. the identity guard: a hook writes only below a process of its agent.
+# Another harness that runs the hooks it finds in ~/.claude/settings.json
+# (a node process, say) writes nothing; the drop is one log line. Clearing
+# needs no agent above: a clear removes only the session's own record.
+for agent in claude codex; do
+  under node -- "$WSDOTS_HELPER" --agent "$agent" running
+  no_agent "$agent" "a $agent hook under node"
+  under "$agent" -- "$WSDOTS_HELPER" --agent "$agent" running
+  [ "$(pid_of "$agent:$S")" = "$HOSTPID" ] || fail "a $agent hook under $agent: $(cat "$WSDOTS_STATE" 2>/dev/null)"
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev SessionEnd)" >"$HOSTD/payload"
+  under node -- "$WSDOTS_HELPER" --agent "$agent" clear
+  [ "$(keys)" = "[]" ] || fail "a $agent SessionEnd under node: $(cat "$WSDOTS_STATE" 2>/dev/null)"
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" >"$HOSTD/payload"
+  reset
+done
+ok "under node a Claude or Codex hook writes nothing and logs one line; under its own agent it writes with that pid; a clear needs no agent above"
 
 echo "PASS: tests/helper.sh"

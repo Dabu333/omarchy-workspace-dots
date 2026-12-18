@@ -610,6 +610,11 @@ write_state() {
   walk_up $$
   own_pid=${AGENT_ALERT_AGENT_PID:-$WALK_AGENT}
   [[ $own_pid =~ ^[1-9][0-9]*$ ]] || own_pid=null
+  # The identity guard: no process of this agent above the hook (no comm of
+  # its row on the way up before another agent's), no write. Another
+  # harness that runs the hooks it finds in an agent's settings, or one
+  # started inside that agent's session, thereby writes nothing.
+  [ "$own_pid" != null ] || { drop "no $AGENT process above the hook"; return 0; }
   started_at "$own_pid"
   [ -z "${HERDR_SOCKET_PATH:-}" ] || MAYBE_HERDR=1
   [[ " ${WALK_COMMS[*]} " != *" herdr "* ]] || MAYBE_HERDR=1

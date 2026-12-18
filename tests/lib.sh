@@ -270,3 +270,28 @@ age() {
      | .sessions[$k] |= (.at -= $d | if .open then .open |= map(.at -= $d) else . end)' \
     "$WSDOTS_STATE" >"$tmp" && mv "$tmp" "$WSDOTS_STATE"
 }
+
+# --- agent host -------------------------------------------------------------
+
+# The helper writes only below a process of the agent it is called for (the
+# identity guard, docs/design.md). A suite that calls it without the
+# AGENT_ALERT_AGENT_PID seam runs again, once, as the child of a host named
+# claude (bash under that name, as tests/helper.sh case 12b runs herdr), the
+# way Claude Code runs its hooks. The host stands above the suite's own
+# shell, and so above the window the suite's client map gives that shell:
+# the walk that finds the window stops below it. Call it before anything
+# else: claude_host "$@"
+claude_host() {
+  [ -z "${WSDOTS_CLAUDE_HOST:-}" ] || return 0
+  local d rc
+  d=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-host.XXXXXX") || fail "no temp dir for the claude host"
+  ln -s "$BASH" "$d/claude"
+  # Two commands per -c, so each bash runs the next as its child instead of
+  # exec'ing it; a plain shell between host and suite, so that the suite's
+  # parent is no agent (tests/helper.sh takes $PPID for another process).
+  WSDOTS_CLAUDE_HOST=$d "$d/claude" -c '"$@"; rc=$?; exit $rc' _ \
+    "$BASH" -c '"$@"; rc=$?; exit $rc' _ "$BASH" "$0" "$@"
+  rc=$?
+  rm -rf "$d"
+  exit "$rc"
+}
