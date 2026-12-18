@@ -411,7 +411,8 @@ unchanged() {
   if [ -n "$SNAP" ]; then cmp -s -- "$SNAP" "$AGENT_TARGET"; else [ ! -e "$AGENT_TARGET" ] && [ ! -L "$AGENT_TARGET" ]; fi
 }
 # write_target <plan>: AGENT_TARGET becomes the plan, through a file mktemp
-# makes next to it (mode 600: the file holds commands), renamed over it,
+# makes next to it (mode 600: the file holds commands; mode 400 where the
+# file it replaces is one its owner made read-only), renamed over it,
 # but only while it is unchanged: non-zero, the temp file gone and nothing
 # written, when it is not. A target that is not a regular file, or any step
 # that fails (a full disk), ends the script with the target as it was and
@@ -420,7 +421,8 @@ write_target() {
   local tmp=""
   if [ -L "$AGENT_TARGET" ] || { [ -e "$AGENT_TARGET" ] && [ ! -f "$AGENT_TARGET" ]; } ||
     ! { tmp=$(mktemp "$(dirname "$AGENT_TARGET")/.$(basename "$AGENT_TARGET").XXXXXX") &&
-      cat -- "$1" >"$tmp" && chmod 600 "$tmp"; }; then
+      cat -- "$1" >"$tmp" && chmod 600 "$tmp" &&
+      { [ ! -e "$AGENT_TARGET" ] || [ -w "$AGENT_TARGET" ] || chmod 400 "$tmp"; }; }; then
     [ -z "$tmp" ] || rm -f -- "$tmp"
     fail "could not write $AGENT_PATH; it is left exactly as it was"
   fi
@@ -503,7 +505,8 @@ ASK
 }
 
 # install_agent <agent>: detect, then plan. A file that already holds the
-# hooks is left as it is (mode 600). Otherwise ask (--yes answers), plan
+# hooks is left as it is (group and others lose their access to it, its
+# owner's stays: a read-only file stays read-only). Otherwise ask (--yes answers), plan
 # again on the file as it is then (the agent or the user may have written it
 # while the question waited), back it up (backup_settings ends the script on
 # failure), and replace it, while it is still the file planned from; when
@@ -520,7 +523,7 @@ install_agent() {
   legacy_backups
   plan_now install "$a" "$plan" || { refused "$a"; return 0; }
   if same_file "$a" "$plan"; then
-    chmod 600 "$AGENT_TARGET"
+    chmod go-rwx "$AGENT_TARGET"
     AGENT_STATE[$a]=present
     say "$AGENT_PATH already holds the hooks; left as it is"
     return 0
@@ -566,11 +569,14 @@ install_agent() {
 # for install_agent, a file is replaced or removed only while it is still
 # the one planned from: three tries, then it is left. A file that is gone
 # when a try plans (SNAP empty: another writer removed it since the last
-# one) holds nothing of ours any more: said, and done. Once ours are out, the
-# agent's uninstall_note, if it has one, says what is left to do by hand.
+# one) is a changed file like any other, planned again: a writer that
+# saves by remove and create is between the two. Still gone at the third
+# try, it holds nothing of ours any more: said, and done. Once ours are out
+# (seen in the file by a try: ours), the agent's uninstall_note, if it has
+# one, says what is left to do by hand.
 removed_note() { if declare -F uninstall_note >/dev/null; then uninstall_note; fi; }
 uninstall_agent() {
-  local a=$1 plan=$plan_dir/plan try planned
+  local a=$1 plan=$plan_dir/plan try planned ours=""
   load_agent "$a"
   [ -f "$AGENT_PATH" ] || return 0
   legacy_backups
@@ -578,8 +584,9 @@ uninstall_agent() {
   for try in 1 2 3; do
     plan_now uninstall "$a" "$plan" && planned=1 || planned=0
     if [ -z "$SNAP" ] && [ "$PLAN_WHY" != not-file ]; then
-      say "$AGENT_PATH is gone; nothing left to remove"
-      [ "$try" = 1 ] || removed_note
+      [ "$try" = 3 ] || continue
+      say "$AGENT_PATH is gone: another program removed it meanwhile; nothing left to remove. If it comes back with hooks that call omarchy-agent-alert, run uninstall.sh again"
+      [ -z "$ours" ] || removed_note
       return 0
     fi
     if [ "$planned" = 0 ]; then
@@ -593,6 +600,7 @@ uninstall_agent() {
       return 0
     fi
     if [ "${REG_SHAPE[$a]}" = file ]; then
+      ours=1
       unchanged || continue
       rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
       say "$AGENT_PATH was ours; removed"
@@ -600,10 +608,11 @@ uninstall_agent() {
       return 0
     fi
     if same_file "$a" "$plan"; then
-      chmod 600 "$AGENT_TARGET"
+      chmod go-rwx "$AGENT_TARGET"
       say "$AGENT_PATH holds none of our hooks; left as it is"
       return 0
     fi
+    ours=1
     backup_settings "$AGENT_TARGET" "$SNAP"
     say "backup: $AGENT_TARGET.ai-dots.bak.$ts"
     if [ "${REG_FLAGS[$a]}" = rm-empty ] && { [ ! -s "$plan" ] || [ "$(jq -c . "$plan" 2>/dev/null)" = '{}' ]; }; then

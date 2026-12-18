@@ -213,7 +213,7 @@ the installer stops there). For Hermes, whose hooks are a block in its
 top-level `key:` lines, or one with a `hooks:` key of yours; it then prints
 the block, or next to your own `hooks:` key just its entries, to add by
 hand ([docs/agents/hermes.md](agents/hermes.md), "Limits"). It writes through a symlink onto the real file,
-mode 600, after a backup `<file>.ai-dots.bak.<epoch>` next to that file; of
+mode 600 (mode 400 where you made that file read-only), after a backup `<file>.ai-dots.bak.<epoch>` next to that file; of
 those it keeps the newest two and prunes no file of any other name (the
 `<file>.bak.<epoch>` backups of releases up to 1.7.2 are yours to delete). When the
 backup cannot be written, `install.sh` and `uninstall.sh` end with an error
