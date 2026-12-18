@@ -70,11 +70,13 @@ theme_color() {
   printf '%s\n' "$hex"
 }
 
-# jq, for the repo's wiring (hooks/claude-hooks.json): helper_sub is the
+# jq, for the repo's wiring (hooks/<agent>-hooks.json): helper_sub is the
 # helper's subcommand in a hook command, what stands between the helper's
-# name and "||". tests/capture.sh and tests/replay.sh prepend it.
+# name and "||", or the end of a command that runs without a shell.
+# tests/capture.sh, tests/replay.sh, tests/codex.sh and tests/adapters.sh
+# prepend it.
 # shellcheck disable=SC2034  # the suites read it
-WSDOTS_HELPER_SUB='def helper_sub: capture("omarchy-agent-alert (?<sub>[a-z-][^|]*?) *\\|\\|").sub;'
+WSDOTS_HELPER_SUB='def helper_sub: capture("omarchy-agent-alert (?<sub>[a-z-][^|]*?) *(\\|\\||$)").sub;'
 
 # --- state file -------------------------------------------------------------
 
