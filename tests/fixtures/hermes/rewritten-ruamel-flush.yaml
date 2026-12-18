@@ -9,12 +9,6 @@ hooks:
       ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
       --agent hermes running
     timeout: 10
-  pre_tool_call:
-  - command: 
-      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
-      --agent hermes input
-    matcher: clarify
-    timeout: 10
   post_tool_call:
   - command: 
       ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
