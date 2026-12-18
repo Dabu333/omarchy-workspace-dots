@@ -110,11 +110,12 @@ payload=""
 # key and the log only as an entry of that list.
 AGENT=""
 # What the adapter reads from the payload (agent_read): the session id, and
-# the event's name for the log. AGENT_COMM is the adapter's: the name of the
-# agent's process.
+# the event's name for the log. What it may declare besides (docs/design.md,
+# "Agents and adapters"): AGENT_ARGV0, AGENT_CHILDREN, AGENT_PID_SESSIONS
+# and, per event, CHILD. Set here, so that nothing in the environment can.
 SID=""
 EVENT=""
-AGENT_COMM=""
+AGENT_ARGV0=""
 # The unit separator: splits the fields jq hands back in one line (current,
 # and the adapters' payload fields).
 US=$'\x1f'
@@ -162,29 +163,46 @@ plain() {
 # Hyprland client list (CLIENT_ROWS; with none it walks up to init). Depth
 # varies (bash -> claude -> bash -> foot), so walk until something matches.
 # Sets WALK_WS to the workspace id and WALK_WIN to every window address of
-# that ancestor (newline separated), WALK_AGENT to the first ancestor named
-# AGENT_COMM (what liveness pruning checks), and WALK_PIDS / WALK_COMMS to
-# the processes passed below the window, in order. Returns 0 at a window, 2
+# that ancestor (newline separated), WALK_OWNER to the agent of the nearest
+# ancestor that is one (its comm is in a registry row, COMM_OWNER), and
+# WALK_AGENT to that ancestor's pid when the agent is $AGENT (what liveness
+# pruning checks); names further up count no more: a harness started inside
+# another agent's session is that harness. An ancestor whose comm is a
+# version number (Claude Code's versions/<version>, run by a launcher of
+# its own) is $AGENT when its argv0 matches the adapter's AGENT_ARGV0, read
+# only then. WALK_PIDS / WALK_COMMS are the processes passed below the
+# window, in order. Returns 0 at a window, 2
 # at an ancestor whose windows are on several workspaces (WALK_WS stays
 # empty), 1 when no ancestor owns a window.
 WALK_WS=""
 WALK_WIN=""
 WALK_AGENT=""
+WALK_OWNER=""
 WALK_PIDS=()
 WALK_COMMS=()
 walk_up() {
-  local pid=$1 rows ppid comm line ws addr first wins guard=0
+  local pid=$1 rows ppid comm line ws addr first wins a0 guard=0
   local -a status
   WALK_WS=""
   WALK_WIN=""
   WALK_AGENT=""
+  WALK_OWNER=""
   WALK_PIDS=()
   WALK_COMMS=()
   while [ "${pid:-0}" -gt 1 ] && [ "$guard" -lt 40 ]; do
     guard=$((guard + 1))
     comm=""
     IFS= read -r comm 2>/dev/null <"/proc/$pid/comm"
-    [ "$comm" = "$AGENT_COMM" ] && [ -z "$WALK_AGENT" ] && WALK_AGENT=$pid
+    if [ -z "$WALK_OWNER" ] && [ -n "$comm" ]; then
+      WALK_OWNER=${COMM_OWNER[$comm]-}
+      if [ -z "$WALK_OWNER" ] && [ -n "$AGENT_ARGV0" ] && [[ $comm == [0-9]* && $comm =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+        a0=""
+        IFS= read -r -d "" a0 2>/dev/null <"/proc/$pid/cmdline"
+        # shellcheck disable=SC2053 # AGENT_ARGV0 is a glob
+        [[ $a0 != $AGENT_ARGV0 ]] || WALK_OWNER=$AGENT
+      fi
+      [ "$WALK_OWNER" != "$AGENT" ] || WALK_AGENT=$pid
+    fi
 
     # Every window this pid owns: "ws addr" per line.
     rows=${CLIENT_ROWS[$pid]-}
@@ -693,11 +711,11 @@ if [ "$cmd" = clear ] && [ "${1:-}" = "--sid" ] && [ -n "${2:-}" ] && [ "${3:-}"
   exit 0
 fi
 
-# The adapter: its path from the list entry, its two functions, then the
-# session id it read. One that fails valid_id is emptied before the log line.
+# The adapter: its path from the list entry, its two functions and its
+# row's process names, then the session id it read. One that fails valid_id is emptied before the log line.
 # shellcheck source=/dev/null # lib/agents/*.sh, shellchecked by tests/run-headless.sh
 . "$LIB/agents/$AGENT.sh" 2>/dev/null
-{ declare -F agent_read agent_event >/dev/null && [ -n "$AGENT_COMM" ]; } ||
+{ declare -F agent_read agent_event >/dev/null && [ "${REG_COMM[$AGENT]}" != - ]; } ||
   { drop "no adapter lib/agents/$AGENT.sh, or not a whole one"; exit 0; }
 agent_read
 valid_id "$SID" || { SID=""; drop "no session id, or not one of [A-Za-z0-9._-]{1,128}"; exit 0; }

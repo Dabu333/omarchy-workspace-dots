@@ -18,7 +18,9 @@ need jq sha1sum
 
 scratch_state
 HD=""; HSRV=""; HCLI="" # the fake herdr of case 12b
+HOSTD=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-hosts.XXXXXX") # the hosts of `under`
 cleanup() {
+  rm -rf "$HOSTD"
   [ -z "$HSRV" ] || kill "$HSRV" 2>/dev/null
   [ -z "$HCLI" ] || kill "$HCLI" 2>/dev/null
   [ -z "$HD" ] || rm -rf "$HD"
@@ -60,6 +62,36 @@ heard() { # heard <file>|"" <what>: the one file the player was handed since the
   ok "$2 -> ${1:-silent}"
 }
 state_is() { [ "$(jq -r .state <<<"$(record "$S")")" = "$1" ]; }
+
+# Process chains. `under <host>... -- <command>` runs <command> (the helper)
+# detached from this test (setsid: none of its ancestors is above it), as
+# the child of a chain of hosts, outermost first. A host is bash run under
+# the name <host> (a symlink; a name with a slash is a path below $HOSTD, so
+# argv0 holds it), so its process name (comm) is the last part of <host>.
+# The payload is $HOSTD/payload; the innermost host leaves its pid in
+# $HOSTD/pid and the command's exit code in $HOSTD/done. The client map
+# is UNDER_MAP; without one the outermost host owns window abc on
+# workspace 2.
+cat >"$HOSTD/run.sh" <<'RUN'
+d=$1; shift
+[ -n "${AGENT_ALERT_CLIENT_MAP:-}" ] || export AGENT_ALERT_CLIENT_MAP="$$ 2 abc"
+if [ "$1" != -- ]; then "$d/$1" "$d/run.sh" "$d" "${@:2}"; exit 0; fi
+shift
+echo $$ >"$d/pid"
+"$@" <"$d/payload"
+echo $? >"$d/done"
+RUN
+under() {
+  local h
+  for h in "$@"; do
+    [ "$h" != -- ] || break
+    mkdir -p "$HOSTD/$(dirname "$h")" && ln -sfn "$BASH" "$HOSTD/$h"
+  done
+  rm -f "$HOSTD/pid" "$HOSTD/done"
+  AGENT_ALERT_CLIENT_MAP=${UNDER_MAP:-} setsid -f "$HOSTD/$1" "$HOSTD/run.sh" "$HOSTD" "${@:2}" </dev/null >/dev/null 2>&1
+  wait_for 5 "the command under $*" test -s "$HOSTD/done" || fail "the command under $* did not finish within 5 s"
+  HOSTPID=$(cat "$HOSTD/pid")
+}
 
 # Tool payloads. X is the prompted tool, Y a sibling, Q a question. QA is Q
 # answered: Claude Code adds answers and annotations to tool_input before the
@@ -1048,12 +1080,12 @@ reset
 # 21i. what an adapter hands to write_state for jq is `--arg name value` or
 # `--argjson name value` under names of its own: another jq option, a name
 # the core's programs use, or an option cut short writes one log line and no
-# record. An adapter that names no process (AGENT_COMM) is none. Run with a
-# copy of the plugin folder whose adapter passes on what STUB_OPTS holds.
+# record. An agent whose registry row names no process (comm "-") has no
+# whole adapter. Run with a copy of the plugin folder whose adapter passes
+# on what STUB_OPTS holds.
 STUBD=$(mktemp -d)
 cp -r "$(dirname "$REAL")/../bin" "$(dirname "$REAL")/../lib" "$STUBD/"
 cat >"$STUBD/lib/agents/claude.sh" <<'STUB'
-AGENT_COMM=${STUB_COMM-claude}
 agent_read() { SID=unit-test EVENT=Stop; }
 # shellcheck disable=SC2086 # the options, one word each
 agent_event() { write_state done '' '' '' $STUB_OPTS; }
@@ -1070,10 +1102,11 @@ rm -f "$ALOG"
 stub "--arg mine 1 --argjson more [2]"
 { state_is done && [ ! -e "$ALOG" ]; } || fail "an adapter's own two variables: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
 reset
-STUB_COMM="" stub ""
-{ [ ! -e "$WSDOTS_STATE" ] && grep -q 'not a whole one' "$ALOG"; } || fail "an adapter without AGENT_COMM: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+sed -i 's/^claude\( *[a-z-]* *[^ ]* *\)[^ ]*/claude\1-/' "$STUBD/lib/agents/registry"
+stub ""
+{ [ ! -e "$WSDOTS_STATE" ] && grep -q 'not a whole one' "$ALOG"; } || fail "a row without a process name: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
 rm -rf "$STUBD" "$ALOG"
-ok "write_state passes on an adapter's own --arg/--argjson variables only; an adapter without AGENT_COMM is none"
+ok "write_state passes on an adapter's own --arg/--argjson variables only; a row without a process name has no whole adapter"
 reset
 
 # 21j. the registry (lib/agents/registry) names the agents. A row that fails
@@ -1130,6 +1163,35 @@ jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev Stop)" | AGENT_ALERT_AGENT_PI
   fail "a registered agent without an adapter: $(cat "$WSDOTS_STATE" 2>/dev/null) log '$(cat "$ALOG" 2>/dev/null)'"
 rm -rf "$REGD" "$ALOG"
 ok "registry: ${#BADROWS[@]} rows that fail a pattern are ignored, the rows after them count; a registered agent without an adapter is one log line"
+reset
+
+# 21k. which agent a hook runs under: the nearest ancestor whose process name
+# (comm) is in a registry row's comm column decides, and names further up
+# count no more. A Claude Code started under a version number (a launcher
+# that execs ~/.local/share/claude/versions/<version>) is told by argv0
+# (AGENT_ARGV0 of lib/agents/claude.sh). The chains run detached (`under`),
+# so no agent this test itself runs under is above them.
+S=unit-test
+reset
+jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" >"$HOSTD/payload"
+pid_of() { jq -r --arg k "$1" '.sessions[$k] | if . == null then "none" else .pid end' "$WSDOTS_STATE" 2>/dev/null || echo none; }
+under claude.exe -- "$WSDOTS_HELPER" running
+[ "$(pid_of "claude:$S")" = "$HOSTPID" ] || fail "under a process named claude.exe: $(cat "$WSDOTS_STATE" 2>/dev/null)"
+ok "a process named by the row's second name (claude.exe) is the agent: the record holds its pid"
+reset
+under v/claude/versions/2.1.341 -- "$WSDOTS_HELPER" running
+[ "$(pid_of "claude:$S")" = "$HOSTPID" ] || fail "under 2.1.341 started as .../claude/versions/2.1.341: $(cat "$WSDOTS_STATE" 2>/dev/null)"
+ok "a process named 2.1.341 whose argv0 is .../claude/versions/2.1.341 is Claude Code"
+reset
+under v/other/2.1.341 -- "$WSDOTS_HELPER" running
+[ "$(pid_of "claude:$S")" = null ] || fail "under 2.1.341 started as .../other/2.1.341: $(cat "$WSDOTS_STATE" 2>/dev/null)"
+reset
+under claude codex -- "$WSDOTS_HELPER" running
+[ "$(pid_of "claude:$S")" = null ] || fail "a Claude hook under codex under claude: $(cat "$WSDOTS_STATE" 2>/dev/null)"
+reset
+under claude codex -- "$WSDOTS_HELPER" --agent codex running
+[ "$(pid_of "codex:$S")" = "$HOSTPID" ] || fail "a Codex hook under codex under claude: $(cat "$WSDOTS_STATE" 2>/dev/null)"
+ok "under codex under claude, codex is the agent: a Codex hook gets codex's pid, a Claude hook none; a 2.1.341 started from elsewhere is no agent"
 reset
 
 echo "PASS: tests/helper.sh"

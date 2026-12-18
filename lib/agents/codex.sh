@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034,SC2154  # a sourced adapter: the helper reads AGENT_COMM, SID and EVENT, and sets payload and US
+# shellcheck shell=bash disable=SC2034,SC2154  # a sourced adapter: the helper reads SID and EVENT, and sets payload and US
 # lib/agents/codex.sh — the Codex adapter of omarchy-agent-alert.
 # Sourced by the helper for `--agent codex`. It reads Codex's hook payload
 # and turns each event into the core's input (docs/design.md, "Agents and
@@ -59,10 +59,6 @@
 # thread only. Such a subagent stays listed until the user's next prompt,
 # which starts the list afresh; a subagent still at work then is listed
 # again by its next tool event.
-
-# The process the session lives in: liveness pruning checks the first
-# ancestor of the hook with this name.
-AGENT_COMM=codex
 
 # FP: the fingerprint of the tool call (see header). sha1sum is a process,
 # so only the events whose open-expr reads $fp call this.
