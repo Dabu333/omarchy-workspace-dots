@@ -9,9 +9,11 @@
 #     --agent, as its hooks call the helper up to v1.6.2, is accepted for
 #     claude);
 #   - every timeout of the wiring is at most 10 s;
-#   - every payload of tests/fixtures/<agent>/*.jsonl, plus {}, text that is
-#     no JSON and a 1 MB payload, makes the helper print nothing on stdout or
-#     stderr and exit 0, under each subcommand the wiring uses;
+#   - every payload of tests/fixtures/<agent>/*.jsonl (Claude Code's: the
+#     traces at the top of tests/fixtures/), under the subcommands its event
+#     is wired to, and {}, text that is no JSON and a 1 MB payload under
+#     each subcommand the wiring uses, makes the helper print nothing on
+#     stdout or stderr and exit 0; an agent without a fixture event fails;
 #   - of the events the agent's hooks can decide a tool call by (DECIDING),
 #     we wire only those DECIDING_NEEDED gives a reason for;
 #   - yaml shape: no fail_closed, no ${ in the wiring;
@@ -25,6 +27,7 @@
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need jq
+US=$'\x1f'
 ROOT=$(cd "${1:-$WSDOTS_TESTS_DIR/..}" && pwd)
 H=$ROOT/bin/omarchy-agent-alert
 [ -x "$H" ] || fail "helper not found: $H"
@@ -108,27 +111,45 @@ for a in "${AGENTS[@]}"; do
     fi
   done
 
-  # the helper prints nothing and exits 0, whatever the payload
-  payloads=$(mktemp "${TMPDIR:-/tmp}/wsdots-payloads.XXXXXX")
-  { echo '{}'; echo 'no json at all'
-    for f in "$ROOT/tests/fixtures/$a"/*.jsonl; do [ ! -f "$f" ] || jq -c 'select(.payload) | .payload' "$f"; done
-  } >"$payloads"
-  n=0
+  # the helper prints nothing and exits 0, whatever the payload: every
+  # fixture event of a wired event under the subcommands that event is
+  # wired to (every one for a wiring that is no JSON), and {}, text that is no JSON and a 1 MB
+  # payload under each subcommand. Claude Code's traces lie at the top of
+  # tests/fixtures/ (tests/replay.sh reads them there).
+  declare -A EVSUB=()
+  if [ "$shape" != yaml ] && [ "$shape" != file ]; then
+    while IFS=$US read -r e sub; do EVSUB[$e]+=$sub$'\n'; done < <(jq -r "$WSDOTS_HELPER_SUB"'to_entries[]
+      | select(.value | type == "array") | .key as $e | [.value[] | .. | objects | .command? | strings | helper_sub] | unique[] | [$e, .] | join("\u001f")' "$wiring")
+  fi
+  fx=("$ROOT/tests/fixtures/$a"/*.jsonl)
+  [ "$a" != claude ] || fx+=("$ROOT"/tests/fixtures/*.jsonl)
+  allsubs=$(sort -u <<<"$subs")
+  n=0 nfx=0
+  call() { # call <sub> <payload file>
+    local out rc w
+    read -r -a w <<<"$1"
+    out=$("$H" "${w[@]}" <"$2" 2>&1)
+    rc=$?
+    { [ "$rc" = 0 ] && [ -z "$out" ]; } || fail "$a: '$1' with $(head -c 120 "$2"): exit $rc, output '$out'"
+    n=$((n + 1))
+  }
+  one=$(mktemp "${TMPDIR:-/tmp}/wsdots-payload.XXXXXX")
+  while IFS=$US read -r e p; do
+    # an event the JSON wiring does not name never reaches the helper
+    if [ "$shape" = yaml ] || [ "$shape" = file ]; then evsubs=$allsubs; else evsubs=${EVSUB[$e]-}; fi
+    [ -n "$evsubs" ] || continue
+    printf '%s\n' "$p" >"$one"
+    while IFS= read -r sub; do [ -z "$sub" ] || call "$sub" "$one"; done <<<"$evsubs"
+    nfx=$((nfx + 1))
+  done < <(for f in "${fx[@]}"; do [ ! -f "$f" ] || jq -r 'select(.payload) | [.payload.hook_event_name // "", (.payload | tojson)] | join("\u001f")' "$f"; done)
+  [ "$nfx" -gt 0 ] || fail "$a: no fixture event of a wired event (tests/fixtures/$a/*.jsonl)"
   while IFS= read -r sub; do
     [ -n "$sub" ] || continue
-    read -r -a w <<<"$sub"
-    while IFS= read -r p; do
-      out=$(printf '%s\n' "$p" | "$H" "${w[@]}" 2>&1)
-      rc=$?
-      { [ "$rc" = 0 ] && [ -z "$out" ]; } || fail "$a: '$sub' with $(head -c 120 <<<"$p"): exit $rc, output '$out'"
-      n=$((n + 1))
-    done <"$payloads"
-    out=$("$H" "${w[@]}" <"$BIG" 2>&1)
-    rc=$?
-    { [ "$rc" = 0 ] && [ -z "$out" ]; } || fail "$a: '$sub' with a 1 MB payload: exit $rc, output '$out'"
-    n=$((n + 1))
-  done < <(sort -u <<<"$subs")
-  rm -f "$payloads"
-  ok "$a ($shape): whole; $(grep -c . <<<"$subs") wired commands, each the helper with a state for $a, timeouts at most 10 s; deciding events justified; $n helper calls silent, exit 0"
+    for p in '{}' 'no json at all'; do printf '%s\n' "$p" >"$one"; call "$sub" "$one"; done
+    call "$sub" "$BIG"
+  done <<<"$allsubs"
+  rm -f "$one"
+  unset EVSUB
+  ok "$a ($shape): whole; $(grep -c . <<<"$subs") wired commands, each the helper with a state for $a, timeouts at most 10 s; deciding events justified; $nfx fixture events, $n helper calls, all silent with exit 0"
 done
 echo "PASS: tests/adapters.sh (${#AGENTS[@]} agents)"
