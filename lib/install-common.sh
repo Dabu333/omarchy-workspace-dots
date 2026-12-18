@@ -237,7 +237,8 @@ plan_key() { # plan_key install|uninstall <agent>
 # starts a line there, this text does not),
 # a block cut at the end without its last newline, or a plan that does not
 # hold exactly one current block and no retired one (install) or still holds
-# one (uninstall); yaml-shape, on install, a document that is not plain.
+# one (uninstall); yaml-hooks, on install, a top-level hooks key of the
+# user's; yaml-shape, on install, a document that is not plain.
 # Plain: past our blocks, every line that is not blank, a comment or
 # indented is "key:" in column 0, the key [A-Za-z0-9_-] or in quotes
 # without a backslash, but for one "---" as the first such line. Only then
@@ -277,7 +278,7 @@ plan_yaml() { # plan_yaml install|uninstall <agent>
         | if any($bs[]; . as $b | $r | count($b) > 0) then "yaml-doubt\n" else "ok\n" + $r end
       else cutall($old) as $t0 | ($t0 | cutall([$now])) as $bare
         | if $bare | plain | not then "yaml-shape\n"
-          elif $bare | test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then "hooks\n"
+          elif $bare | test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then "yaml-hooks\n"
           else (if ($t0 | count($now)) == 1 then $t0
                 else $bare | (if . == "" or endswith("\n") then . else . + "\n" end) + $now end) as $r
             | if ($r | count($now)) == 1 and all($old[]; . as $b | $r | count($b) == 0) then "ok\n" + $r else "yaml-doubt\n" end
@@ -286,7 +287,7 @@ plan_yaml() { # plan_yaml install|uninstall <agent>
   IFS= read -r why <"$out" || return 1
   case $why in
   ok) tail -n +2 -- "$out" ;;
-  yaml-mix | yaml-doubt | yaml-shape) PLAN_WHY=$why; return 1 ;;
+  yaml-mix | yaml-doubt | yaml-shape | yaml-hooks) PLAN_WHY=$why; return 1 ;;
   *) return 1 ;;
   esac
 }
@@ -314,7 +315,7 @@ plan_file() { # plan_file install|uninstall <agent> present|absent
 # PLAN_WHY when there is one more precise than "cannot read it": not-file
 # (a folder, a link that leads nowhere), json (the plan of a JSON shape is
 # not exactly one JSON object: two values, say), json-empty (so, as the file
-# is empty or blank), yaml-mix, yaml-doubt, yaml-shape.
+# is empty or blank), yaml-mix, yaml-doubt, yaml-shape, yaml-hooks.
 plan_now() {
   local fn=plan_${REG_SHAPE[$2]//-/_}
   PLAN_WHY=""
@@ -372,7 +373,7 @@ write_target() {
 # the registry always wires (detect -) ends the installer, as the hooks are
 # its purpose; any other is left out with a warning.
 refused() {
-  local base
+  local base block
   base=$(basename "$AGENT_PATH")
   if [ "${REG_DETECT[$1]}" = - ]; then
     case $PLAN_WHY in
@@ -386,6 +387,7 @@ refused() {
   case $PLAN_WHY in
   not-file) warn "$AGENT_PATH is not a regular file; left exactly as it is, no $LABEL hooks added" ;;
   yaml-mix) warn "$AGENT_PATH: lines of your own follow our block, indented under its hooks key; left exactly as it is, no $LABEL hooks added. Move those lines out of our block by hand (or remove the block), then run install.sh again" ;;
+  yaml-hooks) warn "$AGENT_PATH has a hooks: key of its own; left exactly as it is, no $LABEL hooks added" ;;
   yaml-shape) warn "$AGENT_PATH is not a plain list of top-level keys in the first column (it starts with a byte order mark, is indented or in braces as a whole, has a '...' or a second '---' line, a merge key, or a key this installer cannot read); left exactly as it is, no $LABEL hooks added" ;;
   yaml-doubt) warn "$AGENT_PATH has Windows line ends or another line break that is no newline, ends in our block without its last newline, or holds our block in a way this installer cannot take apart; left exactly as it is, no $LABEL hooks added" ;;
   *)
@@ -396,8 +398,16 @@ refused() {
     fi
     ;;
   esac
-  [ "${REG_SHAPE[$1]}" != yaml ] || [ "$PLAN_WHY" = yaml-mix ] ||
-    printf '\nTo add them by hand, put this block into %s:\n\n%s\n' "$AGENT_PATH" "$(cat "$WIRING")"
+  # The block to paste by hand. Next to a hooks key of the user's it goes
+  # without its own "hooks:" line: a second hooks key would take the place
+  # of the first, and the user's own hooks would stop running.
+  [ "${REG_SHAPE[$1]}" = yaml ] && [ "$PLAN_WHY" != yaml-mix ] || return 0
+  block=$(<"$WIRING")
+  if [ "$PLAN_WHY" = yaml-hooks ]; then
+    printf '\nTo add them by hand, put these entries under the hooks: key %s already has, never a second hooks: key (a loader keeps only the last one, and your own hooks would stop running). Where your key already holds one of these events, add our "- command" entry to that event'"'"'s list instead of a second key for the event:\n\n%s\n' "$AGENT_PATH" "${block#hooks:$'\n'}"
+  else
+    printf '\nTo add them by hand, put this block into %s:\n\n%s\n' "$AGENT_PATH" "$block"
+  fi
 }
 
 # The question before a change, when the agent's install file asks none of

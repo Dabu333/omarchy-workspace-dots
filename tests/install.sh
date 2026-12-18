@@ -933,4 +933,26 @@ done
 yaml_to install 'model: x' "model: x\n$BLOCK"
 rm -f "$F" "$F".*bak.* "$T/fake/zyamltool"
 ok "zyaml: a hooks key in a form the text test missed, and a document the append would break, are refused byte for byte on both scripts; plain documents (comments, ---, quoted keys, block scalars, no last newline) get the block"
+# --- L1: a hooks key of the user's is named, and no second one is suggested -------
+# The refusal says the file has a hooks key of its own and prints our event
+# entries without their "hooks:" line: pasted as a second hooks key they
+# would switch the user's own hooks off. Any other refusal prints the block whole.
+ztool zyaml
+F=$HOME/.zyaml/config.yaml; mkdir -p "$(dirname "$F")"
+for c in 'model: x\nhooks:\n  on_tool_call:\n    - command: mine\n' 'model: x\n"hooks" : []\n'; do
+  printf '%b' "$c" >"$F"
+  keep "zyaml '$c', install" "$F" "$PLUGIN/install.sh" --yes
+  grep -q "$F has a hooks: key of its own" "$T/keep.out" || fail "zyaml '$c': the refusal does not name the user's hooks key: $(cat "$T/keep.out")"
+  ! grep -q "is not a hooks file this installer can read" "$T/keep.out" || fail "zyaml '$c': still called a file the installer cannot read"
+  sed -n '/^To add them by hand/,$p' "$T/keep.out" >"$T/advice"
+  grep -q 'never a second hooks: key' "$T/advice" || fail "zyaml '$c': the advice does not warn of a second hooks key: $(cat "$T/advice")"
+  ! grep -qx 'hooks:' "$T/advice" || fail "zyaml '$c': the block to paste still starts with its own hooks: line"
+  [ "$(tail -n +2 "$PLUGIN/hooks/zyaml-hooks.yaml" | grep -Fxc -f - "$T/advice")" = "$(tail -n +2 "$PLUGIN/hooks/zyaml-hooks.yaml" | wc -l)" ] ||
+    fail "zyaml '$c': the event entries are not printed: $(cat "$T/advice")"
+done
+printf '{model: x}\n' >"$F"
+keep "zyaml, another refusal" "$F" "$PLUGIN/install.sh" --yes
+sed -n '/^To add them by hand/,$p' "$T/keep.out" | grep -qx 'hooks:' || fail "zyaml, a refusal without a hooks key of the user's: the block is not printed whole"
+rm -f "$F" "$T/fake/zyamltool"
+ok "zyaml, a hooks key of the user's: named as the reason; the event entries printed without a second hooks: line, with the warning; any other refusal prints the whole block"
 echo PASS
