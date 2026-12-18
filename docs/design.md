@@ -139,11 +139,17 @@ its tests.
 ### The registry
 
 `lib/agents/registry` lists the agents, one row each, eight columns
-separated by spaces. `#` starts a comment and `-` is an empty cell. The
-helper and the installer read it as text through `lib/registry.sh`; it is
-never sourced. A row whose cells do not all match is ignored (the installer
-names its line), and so is a later row with a name or a process name an
-earlier row already has.
+separated by spaces. `#` starts a comment and `-` is an empty cell. It is
+read as text, never sourced. The installer and the tests read it through
+`lib/registry.sh`, which checks every cell: a row whose cells do not all
+match is ignored and named by its line, and so is a later row with a name
+or a process name an earlier row already has (`tests/adapters.sh` fails on
+any such row in the shipped file). The helper reads it on every call in one
+pass of `read` and checks only what it uses: eight columns, the name's
+pattern (a path, a record key and the log are built from it) and the
+process names' characters (so that splitting them meets no glob
+character); the first row of a name, and the first to name a process,
+wins.
 
 | Column | What | Pattern |
 |---|---|---|

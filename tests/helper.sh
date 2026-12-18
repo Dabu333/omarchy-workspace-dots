@@ -1110,35 +1110,30 @@ rm -rf "$STUBD" "$ALOG"
 ok "write_state passes on an adapter's own --arg/--argjson variables only; a row without a process name has no whole adapter"
 reset
 
-# 21j. the registry (lib/agents/registry) names the agents. A row that fails
-# one of its patterns is ignored as a whole, and the rows after it still
-# count; a row without an adapter file is one log line. Run with a copy of
-# the plugin folder in which every bad row's name has a whole adapter.
+# 21j. the registry (lib/agents/registry) names the agents. The helper
+# checks what it uses (docs/design.md, "The registry"; every column is
+# checked by the installer, tests/install.sh): a row without eight columns,
+# with a name or process names off their patterns, or a second row of a
+# name is ignored as a whole, and the rows after it still count; a row
+# without an adapter file is one log line. Run with a copy of the plugin
+# folder in which every bad row's name has a whole adapter.
 REGD=$(mktemp -d)
 cp -r "$(dirname "$REAL")/../bin" "$(dirname "$REAL")/../lib" "$REGD/"
 REGF=$REGD/lib/agents/registry
 BADROWS=(
-  'bada events - bada ~/../x - f -'
-  'badb events - badb /etc - f -'
   'badc events - badc ~/.c - f'
-  'badd shell - badd ~/.d - f -'
-  'bade events - claude ~/.e - f -'
-  'badf events - badf ~/.f lower f -'
-  'badg events - badg ~/.g - /etc/passwd -'
-  'badh events - badh ~/.h - a/../f -'
-  'badi events $(touch) badi ~/.i - f -'
-  'badk events -x badk ~/.k - f -'
-  'badl events - abcdefghijklmnop ~/.l - f -'
-  'badm events - badm ~/.m - f all'
   'badn events - badn ~/.n - f - extra'
   'bado events - bad* ~/.o - f -'
-  'badp events - badp ~/.p - f/ -'
+  'badq events - badq,b$(id) ~/.q - f -'
+  'Badr events - badr ~/.r - f -'
+  'bad-s events - bads ~/.s - f -'
+  'badtabcdefghijklm events - badt ~/.t - f -'
   'claude events - other ~/.y - f -'
 )
 for row in "${BADROWS[@]}"; do
   printf '%s\n' "$row" >>"$REGF"
   name=${row%% *}
-  [ "$name" = claude ] || cp "$REGD/lib/agents/claude.sh" "$REGD/lib/agents/$name.sh"
+  [ "$name" = claude ] || cp "$REGD/lib/agents/claude.sh" "$REGD/lib/agents/$name.sh" 2>/dev/null || true
 done
 printf '%s\n' 'goodz events - goodz ~/.goodz - settings.json - # after the bad ones' 'gemini events - gemini ~/.gemini - settings.json -' >>"$REGF"
 cp "$REGD/lib/agents/claude.sh" "$REGD/lib/agents/goodz.sh"

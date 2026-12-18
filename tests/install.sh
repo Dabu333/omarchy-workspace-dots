@@ -833,13 +833,22 @@ w=$(grep -n 'Claude Code 2.1.100 is older than' "$T/old.out" | cut -d: -f1); s2=
 { [ -n "$w" ] && [ -n "$s2" ] && [ "$w" -lt "$s2" ]; } || fail "old Claude Code: the warning is not before step 2 (line $w, step 2 at ${s2:-none}): $(cat "$T/old.out")"
 printf '#!/bin/bash\necho "2.1.258 (Claude Code)"\n' >"$T/fake/claude"
 ok "an old Claude Code is named in the preflight, before anything is installed"
-# The registry's home and file cells: no path segment empty or ".".
-for row in 'zz events - zz ~/a//b - x -' 'zz events - zz ~/a/ - x -' 'zz events - zz ~/. - x -' 'zz events - zz ~/./a - x -' \
+# The registry, as the installer reads it (lib/registry.sh): a row that
+# fails one pattern of any column, or names a name or a process another row
+# has, is a bad row, named by its line; the rows around it still count.
+for row in 'bada events - bada ~/../x - f -' 'badb events - badb /etc - f -' 'badc events - badc ~/.c - f' \
+  'badd shell - badd ~/.d - f -' 'bade events - claude ~/.e - f -' 'badf events - badf ~/.f lower f -' \
+  'badg events - badg ~/.g - /etc/passwd -' 'badh events - badh ~/.h - a/../f -' 'badi events $(touch) badi ~/.i - f -' \
+  'badk events -x badk ~/.k - f -' 'badl events - abcdefghijklmnop ~/.l - f -' 'badm events - badm ~/.m - f all' \
+  'badn events - badn ~/.n - f - extra' 'bado events - bad* ~/.o - f -' 'badp events - badp ~/.p - f/ -' \
+  'claude events - other ~/.y - f -' 'Badr events - badr ~/.r - f -' \
+  'zz events - zz ~/a//b - x -' 'zz events - zz ~/a/ - x -' 'zz events - zz ~/. - x -' 'zz events - zz ~/./a - x -' \
   'zz events - zz ~/a - x//y -' 'zz events - zz ~/a - . -' 'zz events - zz ~/a - ./x -' 'zz events - zz ~/a - x/. -'; do
-  printf '%s\n' "$row" >"$T/reg1"
-  [ "$(bash -c '. "$1/lib/registry.sh"; registry_rows "$2"; echo "${#AGENTS[@]} ${REG_BAD[*]}"' _ "$PLUGIN" "$T/reg1")" = "0 1" ] || fail "registry row taken: $row"
+  printf '%s\n' 'claude events - claude ~/.claude - settings.json -' "$row" 'goodz events - goodz ~/.goodz - f - # a comment' >"$T/reg1"
+  got=$(bash -c '. "$1/lib/registry.sh"; registry_rows "$2"; echo "${AGENTS[*]} / ${REG_BAD[*]}"' _ "$PLUGIN" "$T/reg1")
+  [ "$got" = "claude goodz / 2" ] || fail "registry row '$row': agents / bad lines are '$got'"
 done
 printf '%s\n' 'zz events - zz ~/.a/b - c/.d -' >"$T/reg1"
-[ "$(bash -c '. "$1/lib/registry.sh"; registry_rows "$2"; echo "${#AGENTS[@]}"' _ "$PLUGIN" "$T/reg1")" = 1 ] || fail "registry row ~/.a/b c/.d refused"
-ok "registry: a home or file cell with an empty or \".\" path segment is a bad row"
+[ "$(bash -c '. "$1/lib/registry.sh"; registry_rows "$2"; echo "${AGENTS[@]}"' _ "$PLUGIN" "$T/reg1")" = zz ] || fail "registry row ~/.a/b c/.d refused"
+ok "registry: a row off any column's pattern (a home or file cell with an empty or \".\" path segment too), or a second name or process, is a bad row named by its line"
 echo PASS

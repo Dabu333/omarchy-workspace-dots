@@ -1,5 +1,4 @@
 #!/bin/bash
-# shellcheck disable=SC2329 # write_state and clear_record are called by the adapters, sourced at run time
 # omarchy-agent-alert — record per-session coding-agent state for the bar.
 #
 # Driven by an agent's hooks; the payload arrives on stdin as JSON:
@@ -109,7 +108,7 @@ payload=""
 [ -n "$payload" ] || payload='{}'
 
 # The agents the helper knows are the rows of lib/agents/registry (AGENTS,
-# read below by lib/registry.sh). An agent's name reaches a path, a record
+# read below). An agent's name reaches a path, a record
 # key and the log only as an entry of that list.
 AGENT=""
 # What the adapter reads from the payload (agent_read): the session id, and
@@ -151,6 +150,16 @@ STORED_BG='(if (.sessions[$key] | type) == "object" then [$key, $child]
 # the adapter declares AGENT_PID_SESSIONS=many, or it is a child's write.
 # shellcheck disable=SC2016
 PID_RULE='if $pid != null then .sessions |= with_entries(select(.key == $k or .value.pid != $pid)) else . end'
+# The parts of write_state's and clear_record's programs that only a call
+# about a child needs (CHILDREN, set by the dispatch when the adapter set
+# CHILD or declares AGENT_CHILDREN=bg). Every other call runs the programs
+# without them: jq's start-up grows with a program's length (the child
+# branches cost a clear 0.36 ms).
+CHILDREN=""
+W_GUARD=""
+# shellcheck disable=SC2016
+W_PLACE='{pid: $pid, ws: $wss, win: $wins}'
+W_PID='| '$PID_RULE
 
 # A session id: letters, digits, ".", "_", "-", 1 to 128 of them. Nothing
 # else becomes a record key or enters the log. LC_ALL=C: in other locales a
@@ -287,11 +296,26 @@ ROOT=${SELF%/*}/..
 # involved (MAYBE_HERDR, see write_state), an adapter by the dispatch below.
 LIB=$ROOT/lib
 MAYBE_HERDR=""
-# The registry: every row checked against its patterns, a bad row ignored
-# (lib/registry.sh). Read as text, one file read and no process.
-# shellcheck source=../lib/registry.sh
-. "$LIB/registry.sh" 2>/dev/null || exit 0
-registry_rows "$LIB/agents/registry"
+# The registry (lib/agents/registry), as the helper needs it: per row its
+# name and its process names. Read as text in one pass of `read`, no
+# process, nothing sourced; every column is checked against its pattern by
+# lib/registry.sh when install.sh runs. Checked here, on every call, only
+# what the helper uses: eight columns (a trailing comment aside); the name
+# ([a-z][a-z0-9]{0,15}, the first row of a name wins), as the adapter's
+# path, the record key and the log are built from it; the process names'
+# characters ([A-Za-z0-9._-] and commas), so that splitting them meets no
+# glob character (the first row to name a process owns it).
+AGENTS=()
+declare -A REG_COMM=() COMM_OWNER=()
+while IFS=$' \t' read -r -a REG_ROW || [ ${#REG_ROW[@]} != 0 ]; do
+  [[ ${#REG_ROW[@]} -ge 8 && (${#REG_ROW[@]} == 8 || ${REG_ROW[8]} == '#'*) && ${REG_ROW[0]} == [a-z]* && ${#REG_ROW[0]} -le 16 &&
+    ${REG_ROW[0]} != *[!a-z0-9]* && -z ${REG_COMM[${REG_ROW[0]}]+x} && ${REG_ROW[3]} != *[!A-Za-z0-9._,-]* ]] || continue
+  REG_COMM[${REG_ROW[0]}]=${REG_ROW[3]}
+  AGENTS+=("${REG_ROW[0]}")
+  IFS=,
+  for a in ${REG_ROW[3]}; do [ -n "${COMM_OWNER[$a]+x}" ] || COMM_OWNER[$a]=${REG_ROW[0]}; done
+  unset IFS
+done 2>/dev/null <"$LIB/agents/registry"
 
 # Sets RESOLVED_WS (one or more workspace ids, newline separated),
 # RESOLVED_WIN (window addresses, newline separated), RESOLVED_PID, and
@@ -684,13 +708,13 @@ write_state() {
   # keeps the parent's pid, ws and win: the pruning goes by the parent's
   # process, and no other record of the child's process is dropped.
   mutate "$STORED as \$r
-    | if ($guard) and (\$child == \"\" or \$r != null) then
+    | if ($guard)$W_GUARD then
         ($c) as \$c
-        | (if \$child == \"\" then {pid: \$pid, ws: \$wss, win: \$wins} else {pid: \$r.pid, ws: \$r.ws, win: \$r.win} end) as \$p
+        | $W_PLACE as \$p
         | (if \$legacy then del(.sessions[\$sid]) else . end)
         | .sessions[\$k] = {agent: \$agent, state: \$c.state, at: \$at, pid: \$p.pid, ws: \$p.ws, win: \$p.win,
                             open: \$c.open, bg: \$c.bg}
-        | if \$child == \"\" then $PID_RULE else . end
+        $W_PID
       else . end" \
     "${vars[@]}" --argjson wss "$WSJSON" --argjson wins "$WINJSON" \
     --argjson pid "${RESOLVED_PID:-null}"
@@ -729,6 +753,10 @@ clear_record() {
   local keep=false
   [ "${1:-}" = true ] && keep=true
   [ -n "$KEY" ] || return 0
+  if [ -z "$CHILDREN" ]; then
+    mutate "$CLEARED" "${STORED_ARGS[@]}" --argjson keep "$keep"
+    return 0
+  fi
   mutate "$STORED as \$r | if \$child != \"\" then
       if \$r == null then . else .sessions[\$k] |= (.bg = ((.bg // []) | map(select(. != \$child)))
         | .open = ((.open // []) | map(select(.by != \$child)))
@@ -768,7 +796,9 @@ fi
 # process names and its opt-ins, then the session id it read. One that
 # fails valid_id is emptied before the log line; a child id that fails it
 # ends the call.
-# shellcheck source=/dev/null # lib/agents/*.sh, shellchecked by tests/run-headless.sh
+# One adapter stands for all here, so that shellcheck sees the calls of
+# write_state and clear_record; tests/run-headless.sh checks every one.
+# shellcheck source=../lib/agents/claude.sh
 . "$LIB/agents/$AGENT.sh" 2>/dev/null
 { declare -F agent_read agent_event >/dev/null && [ "${REG_COMM[$AGENT]}" != - ] &&
   [[ $AGENT_CHILDREN == "" || $AGENT_CHILDREN == bg ]] &&
@@ -782,7 +812,15 @@ KEY=$AGENT:$SID
 [ "$AGENT" != claude ] || LEGACY=true
 STORED_ARGS=(--arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY" --arg agent "$AGENT" --arg child "$CHILD")
 [ "$AGENT_CHILDREN" != bg ] || STORED=$STORED_BG
-[ "$AGENT_PID_SESSIONS" != many ] || PID_RULE=.
+if [ -n "$CHILD" ] || [ "$AGENT_CHILDREN" = bg ]; then
+  CHILDREN=1
+  # shellcheck disable=SC2016
+  W_GUARD=' and ($child == "" or $r != null)'
+  # shellcheck disable=SC2016
+  W_PLACE='(if $child == "" then {pid: $pid, ws: $wss, win: $wins} else {pid: $r.pid, ws: $r.ws, win: $r.win} end)'
+  W_PID="| if \$child == \"\" then $PID_RULE else . end"
+fi
+[ "$AGENT_PID_SESSIONS" != many ] || W_PID=""
 agent_event "$cmd" "$@"
 
 exit 0

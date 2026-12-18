@@ -1,7 +1,8 @@
 # shellcheck shell=bash disable=SC2034  # REG_* are read by the scripts that source this
-# The reader of lib/agents/registry, the agents this plugin knows. Sourced
-# by the helper on every call and by install.sh / uninstall.sh; the registry
-# itself is read as text, never sourced, never evaluated. A row is eight
+# The reader of lib/agents/registry, the agents this plugin knows, with
+# every column checked. Sourced by install.sh / uninstall.sh and the tests
+# (the helper reads only names and process names, on every call, itself);
+# the registry itself is read as text, never sourced, never evaluated. A row is eight
 # columns separated by blanks, "#" starts a comment, "-" stands for none:
 #   name shape detect comm home env file flags
 # Each column must match its pattern (below; docs/design.md, "The
