@@ -240,9 +240,24 @@ printf 'model:\n  default: m\n' | cmp -s - "$W/home/.hermes/config.yaml" || fail
 want=$(entries | cut -d' ' -f2- | sort -u | sed "s/.*/  hermes hooks revoke '&'/")
 [ "$(grep -c "hermes hooks revoke" "$W/agent.out")" = 4 ] && [ "$(grep "hermes hooks revoke" "$W/agent.out" | sort)" = "$want" ] ||
   fail "uninstall_agent: the revoke lines are not one per distinct command: $(cat "$W/agent.out")"
+# A document the installer would not append to (not plain: a byte order
+# mark, a merge key, a "..." line) that already holds our block, pasted by
+# hand or rewritten by Hermes, holds the hooks: nothing to write. Unless
+# anything else in it says "hooks" (a key of the user's that the plain test
+# cannot see in such a document): then it stays refused, as before.
+for doc in '\357\273\277model: x\n' 'base: &b\n  a: 1\nmodel:\n  <<: *b\n<<: *b\n' 'model: x\n...\n'; do
+  for b in "$BLOCK" "$WSDOTS_TESTS_DIR/fixtures/hermes/rewritten-pyyaml.yaml"; do
+    { printf %b "$doc"; cat "$b"; } >"$W/odd"
+    plan install <"$W/odd" >"$W/out" 2>"$W/err" || fail "a document that is not plain, with our block ($(basename "$b")) after '$doc': refused"
+    cmp -s "$W/odd" "$W/out" || fail "a document that is not plain, with our block after '$doc': would write $(cat "$W/out")"
+    { printf %b "$doc"; cat "$b"; printf '? hooks\n: {}\n'; } >"$W/odd"
+    ! plan install <"$W/odd" >/dev/null 2>&1 || fail "a document that is not plain, with our block and '? hooks' after '$doc': taken as holding the hooks"
+  done
+done
+printf 'model: x\n...\n' | plan install >/dev/null 2>&1 && fail "a document that is not plain, without our block: not refused"
 left=("$W/tmp"/*)
 [ ! -e "${left[0]}" ] || fail "a plan left its folder behind: ${left[*]##*/}"
-ok "the block as Hermes's own writers lay it out ($nr layouts) is the current one: install leaves the file as it is (no question, state present), uninstall takes the block out, the user's lines stay, and names the four commands to revoke"
+ok "the block as Hermes's own writers lay it out ($nr layouts) is the current one: install leaves the file as it is (no question, state present), uninstall takes the block out, the user's lines stay, and names the four commands to revoke; a document that is not plain but holds the block (and no other hooks) holds the hooks"
 
 # --- 2. the recorded traces -------------------------------------------------------
 nf=0

@@ -72,6 +72,18 @@ call, and `post_tool_call` tells the dot what it needs.
 
 ## Limits
 
+- The installer appends the block only to a `config.yaml` it can read as
+  plain top-level `key:` lines in the first column; a file with a `hooks:`
+  key of your own, a byte order mark, a merge key, an indented or `{…}`
+  top level, `...` or a second `---` is left as it is, and the installer
+  prints what to add by hand: next to your own `hooks:` key, the event
+  entries go under that key, never as a second `hooks:` key. Such a file
+  that already holds our block (in any of the layouts below) and says
+  `hooks` nowhere else is reported as holding the hooks, and left as it is.
+  A `config.yaml` that is exactly `{}` is one of those files: replace the
+  `{}` with the block by hand (the installer does not rewrite text of
+  yours to make room for it).
+
 - **A new session id on context compression.** Hermes gives a running
   session a new id when it compresses the context, and no hook marks the
   switch. Which event of the new id comes first was not observed (the one

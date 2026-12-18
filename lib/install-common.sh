@@ -260,7 +260,9 @@ plan_key() { # plan_key install|uninstall <agent>
 # a block cut at the end without its last newline, or a plan that does not
 # hold exactly one current block (in any layout) and no retired one (install) or still holds
 # one (uninstall); yaml-hooks, on install, a top-level hooks key of the
-# user's; yaml-shape, on install, a document that is not plain.
+# user's; yaml-shape, on install, a document that is not plain, unless it
+# already holds exactly one current block, no retired one, and says "hooks"
+# nowhere else: then it holds the hooks, and the plan is the file as it is.
 # Plain: past our blocks, every line that is not blank, a comment or
 # indented is "key:" in column 0, the key [A-Za-z0-9_-] or in quotes
 # without a backslash, but for one "---" as the first such line. Only then
@@ -300,7 +302,8 @@ plan_yaml() { # plan_yaml install|uninstall <agent>
       elif $op == "uninstall" then cutall($bs) as $r
         | if any($bs[]; . as $b | $r | count($b) > 0) then "yaml-doubt\n" else "ok\n" + $r end
       else cutall($old) as $t0 | ($t0 | cutall($cur)) as $bare
-        | if $bare | plain | not then "yaml-shape\n"
+        | if $bare | plain | not then
+            if ($t0 | ncur) == 1 and $t0 == $t and ($bare | test("hooks") | not) then "ok\n" + $t else "yaml-shape\n" end
           elif $bare | test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then "yaml-hooks\n"
           else (if ($t0 | ncur) == 1 then $t0
                 else $bare | (if . == "" or endswith("\n") then . else . + "\n" end) + $now end) as $r

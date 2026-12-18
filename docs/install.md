@@ -192,7 +192,11 @@ yours: the installer works out what the merge would write, and when that
 differs from what is there it says what it adds and asks first (`--yes`
 answers). A file it cannot read as that agent's hooks file is left byte for
 byte, with a warning (for Claude Code, whose hooks are the plugin's purpose,
-the installer stops there). It writes through a symlink onto the real file,
+the installer stops there). For Hermes, whose hooks are a block in its
+`config.yaml`, that means any file the installer cannot read as plain
+top-level `key:` lines, or one with a `hooks:` key of yours; it then prints
+the block, or next to your own `hooks:` key just its entries, to add by
+hand ([docs/agents/hermes.md](agents/hermes.md), "Limits"). It writes through a symlink onto the real file,
 mode 600, after a backup `<file>.ai-dots.bak.<epoch>` next to that file; of
 those it keeps the newest two and prunes no file of any other name (the
 `<file>.bak.<epoch>` backups of releases up to 1.7.2 are yours to delete). When the
