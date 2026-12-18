@@ -193,14 +193,15 @@ S=20261218_120000_aaaaaa
 K1=20261218_120001_bbbbbb
 K2=20261218_120002_cccccc
 SND_LOG="$W/player.log"
-SND_PLAYER="$W/player"
+SND_PLAYER="$W/players/paplay" # a stub paplay, first on PATH: the first player the helper tries
+mkdir -p "$W/players"
 printf '#!/bin/bash\nprintf "%%s\\n" "${1##*/}" >>%q\n' "$SND_LOG" >"$SND_PLAYER"
 chmod +x "$SND_PLAYER"
 # hook <second> <subcommand> <payload>: one hook call of one Hermes process,
 # with the sound on and the fake player
 hook() {
   printf '%s' "$3" | AGENT_ALERT_NOW=$1 XDG_STATE_HOME="$W/state" AGENT_ALERT_SOUND='' \
-    AGENT_ALERT_PLAYER=$SND_PLAYER AGENT_ALERT_SOUND_DIR="$REPO/assets/sounds" \
+    PATH="$W/players:$PATH" AGENT_ALERT_SOUND_DIR="$REPO/assets/sounds" \
     AGENT_ALERT_CLIENT_MAP="$$ 2 abc" AGENT_ALERT_AGENT_PID=$$ "$HELPER" --agent hermes "$2"
 }
 # ev <session id> <event> [extra JSON] [top-level JSON]: a payload as Hermes sends it

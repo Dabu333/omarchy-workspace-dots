@@ -6,8 +6,8 @@
 # (lines "pid ws addr"): the map lists this shell, which the helper reaches
 # by walking up its own process tree, so the test runs from any terminal.
 # "Not fresh" records are produced by ageing the stored timestamp, never by
-# sleeping. Sound goes to a fake player (AGENT_ALERT_PLAYER) that logs the
-# file it was handed; the speakers stay silent. Exit 0 when every assertion
+# sleeping. Sound goes to a fake player (a stub paplay, first on PATH) that
+# logs the file it was handed; the speakers stay silent. Exit 0 when every assertion
 # holds, 1 with the first failure.
 #
 #   WSDOTS_HELPER=~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert tests/helper.sh   # test the installed copy
@@ -41,18 +41,21 @@ hook() {
 fp() { printf '%s\n' "$(jq -c '[.tool_name, .tool_input]' <<<"$1")" | sha1sum | cut -c1-16; }
 
 # Sound (cases 12b and 14b). lib.sh mutes the helper; `loud <command...>` runs
-# a command with the sound on, the repo's sounds and the fake player, which
-# logs the name of the file it was handed (after $SND_SLEEP seconds).
+# a command with the sound on, the repo's sounds and the fake player: a stub
+# paplay in a folder put first on PATH (paplay is the first player the helper
+# tries), which logs the name of the file it was handed (after $SND_SLEEP
+# seconds) and exits 0, so no real player is tried after it.
 SOUNDS="$(cd "$WSDOTS_TESTS_DIR/.." && pwd)/assets/sounds"
 SND_LOG="$XDG_STATE_HOME/player.log"
-SND_PLAYER="$XDG_STATE_HOME/player"
-cat >"$SND_PLAYER" <<PLAYER
+SND_BIN="$XDG_STATE_HOME/players"
+mkdir -p "$SND_BIN"
+cat >"$SND_BIN/paplay" <<PLAYER
 #!/bin/bash
 sleep "\${SND_SLEEP:-0}"
 printf '%s\n' "\${1##*/}" >>'$SND_LOG'
 PLAYER
-chmod +x "$SND_PLAYER"
-loud() { AGENT_ALERT_SOUND='' AGENT_ALERT_PLAYER=$SND_PLAYER AGENT_ALERT_SOUND_DIR=$SOUNDS "$@"; }
+chmod +x "$SND_BIN/paplay"
+loud() { AGENT_ALERT_SOUND='' PATH="$SND_BIN:$PATH" AGENT_ALERT_SOUND_DIR=$SOUNDS "$@"; }
 heard() { # heard <file>|"" <what>: the one file the player was handed since the last call, or none
   local got
   [ -z "$1" ] || wait_for 5 "$2" test -s "$SND_LOG" || true
@@ -638,13 +641,20 @@ heard done.mp3 "Stop with no record (none -> done)"
 # off, or the sound file missing: silent
 reset
 hook running "$(ev UserPromptSubmit)"
-AGENT_ALERT_PLAYER=$SND_PLAYER AGENT_ALERT_SOUND_DIR=$SOUNDS hook done "$(ev Stop)"
+PATH="$SND_BIN:$PATH" AGENT_ALERT_SOUND_DIR=$SOUNDS hook done "$(ev Stop)"
 expect done "" "AGENT_ALERT_SOUND=off"
 heard "" "  silent"
 hook running "$(ev UserPromptSubmit)"
-AGENT_ALERT_SOUND='' AGENT_ALERT_PLAYER=$SND_PLAYER AGENT_ALERT_SOUND_DIR="$XDG_STATE_HOME/no-sounds" hook done "$(ev Stop)"
+AGENT_ALERT_SOUND='' PATH="$SND_BIN:$PATH" AGENT_ALERT_SOUND_DIR="$XDG_STATE_HOME/no-sounds" hook done "$(ev Stop)"
 expect done "" "no sound file"
 heard "" "  silent"
+# The helper starts no program the environment names: AGENT_ALERT_PLAYER,
+# a test seam of earlier versions, is not read. The player list plays as ever.
+hook running "$(ev UserPromptSubmit)"
+printf '#!/bin/bash\necho seam >>%q\n' "$SND_LOG" >"$XDG_STATE_HOME/seam"
+chmod +x "$XDG_STATE_HOME/seam"
+AGENT_ALERT_PLAYER="$XDG_STATE_HOME/seam" loud hook done "$(ev Stop)"
+heard done.mp3 "AGENT_ALERT_PLAYER names a program: not run"
 # Detached: the hook returns at once, and its pipes and the lock are free
 # while the sound plays (here: a player that takes 3 s). The command
 # substitution waits for stdout to close, as Claude Code does.

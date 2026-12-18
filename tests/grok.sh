@@ -243,9 +243,11 @@ SND=$W/sounds
 mkdir -p "$SND"
 : >"$SND/done.mp3"
 : >"$SND/request.mp3"
-printf '#!/bin/bash\nprintf "%%s\\n" "${1##*/}" >>"%s/player.log"\n' "$W" >"$W/player"
-chmod +x "$W/player"
-loud() { AGENT_ALERT_SOUND='' AGENT_ALERT_PLAYER=$W/player AGENT_ALERT_SOUND_DIR=$SND hook "$@"; }
+# the player: a stub paplay, first on PATH (the first player the helper tries)
+mkdir -p "$W/players"
+printf '#!/bin/bash\nprintf "%%s\\n" "${1##*/}" >>"%s/player.log"\n' "$W" >"$W/players/paplay"
+chmod +x "$W/players/paplay"
+loud() { AGENT_ALERT_SOUND='' PATH="$W/players:$PATH" AGENT_ALERT_SOUND_DIR=$SND hook "$@"; }
 heard() { # heard <file>|"" <what>
   [ -z "$1" ] || wait_for 5 "$2" test -s "$W/player.log" || true
   sleep 0.3

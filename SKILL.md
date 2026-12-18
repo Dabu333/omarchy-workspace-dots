@@ -314,7 +314,7 @@ of every version coordinated, and wipes the dots of sessions waiting for input.
   `~/.local/state/wireplumber/stream-properties`) and gives it to every later
   `paplay` stream: from then on the helper's sounds and herdr's play at 0 %,
   and `paplay` still exits 0. v1.2.0's build did this; the owner's check by
-  ear found it. A silent test goes through `AGENT_ALERT_PLAYER`
+  ear found it. A silent test puts a stub `paplay` first on `PATH`
   (`tests/helper.sh`); `pactl list sink-inputs` while a sound plays shows the
   volume it plays at. Repair: README, Troubleshooting, the row after "No sound".
 - **The helper runs on every `PreToolUse`/`PostToolUse`.** Its fast path
