@@ -5,7 +5,7 @@
   "version": "1.8.0",
   "author": "Dabu333",
   "license": "MIT",
-  "description": "Multitask with your AI coding agents without losing track. Works with Claude Code, Codex, Hermes, Antigravity and Grok Build. Every workspace number in the bar gets a coloured status dot (working, needs you, finished, failed) and a sound plays when a session finishes, fails or needs you. Stop cycling through workspaces to check.",
+  "description": "Stop cycling through workspaces to check. Run AI coding agents on several workspaces and stay on the one in front of you: every workspace number in the bar gets a dot for its agent (working, needs you, finished, failed), and a sound plays when a session finishes, fails or needs you. Works with Claude Code, Codex, Hermes, Antigravity and Grok Build.",
   "kinds": [
     "bar-widget"
   ],
