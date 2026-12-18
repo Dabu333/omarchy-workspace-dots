@@ -1,0 +1,153 @@
+# shellcheck shell=bash disable=SC2034,SC2154  # a sourced adapter: the helper reads SID, EVENT and AGENT_CHILDREN, and sets payload and US
+# lib/agents/hermes.sh — the Hermes adapter of omarchy-agent-alert.
+# Sourced by the helper for `--agent hermes`. It reads Hermes's shell-hook
+# payload and turns each event into the core's input (docs/design.md,
+# "Agents and adapters"): agent_read sets SID and EVENT, agent_event decides
+# what the record becomes and hands that to the core's write_state /
+# clear_record.
+#
+# Driven by Hermes shell hooks (hooks/hermes-hooks.yaml). The subcommand
+# names the state, hook_event_name the event; a pair that is not in this
+# table writes nothing:
+#
+#   running   on_session_start, pre_llm_call, post_tool_call,
+#             post_approval_response, subagent_start
+#   input     pre_approval_request
+#   done      on_session_end, subagent_stop
+#   clear     on_session_finalize
+#
+# Rules, from two captures of Hermes Agent v0.21.1 (tests/fixtures/hermes/).
+# The fields read are session_id, hook_event_name and, in "extra",
+# platform, surface, interrupted, failed and child_session_id. "me" is the
+# payload's session_id.
+#
+# Subagents. A subagent of delegate_task is a session of its own in the same
+# process: its events come under its own session id, with no link to the
+# parent but subagent_start and subagent_stop, which come under the parent's
+# id and name the child (child_session_id). AGENT_CHILDREN=bg: a child's id
+# goes into the parent record's "bg", and the core hands the child's events
+# to that record (docs/design.md). A child's on_session_start, pre_llm_call
+# and on_session_end carry platform "subagent".
+#
+# Who works. The record's "bg" holds "" while the main session's turn is on,
+# and the id of every running subagent. The core writes "done" as "running"
+# while that list names anyone, so the dot turns green when the last of
+# them has stopped, whichever that is.
+#
+#   on_session_start,  -> the main session's turn is on; its own prompts
+#   pre_llm_call          close; running. The only events that may create a
+#                         record. A child's (platform "subagent"): nothing,
+#                         its subagent_start listed it
+#   post_tool_call     -> running
+#   pre_approval_request  (surface not "smart") -> opens a prompt for me;
+#                         input. Surface "smart": Hermes's own model answers
+#                         it (in under a second): nothing
+#   post_approval_response (surface not "smart") -> me's prompt closes;
+#                         running
+#   on_session_end     -> once per turn, despite its name. interrupted (Ctrl+C
+#                         gives interrupted and completed both true): clear,
+#                         without a sound; a child's clear takes the child out
+#                         of "bg" only. Else a child's: nothing, its
+#                         subagent_stop follows. Else failed: error, done
+#                         otherwise; the main session stops working and its
+#                         prompts close
+#   subagent_start     -> the child works; running
+#   subagent_stop      -> the child stops working, its prompts close; done
+#   on_session_finalize -> clear
+#
+# Only an event a child cannot fire may create a record (the core cannot
+# tell a child's event that comes before its subagent_start, or after its
+# subagent_stop, from a new session of the same process, which would drop
+# the parent): the main session's on_session_start and pre_llm_call. Every
+# other write passes the guard $r != null.
+#
+# A prompt is an entry of "open", {by, tool, at}; "tool" is "approval".
+# Hermes asks one approval at a time per session, so a session's
+# post_approval_response closes that session's prompt.
+#
+# Known limits. Hermes gives the session a new id when it compresses the
+# context, with no event for the switch (not observed: which event of the
+# new id comes first is unknown). The new id's events find no record and
+# write nothing until the main session's next on_session_start or
+# pre_llm_call, which makes a record and drops the old one; the turn that
+# was compressed ends white. A subagent that ends without subagent_stop stays
+# listed, and the dot white, until the main session's interrupted turn or its
+# on_session_finalize.
+AGENT_CHILDREN="bg"
+
+# Read the payload: SID and EVENT for the core, ME, P_PLATFORM, P_SURFACE,
+# P_INTERRUPTED, P_FAILED and P_CHILD for the rules. One jq run; the fields
+# are joined with the unit separator and split by mapfile (lib/agents/claude.sh
+# says why not by pattern removal). A false boolean reads as "".
+ME=""
+agent_read() {
+  { fields=$(jq -j 'def f($k): .[$k] // "" | tostring | gsub("\u001f"; "");
+    ((.extra | objects) // {}) as $x
+    | f("session_id"), "\u001f", f("hook_event_name"), "\u001f", ($x | f("platform")), "\u001f",
+      ($x | f("surface")), "\u001f", ($x | f("interrupted")), "\u001f", ($x | f("failed")), "\u001f",
+      ($x | f("child_session_id"))'); } <<<"$payload" 2>/dev/null
+  mapfile -t -d "$US" P <<<"$fields"
+  P[-1]=${P[-1]%$'\n'}
+  SID=${P[0]-} EVENT=${P[1]-} P_PLATFORM=${P[2]-} P_SURFACE=${P[3]-} P_INTERRUPTED=${P[4]-} P_FAILED=${P[5]-} P_CHILD=${P[6]-}
+  ME=$SID
+}
+
+# jq fragments. Bg-exprs: the main session's turn is on; it is over; the
+# child $kid works; it has stopped.
+TURN_ON='$tasks + [""] | unique'
+TURN_OFF='$tasks - [""]'
+KID_WORKS='$tasks + [$kid] | unique'
+KID_STOPPED='$tasks - [$kid]'
+# Open-exprs: me's prompts close; me's prompt opens (a repeat keeps the first);
+# only the prompts of children still at work stay.
+MINE_CLOSE='$open | map(select(.by != $me))'
+ASKS='$open + [{by: $me, tool: "approval", at: $at}] | unique_by(.by)'
+KIDS_ONLY='$open | map(select(.by | IN($tasks[])))'
+
+# The core's write_state with this adapter's variables:
+# set_state <state> <open-expr> <guard> <bg-expr>
+set_state() {
+  write_state "$1" "$2" "$3" null "$4" --arg me "$ME" --arg kid "$P_CHILD"
+}
+
+# The event: agent_event <subcommand>
+agent_event() {
+  case $1:$EVENT in
+  running:on_session_start | running:pre_llm_call)
+    [ "$P_PLATFORM" = subagent ] || set_state running "$KIDS_ONLY" true "$TURN_ON"
+    ;;
+  running:post_tool_call)
+    set_state running '$open' '$r != null' '$tasks'
+    ;;
+  input:pre_approval_request)
+    [ "$P_SURFACE" = smart ] || set_state input "$ASKS" '$r != null' '$tasks'
+    ;;
+  running:post_approval_response)
+    [ "$P_SURFACE" = smart ] || set_state running "$MINE_CLOSE" '$r != null' '$tasks'
+    ;;
+  done:on_session_end)
+    # interrupted before completed: Ctrl+C sets both
+    if [ "$P_INTERRUPTED" = true ]; then
+      clear_record
+    elif [ "$P_PLATFORM" != subagent ]; then
+      if [ "$P_FAILED" = true ]; then
+        set_state error "$KIDS_ONLY" '$r != null' "$TURN_OFF"
+      else
+        set_state done "$KIDS_ONLY" '$r != null' "$TURN_OFF"
+      fi
+    fi
+    ;;
+  running:subagent_start)
+    [[ $P_CHILD =~ ^[A-Za-z0-9._-]{1,128}$ ]] || return 0
+    set_state running '$open' '$r != null' "$KID_WORKS"
+    ;;
+  done:subagent_stop)
+    [[ $P_CHILD =~ ^[A-Za-z0-9._-]{1,128}$ ]] || return 0
+    ME=$P_CHILD
+    set_state done "$MINE_CLOSE" '$r != null' "$KID_STOPPED"
+    ;;
+  clear:on_session_finalize)
+    clear_record
+    ;;
+  esac
+}
