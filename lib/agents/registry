@@ -1,5 +1,6 @@
 # The agents ai_dots knows; read as text, never sourced. Columns and patterns: docs/design.md, "The registry".
-# name  shape           detect  comm                                   home       env         file           flags
-claude  events          -       claude,claude.exe                      ~/.claude  -           settings.json  -
-codex   events-inplace  codex   codex,codex-x86_64-un,codex-aarch64-u  ~/.codex   CODEX_HOME  hooks.json     rm-empty
-antigravity  key  agy,antigravity  agy,antigravity  ~/.gemini/config  -  hooks.json  rm-empty
+# name       shape           detect           comm                                   home              env         file                flags
+claude       events          -                claude,claude.exe                      ~/.claude         -           settings.json       -
+codex        events-inplace  codex            codex,codex-x86_64-un,codex-aarch64-u  ~/.codex          CODEX_HOME  hooks.json          rm-empty
+antigravity  key             agy,antigravity  agy,antigravity                        ~/.gemini/config  -           hooks.json          rm-empty
+grok         file            grok             grok                                   ~/.grok           -           hooks/ai-dots.json  -
