@@ -739,10 +739,14 @@ cp "$SETTINGS" "$T/settings.good"
 # stops the installer, as 1.7.2 did; Codex's hooks.json and the key shape's
 # file are left out with a warning. The uninstaller leaves all of them.
 printf '#!/bin/sh\n' >"$T/fake/zkeytool"; chmod +x "$T/fake/zkeytool"
-for c in '' ' \n\t\n' '{}{}' '{} 1'; do
+for c in '' ' \n\t\n' '{}{}' '{} 1' '[]' 'null'; do
   printf '%b' "$c" >"$SETTINGS"
   keep "settings.json '$c', install" "$SETTINGS" "$PLUGIN/install.sh" --yes
-  case $c in '{'*) msg="settings.json untouched" ;; *) msg="generated settings.json is not valid JSON; settings.json untouched" ;; esac   # 1.7.2's words for an empty or blank file
+  case $c in   # 1.7.2's words where 1.7.2 refused (an empty or blank file, a file that is no hooks file)
+  '{}{}') msg="settings.json does not hold exactly one JSON object; left untouched" ;;
+  '{} 1' | '[]' | null) msg="could not merge hooks; settings.json untouched" ;;
+  *) msg="generated settings.json is not valid JSON; settings.json untouched" ;;
+  esac
   { [ "$(cat "$T/keep.rc")" != 0 ] && grep -q "$msg" "$T/keep.out" && ! grep -q 'already holds' "$T/keep.out"; } ||
     fail "settings.json '$c': not refused as 1.7.2 did: $(cat "$T/keep.out")"
   keep "settings.json '$c', uninstall" "$SETTINGS" "$PLUGIN/uninstall.sh"
@@ -805,19 +809,38 @@ ok "a file it cannot read (mode 000), per shape: byte-identical and mode 000 aft
 # yaml: lines of the user's under our block's hooks key; a CR; a block at the
 # end without its last newline. Refused on both scripts.
 F=$HOME/.zyaml/config.yaml; BLOCK=$(cat "$PLUGIN/hooks/zyaml-hooks.yaml"; echo .); BLOCK=${BLOCK%.}
+RETIRED='hooks:\n  old_block: 1\n'
 for c in "model: x\n${BLOCK}  on_tool_call:\n    - command: mine\n" "model: x\n${BLOCK}\n  on_tool_call: [mine]\n" \
-  "model: x\nhooks:\n  old_block: 1\n  mine: 2\nother: 3\n" "model: x\r\n${BLOCK}" "model: x\n${BLOCK%?}"; do
+  "model: x\n${RETIRED}  mine: 2\nother: 3\n" "model: x\r\n${BLOCK}" "model: x\n${BLOCK%?}" \
+  "a:\n  x: 1\n${BLOCK}# mine\n  on_tool_call: x\n" "a:\n  x: 1\n${RETIRED}# mine\n  on_tool_call: x\n" \
+  "a: 1\n${BLOCK}  # c\n\n# d\n\n  y: 1\n" "a: 1\n${BLOCK}# c\n  - y\n" "a: 1\n${BLOCK}\tb: 1\n" "a: 1\n${BLOCK}- y\n" \
+  "a: 1\n${BLOCK}${BLOCK}# c\n  y: 1\n"; do
   printf '%b' "$c" >"$F"
   keep "zyaml '$c', install" "$F" "$PLUGIN/install.sh" --yes
-  grep -q "$F: lines of your own follow our block\|$F has Windows line ends, or ends in our block" "$T/keep.out" || fail "zyaml '$c', install: no reason given: $(cat "$T/keep.out")"
+  grep -q "$F: lines of your own follow our block\|$F has Windows line ends" "$T/keep.out" || fail "zyaml '$c', install: no reason given: $(cat "$T/keep.out")"
   keep "zyaml '$c', uninstall" "$F" "$PLUGIN/uninstall.sh"
 done
-printf 'model: x\n%sother: 3\n' "$BLOCK" >"$F"
-"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "zyaml, block then a key of the user's: uninstall failed"
-[ "$(cat "$F")" = "$(printf 'model: x\nother: 3')" ] || fail "zyaml, block then a key of the user's: $(cat "$F")"
+# yaml_to <script> <file before> <file after> (printf %b texts): the script
+# turns the one into the other.
+yaml_to() {
+  printf '%b' "$2" >"$F"; printf '%b' "$3" >"$T/yaml.want"
+  if [ "$1" = install ]; then "$PLUGIN/install.sh" --yes >"$T/yaml.out" 2>&1; else "$PLUGIN/uninstall.sh" >"$T/yaml.out" 2>&1; fi ||
+    fail "zyaml $1 over '$2' failed: $(cat "$T/yaml.out")"
+  cmp -s "$F" "$T/yaml.want" || fail "zyaml $1 over '$2': got '$(cat "$F")'"
+  rm -f "$F".bak.*
+}
+yaml_to uninstall "model: x\n${BLOCK}other: 3\n" "model: x\nother: 3\n"
+yaml_to uninstall "a: 1\n${BLOCK}# c\n\n  # d\nz: 1\n" "a: 1\n# c\n\n  # d\nz: 1\n"
+yaml_to uninstall "a: 1\n${BLOCK}# c\n" "a: 1\n# c\n"
+yaml_to uninstall "a: 1\n${BLOCK}${BLOCK}" "a: 1\n"
+yaml_to uninstall "a: 1\n${RETIRED}${BLOCK}z: 1\n" "a: 1\nz: 1\n"
+yaml_to install "a: 1\n${RETIRED}${BLOCK}" "a: 1\n${BLOCK}"
+yaml_to install "a: 1\n${BLOCK}${BLOCK}" "a: 1\n${BLOCK}"
+yaml_to install "a: 1\n${BLOCK}# c\nz: 1\n" "a: 1\n${BLOCK}# c\nz: 1\n"
+grep -q 'already holds the hooks' "$T/yaml.out" || fail "zyaml, one block before a key: not left as it is: $(cat "$T/yaml.out")"
 rm -f "$F" "$F".bak.*
 for z in zkey zyaml zfile; do rm -f "$T/fake/${z}tool"; done
-ok "zyaml: a block with the user's lines indented after it, a CR, a block cut at the end: refused on both scripts; a block before a top-level key goes alone"
+ok "zyaml: past blank and comment lines, a block followed by anything but a top-level key (indented lines, a list item, a tab), a CR, a block cut at the end: refused on both scripts; every copy goes on uninstall, a retired block or a second copy on install, comments and keys after the block stay"
 # Codex's hooks.json, linked, with a .bak of the user's beside the link: no
 # warning about older backups (that one is about settings.json only).
 mkdir -p "$T/cxdrive"; echo '{}' >"$T/cxdrive/hooks.json"; rm -f "$CX"; ln -s "$T/cxdrive/hooks.json" "$CX"; echo '{"mine":1}' >"$CX.bak.mine"

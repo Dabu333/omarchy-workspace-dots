@@ -218,37 +218,57 @@ plan_key() { # plan_key install|uninstall <agent>
       end'
 }
 
-# Shape yaml: our wiring is a block of whole lines, found verbatim. Install:
-# a current block stays, a retired one goes, then the block is appended; a
-# file with a top-level hooks key of its own is refused (no YAML is parsed or
-# merged: the user pastes the block). Uninstall: every current or retired
-# block goes. The file passes through jq as text only when that is lossless
-# (valid UTF-8, no NUL): anything else is refused. Refused too, before any
-# change (PLAN_WHY): a block followed by an indented line (lines of the
-# user's that continue its hooks key: taking the block out would hang them
-# under the key before it), and, as doubtful, a file with a carriage return
-# or one that ends in a block without its last newline.
+# Shape yaml: our wiring is a block of whole lines, found verbatim at the
+# start of a line (no YAML is parsed or merged: the user pastes the block).
+# Install: every retired block goes; a file left with exactly one current
+# block stays as it is, otherwise every copy goes and one is appended; a
+# file with a top-level hooks key of its own is refused. Uninstall: every
+# current or retired block goes, every copy, until none is left. The file
+# passes through jq as text only when that is lossless (valid UTF-8, no
+# NUL). Refused, the file as it is (PLAN_WHY): yaml-mix, a block whose next
+# line, past blank and comment lines, does not start in column 0 with a key
+# (lines of the user's that continue our hooks key: taking the block out
+# would hang them under the key before it); yaml-doubt, a carriage return,
+# a block cut at the end without its last newline, or a plan that does not
+# hold exactly one current block and no retired one (install) or still holds
+# one (uninstall).
 plan_yaml() { # plan_yaml install|uninstall <agent>
-  local in=$plan_dir/yaml.in why old
+  local in=$plan_dir/yaml.in out=$plan_dir/yaml.out why old
   cat >"$in" || return 1
   # shellcheck disable=SC2094 # both only read it
   jq -jRs . <"$in" | cmp -s - "$in" || return 1
   old=$(retired "$2") || return 1
-  why=$(jq -rRs --rawfile now "$WIRING" --argjson old "$old" '
-    . as $t | ([$now] + $old) as $bs
-    | if test("\r") then "doubt"
-      elif any($bs[]; . as $b | ("\n" + $t) | split("\n" + $b) | .[1:] | any(.[]; test("^([ \t]*\n)*[ \t]+[^ \t\n]"))) then "mix"
-      elif $t != "" and ($t | endswith("\n") | not) and any($bs[]; . as $b | "\n" + $t | endswith("\n" + ($b | rtrimstr("\n")))) then "doubt"
-      else "ok" end' <"$in" 2>/dev/null) || return 1
-  [ "$why" = ok ] || { PLAN_WHY=yaml-$why; return 1; }
   jq -jRs --rawfile now "$WIRING" --argjson old "$old" --arg op "$1" '
-    def without($b): ("\n" + .) | split("\n" + $b) | join("\n") | .[1:];
-    if $op == "uninstall" then reduce ([$now] + $old)[] as $b (.; without($b))
-    elif ("\n" + .) | contains("\n" + $now) then .
-    else reduce $old[] as $b (.; without($b))
-      | if test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then error("a hooks key of its own") else . end
-      | (if . == "" or endswith("\n") then . else . + "\n" end) + $now
-    end' <"$in"
+    # scan($x): the text around each copy of $x (a block without its last
+    # newline) that starts a line and ends one; .eof: one ends the text.
+    def scan($x): ("\n" + .) | split("\n" + $x) as $p
+      | reduce range(1; $p | length) as $i ({segs: [$p[0]], eof: false};
+          if ($p[$i] | startswith("\n")) or ($p[$i] == "" and $i < ($p | length) - 1) then .segs += [$p[$i]]
+          elif $p[$i] == "" then .eof = true | .segs += [""]
+          else .segs[-1] += "\n" + $x + $p[$i] end);
+    def count($b): scan($b | rtrimstr("\n")) | .segs | length - 1;
+    def cut($b): scan($b | rtrimstr("\n")) | .segs | add | .[1:];
+    def cutall($bs): reduce range(10) as $_ (.; reduce $bs[] as $b (.; cut($b)));
+    def mix($b): scan($b | rtrimstr("\n")) | .segs[1:]
+      | any(.[]; ltrimstr("\n") | test("\\A(?:[ \\t]*(?:#[^\\n]*)?\\n)*(?:[ \\t]*(?:#[^\\n]*)?\\z|[^ \\t#\\n-])") | not);
+    . as $t | ([$now] + $old) as $bs
+    | if test("\r") or any($bs[]; . as $b | $t | scan($b | rtrimstr("\n")) | .eof) then "yaml-doubt\n"
+      elif any($bs[]; . as $b | $t | mix($b)) then "yaml-mix\n"
+      elif $op == "uninstall" then cutall($bs) as $r
+        | if any($bs[]; . as $b | $r | count($b) > 0) then "yaml-doubt\n" else "ok\n" + $r end
+      else cutall($old) as $t0 | ($t0 | cutall([$now])) as $bare
+        | if $bare | test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then "hooks\n"
+          else (if ($t0 | count($now)) == 1 then $t0
+                else $bare | (if . == "" or endswith("\n") then . else . + "\n" end) + $now end) as $r
+            | if ($r | count($now)) == 1 and all($old[]; . as $b | $r | count($b) == 0) then "ok\n" + $r else "yaml-doubt\n" end
+          end
+      end' <"$in" >"$out" 2>/dev/null || return 1
+  IFS= read -r why <"$out" || return 1
+  case $why in
+  ok) tail -n +2 -- "$out" ;;
+  yaml-mix | yaml-doubt) PLAN_WHY=$why; return 1 ;;
+  *) return 1 ;;
+  esac
 }
 
 # Shape file: our wiring is a file of its own. Ours is a file whose sha256 is
@@ -273,7 +293,8 @@ plan_file() { # plan_file install|uninstall <agent> present|absent
 # empty one ({} for the JSON shapes). Non-zero: refuse, with the reason in
 # PLAN_WHY when there is one more precise than "cannot read it": not-file
 # (a folder, a link that leads nowhere), json (the plan of a JSON shape is
-# not exactly one JSON object: an empty file, say), yaml-mix, yaml-doubt.
+# not exactly one JSON object: two values, say), json-empty (so, as the file
+# is empty or blank), yaml-mix, yaml-doubt.
 plan_now() {
   local fn=plan_${REG_SHAPE[$2]//-/_}
   PLAN_WHY=""
@@ -291,7 +312,12 @@ plan_now() {
   fi
   case ${REG_SHAPE[$2]} in
   yaml | file) ;;
-  *) jq -se 'length == 1 and (.[0] | type) == "object"' "$3" >/dev/null 2>&1 || { PLAN_WHY=json; return 1; } ;;
+  *)
+    jq -se 'length == 1 and (.[0] | type) == "object"' "$3" >/dev/null 2>&1 && return 0
+    PLAN_WHY=json
+    [ ! -f "$AGENT_TARGET" ] || grep -q '[^[:space:]]' "$AGENT_TARGET" || PLAN_WHY=json-empty
+    return 1
+    ;;
   esac
 }
 # same_file <agent> <plan>: whether AGENT_TARGET already is what the plan
@@ -330,7 +356,8 @@ refused() {
   base=$(basename "$AGENT_PATH")
   if [ "${REG_DETECT[$1]}" = - ]; then
     case $PLAN_WHY in
-    json) fail "generated $base is not valid JSON; $base untouched" ;;
+    json-empty) fail "generated $base is not valid JSON; $base untouched" ;;
+    json) fail "$base does not hold exactly one JSON object; left untouched" ;;
     not-file) fail "$AGENT_PATH is not a regular file; $base untouched" ;;
     *) fail "could not merge hooks; $base untouched" ;;
     esac
@@ -339,7 +366,7 @@ refused() {
   case $PLAN_WHY in
   not-file) warn "$AGENT_PATH is not a regular file; left exactly as it is, no $LABEL hooks added" ;;
   yaml-mix) warn "$AGENT_PATH: lines of your own follow our block, indented under its hooks key; left exactly as it is, no $LABEL hooks added. Move those lines out of our block by hand (or remove the block), then run install.sh again" ;;
-  yaml-doubt) warn "$AGENT_PATH has Windows line ends, or ends in our block without a last newline; left exactly as it is, no $LABEL hooks added" ;;
+  yaml-doubt) warn "$AGENT_PATH has Windows line ends, ends in our block without its last newline, or holds our block in a way this installer cannot take apart; left exactly as it is, no $LABEL hooks added" ;;
   *)
     if [ -n "${2:-}" ]; then
       warn "$AGENT_PATH changed into something this installer cannot read; left exactly as it is"
