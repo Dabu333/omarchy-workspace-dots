@@ -300,6 +300,6 @@ scratch Hermes home until no writer gave a new layout. The name says which:
 quotes), `-sorted` (the events in alphabetical order), `-flush` (the
 entries flush with their event), `-trimmed` (a `ruamel` layout without the
 blanks ruamel leaves at line ends). `tests/hermes.sh` checks that each says
-what the block says, is listed under `hermes` in
-`hooks/retired-commands.json`, and is renewed by an install and taken out
-by an uninstall.
+what the block says, is listed under `current-layouts.hermes` in
+`hooks/retired-commands.json` (and not under `hermes`, the retired blocks),
+is left byte for byte by an install and taken out by an uninstall.

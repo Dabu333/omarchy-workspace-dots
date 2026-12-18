@@ -127,12 +127,14 @@ its tests.
    declarations of the contract.
 3. `lib/agents/<name>.install.sh`: `LABEL`, `DECIDING`, `DECIDING_NEEDED`
    and, when needed, `install_check`, `install_question`, `install_note`,
-   `install_declined`.
+   `install_declined`, `uninstall_note`.
 4. The wiring: `hooks/<name>-hooks.json` (shapes `events`,
    `events-inplace`, `key`), `hooks/<name>-hooks.yaml` (`yaml`) or
    `hooks/<name>/<file>` (`file`); every command calls
    `omarchy-agent-alert --agent <name> <state>`. Retired forms go under the
-   name in `hooks/retired-commands.json`.
+   name in `hooks/retired-commands.json`; a yaml wiring's current block as
+   the agent's own writers lay it out goes, verbatim, under the name in its
+   `current-layouts`.
 5. `docs/agents/<name>.md`: the row, the events and the rules.
 6. Tests: `tests/adapters.sh` checks every row by itself; payloads under
    `tests/fixtures/<name>/`; `tests/<name>.sh` for the agent's own rules,

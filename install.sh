@@ -2,7 +2,7 @@
 # ai_dots — installer. Idempotent; safe to re-run.
 # Asks before it changes an agent's hooks file (--yes answers yes; "no" leaves
 # the file alone and installs the rest). A hooks file is backed up as
-# <file>.bak.<epoch> next to the file it resolves to, only when the merge
+# <file>.ai-dots.bak.<epoch> next to the file it resolves to, only when the merge
 # changes it; the newest two are kept.
 set -euo pipefail
 
@@ -148,7 +148,7 @@ esac
 hooks_lines=""
 for a in "${AGENTS[@]}"; do
   case ${AGENT_STATE[$a]} in
-  added) hooks_lines+="  hooks  : ${AGENT_PATHS[$a]}"$'\n' ;;
+  added | present) hooks_lines+="  hooks  : ${AGENT_PATHS[$a]}"$'\n' ;;
   declined) hooks_lines+="  hooks  : not added to ${AGENT_PATHS[$a]} (see below)"$'\n' ;;
   unreadable) hooks_lines+="  hooks  : not added to ${AGENT_PATHS[$a]} (see above)"$'\n' ;;
   esac
@@ -167,7 +167,8 @@ if [ ${#old_root[@]} -gt 0 ]; then
   sudo rm -rf ${old_root[*]}"
 fi
 
-# Per agent: what to do next once its hooks are in, or how to add them later.
+# Per agent: what to do next once this run has added its hooks (hooks that
+# were already there need no next step), or how to add them later.
 for a in "${AGENTS[@]}"; do
   load_agent "$a"
   case ${AGENT_STATE[$a]} in

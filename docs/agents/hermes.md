@@ -72,6 +72,18 @@ call, and `post_tool_call` tells the dot what it needs.
 
 ## Limits
 
+- The installer appends the block only to a `config.yaml` it can read as
+  plain top-level `key:` lines in the first column; a file with a `hooks:`
+  key of your own, a byte order mark, a merge key, an indented or `{…}`
+  top level, `...` or a second `---` is left as it is, and the installer
+  prints what to add by hand: next to your own `hooks:` key, the event
+  entries go under that key, never as a second `hooks:` key. Such a file
+  that already holds our block (in any of the layouts below) and says
+  `hooks` nowhere else is reported as holding the hooks, and left as it is.
+  A `config.yaml` that is exactly `{}` is one of those files: replace the
+  `{}` with the block by hand (the installer does not rewrite text of
+  yours to make room for it).
+
 - **A new session id on context compression.** Hermes gives a running
   session a new id when it compresses the context, and no hook marks the
   switch. Which event of the new id comes first was not observed (the one
@@ -103,6 +115,16 @@ call, and `post_tool_call` tells the dot what it needs.
   source and its documentation.
 - `pre_llm_call`'s payload holds the conversation so far: the helper reads
   it once per turn, and keeps nothing of it but the fields named above.
+  A payload above 64 KB reaches jq through a bash here-string, which bash
+  stages in a temp file in `$TMPDIR` (default `/tmp`, mode 400) that it
+  unlinks at once: for that moment the conversation lies on disk, readable
+  only by you.
+- The helper creates its state folder (`~/.local/state/omarchy`) before it
+  sets `umask 077`, so the folder gets your usual mode (755 under umask
+  022), and its lock is a `flock` on that folder: another user could hold
+  the lock and stall every hook for 5 s (the change dropped and logged)
+  only if your home lets other users in (a new home is 700 on Omarchy:
+  `HOME_MODE 0700` in `/etc/login.defs`).
 - Profiles: only the default profile (`~/.hermes`) is wired.
 
 ## When Hermes rewrites `config.yaml`
@@ -120,13 +142,17 @@ turn each of them into one of them again (Hermes Agent v0.21.1's own
 writers, run on the block; `tests/fixtures/hermes/rewritten-*.yaml`).
 ruamel leaves a blank at the end of some lines; four more layouts are those
 four without them, as an editor that trims lines saves them
-(`*-trimmed.yaml`). Those thirteen are listed under `hermes` in
-`hooks/retired-commands.json`, so
-the installer and the uninstaller know the rewritten block as ours: an
-install puts the current block at the end in its place, an uninstall takes
-it out. A layout a later Hermes writes differently is not known: the
-uninstaller then says the file holds none of our hooks, and the `hooks:`
-key is yours to delete by hand.
+(`*-trimmed.yaml`). Those thirteen are listed verbatim under
+`current-layouts.hermes` in `hooks/retired-commands.json`: the current
+block in another layout, not a retired one. An install over any of them
+says the file already holds the hooks and writes nothing (no question, and
+no consent prompts announced: Hermes already has your answers for those
+command strings); an uninstall takes the block out. The block is matched
+byte for byte, never by reading its meaning, so nothing that differs from
+our text by one byte is taken or removed as ours. A layout a later Hermes
+writes differently is not known: the installer then sees a `hooks:` key of
+yours and adds nothing, the uninstaller says the file holds none of our
+hooks, and the `hooks:` key is yours to delete by hand.
 
 A hook whose helper is gone (the plugin removed, the block still there)
 does not stop Hermes: it cannot start the command, logs a warning and goes
@@ -142,6 +168,12 @@ allowed yet. The installer writes the block into `config.yaml` and nothing
 else: no allowlist entry and no switch that skips the question. A change to
 a command string would make every user allow that hook again, so
 `tests/hermes.sh` holds the nine pairs and fails when one moves.
+
+`uninstall.sh` takes the block out and leaves your answers in Hermes's
+allowlist. It prints one `hermes hooks revoke '<command>'` line for each of
+the four distinct command strings (`revoke` takes one exact command string
+and drops its entries for every event, `hermes_cli/subcommands/hooks.py`);
+it runs none of them.
 
 Hermes reads its hooks at start: a session that was running before the
 install shows no dot until Hermes is started again.

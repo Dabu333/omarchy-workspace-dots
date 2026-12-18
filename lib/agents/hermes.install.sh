@@ -24,3 +24,21 @@ app and the gateway never ask: they skip a hook that was not allowed yet, so
 start hermes once in a terminal first.
 HERMES
 }
+
+# After the uninstaller took the block out: Hermes keeps your answers in its
+# allowlist, per command string, until they are revoked. One line per
+# distinct command of the wiring, as `hermes hooks revoke` takes it (one
+# exact command string; it drops that command's entries for every event).
+uninstall_note() {
+  local line c
+  local -A seen=()
+  printf '\nHermes still holds your answers to its "Allow this hook to run?" prompts for these hooks. To drop them too, run:\n'
+  while IFS= read -r line; do
+    [[ $line =~ ^[[:space:]]*-\ command:\ \"([^\"]*)\"[[:space:]]*$ ]] || continue
+    c=${BASH_REMATCH[1]}
+    [ -z "${seen[$c]-}" ] || continue
+    seen[$c]=1
+    c=${c//\'/\'\\\'\'}
+    printf "  hermes hooks revoke '%s'\n" "$c"
+  done <"$WIRING"
+}
