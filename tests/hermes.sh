@@ -206,7 +206,8 @@ for f in "$WSDOTS_TESTS_DIR"/fixtures/hermes/rewritten-*.yaml; do
   nr=$((nr + 1))
 done
 [ "$nr" -eq 3 ] || fail "expected 3 rewritten layouts, found $nr"
-[ -z "$(ls -A "$W/tmp")" ] || fail "a plan left its folder behind: $(ls -A "$W/tmp" | head -3)"
+left=("$W/tmp"/*)
+[ ! -e "${left[0]}" ] || fail "a plan left its folder behind: ${left[*]##*/}"
 ok "the block as Hermes's own writers lay it out ($nr layouts) is ours: install renews it, uninstall takes it out, the user's lines stay"
 
 # --- 2. the recorded traces -------------------------------------------------------
@@ -378,6 +379,7 @@ hook 185 "done" "$(ev "$K1" on_session_end '{"platform":"subagent","completed":t
 is '["done",[],[]]' "the last subagent's interrupted turn after the parent's"
 heard done.mp3 "the last subagent's interrupted turn after the parent's"
 hook 186 clear "$(ev "$S" on_session_finalize '{"platform":"cli","reason":"shutdown"}')"
+nothing "on_session_finalize"
 ok "a subagent's interrupted turn after the parent's turn ends green"
 
 # a prompt nobody answered closes when its session's turn ends
