@@ -83,9 +83,9 @@
 # new id comes first is unknown). The new id's events find no record and
 # write nothing until the main session's next on_session_start or
 # pre_llm_call, which makes a record and drops the old one; the turn that
-# was compressed ends white. A subagent that ends without subagent_stop stays
-# listed, and the dot white, until the main session's interrupted turn or its
-# on_session_finalize.
+# was compressed ends white. A subagent that ends without subagent_stop and
+# without an interrupted on_session_end stays listed, and the dot white,
+# until the main session's interrupted turn or its on_session_finalize.
 AGENT_CHILDREN="bg"
 
 # Read the payload: SID and EVENT for the core, ME, P_PLATFORM, P_SURFACE,

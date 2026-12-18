@@ -63,9 +63,11 @@ session of the same Hermes process.
   every turn, with `completed`, `failed` and `interrupted`. Ctrl+C gives
   `interrupted: true`; `completed` is `true` beside it when the model was
   answering and `false` when a `clarify` question was open. So
-  `interrupted` is tested first: the record goes, without the done sound (a
-  subagent's interrupted turn only takes that subagent out of `bg`).
-  `failed` is red; any other end is green, with the done sound.
+  `interrupted` is tested first: the record goes, without the done sound.
+  A subagent's interrupted turn ends that subagent as its `subagent_stop`
+  does: it leaves `bg`, its prompts close, and when it was the last one at
+  work the dot turns green, with the done sound. `failed` is red; any other
+  end is green, with the done sound.
 - **Who works is in `bg`.** `""` while the main session's turn is on, and
   the session id of every running subagent. The core writes `done` as
   `running` while the list names anyone: the dot turns green when the last
@@ -76,8 +78,9 @@ session of the same Hermes process.
   the child (`extra.child_session_id`). The adapter declares
   `AGENT_CHILDREN=bg`, so the core hands a listed child's events to its
   parent's record. A child's `on_session_start`, `pre_llm_call` and
-  `on_session_end` carry `platform: subagent` and write nothing; its
-  `subagent_stop` ends it. After a batch of delegations Hermes starts a new
+  `on_session_end` carry `platform: subagent` and write nothing, but for an
+  interrupted `on_session_end`; its `subagent_stop` ends it. After a batch
+  of delegations Hermes starts a new
   turn of the parent by itself: a new white after green is normal.
 - **Who may create a record.** Only the main session's `on_session_start`
   and `pre_llm_call` (platform not `subagent`). Every other event, which a
@@ -112,8 +115,9 @@ session of the same Hermes process.
   `on_session_start` or `pre_llm_call`, which makes a record and drops the
   old one. Until then the old record shows the turn that was compressed,
   white.
-- A subagent that ends without `subagent_stop` stays listed, and the dot
-  white, until the main session's interrupted turn or its
+- A subagent that ends without `subagent_stop` and without an interrupted
+  `on_session_end` stays listed, and the dot white, until the main
+  session's interrupted turn or its
   `on_session_finalize`. The one subagent captured sent one.
 - Prompts are matched per session and kind, one of a kind at a time: Hermes
   asks one approval at a time in a session, and runs `clarify` alone, never
@@ -162,13 +166,20 @@ session of the same Hermes process.
 ## When Hermes rewrites `config.yaml`
 
 Hermes saves `config.yaml` itself (a model switch, an MCP server added, a
-setup step), through one of two YAML writers, and both fold our long
-command lines: the block keeps its meaning, the `matcher` line included,
-and its consent (the command strings are the same), but not its text. Each
-writer gives it one of three
-layouts and turns each of them into one of them again (Hermes Agent
-v0.21.1's own writers, run on the block; `tests/fixtures/hermes/rewritten-*.yaml`).
-Those three are listed under `hermes` in `hooks/retired-commands.json`, so
+setup step, `hermes migrate xai`, the setup of its holographic memory
+plugin), through four YAML serialisers: PyYAML with Hermes's own indenting
+dumper, ruamel with Hermes's indents, ruamel with its own
+(`hermes_cli/xai_retirement.py`) and PyYAML as it comes
+(`plugins/memory/holographic/__init__.py`). All of them fold our long
+command lines, two set the entries flush with their event, one sorts the
+events: the block keeps its meaning, the `matcher` line included, and its
+consent (the command strings are the same), but not its text. Together
+they give it nine layouts and turn each of them into one of them again
+(Hermes Agent v0.21.1's own writers, run on the block;
+`tests/fixtures/hermes/rewritten-*.yaml`). ruamel leaves a blank at the end
+of some lines; four more layouts are those four without them, as an editor
+that trims lines saves them (`*-trimmed.yaml`).
+Those thirteen are listed under `hermes` in `hooks/retired-commands.json`, so
 the installer and the uninstaller know the rewritten block as ours: an
 install puts the current block at the end in its place, an uninstall takes
 it out. A layout a later Hermes writes differently is not known: the
