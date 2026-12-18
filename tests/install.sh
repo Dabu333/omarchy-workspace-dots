@@ -729,7 +729,9 @@ ok "zkey: a value its UI rewrote (enabled, a null event) is ours: left by the in
 # another writer's to that file ("late<k>: 1"), $RACE_N times in all: a
 # change between the plan and the rename. The scripts plan again from the
 # file as it is then, three tries in all, and past that write nothing.
-# With RACE_RM set it removes the file instead.
+# With RACE_RM set it removes the file instead. A cat that, called without
+# a file (the plan of a yaml file that is not there), puts $RACE_BACK in
+# the removed file's place: a writer that saves by remove and create.
 mkdir "$T/race"
 cat >"$T/race/cp" <<FAKE
 #!/bin/bash
@@ -741,7 +743,14 @@ case \${!#} in "\$RACE_FILE".ai-dots.bak.*.tmp)
 esac
 exec '$(command -v cp)' "\$@"
 FAKE
-chmod +x "$T/race/cp"
+cat >"$T/race/cat" <<FAKE
+#!/bin/bash
+if [ \$# = 0 ] && [ -n "\${RACE_BACK:-}" ] && [ -s "\$RACE_COUNT" ] && [ ! -e "\$RACE_FILE" ]; then
+  '$(command -v cp)' "\$RACE_BACK" "\$RACE_FILE"
+fi
+exec '$(command -v cat)' "\$@"
+FAKE
+chmod +x "$T/race/cp" "$T/race/cat"
 printf '#!/bin/sh\n' >"$T/fake/zyamltool"; chmod +x "$T/fake/zyamltool"
 f=$(zpath zyaml); mkdir -p "$(dirname "$f")"
 race() { # race <n> <script…>: the script, with that cp
@@ -765,26 +774,47 @@ grep -q "hooks  : not added to $f" "$T/race.out" || fail "race, three times: the
 { printf 'model: x\n'; cat "$(zwiring zyaml)"; } >"$f"; rm -f "$f".ai-dots.bak.*
 RACE_RM=1 race 1 "$PLUGIN/uninstall.sh" || fail "race, the file gone: uninstall.sh failed: $(cat "$T/race.out")"
 [ ! -e "$f" ] || fail "race, the file gone: it is back: $(cat "$f")"
-grep -q "$f is gone; nothing left to remove" "$T/race.out" || fail "race, the file gone: not said: $(cat "$T/race.out")"
+grep -q "$f is gone: another program removed it meanwhile; nothing left to remove" "$T/race.out" || fail "race, the file gone: not said: $(cat "$T/race.out")"
 ! grep -q 'no backup\|cannot stat\|error' "$T/race.out" || fail "race, the file gone: reported as an error: $(cat "$T/race.out")"
 { printf 'model: x\n'; cat "$(zwiring zyaml)"; } | cmp -s - "$f".ai-dots.bak.[0-9]* || fail "race, the file gone: the backup is not the file as it was"
 rm -f "$f".ai-dots.bak.*
 "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "race, the file gone: re-install failed"
+# Removed and written again (with our block, and a line more) while the
+# uninstaller works: not taken as gone, the block is taken out of the new file.
+{ printf 'model: x\n'; cat "$(zwiring zyaml)"; } >"$f"; rm -f "$f".ai-dots.bak.*
+{ printf 'model: x\nback: 1\n'; cat "$(zwiring zyaml)"; } >"$T/race.back"
+RACE_RM=1 RACE_BACK=$T/race.back race 1 "$PLUGIN/uninstall.sh" || fail "race, the file back: uninstall.sh failed: $(cat "$T/race.out")"
+printf 'model: x\nback: 1\n' | cmp -s - "$f" || fail "race, the file back: our block is left in it, or the file is not there: $(cat "$f" 2>&1)"
+! grep -q "$f is gone" "$T/race.out" || fail "race, the file back: reported as gone: $(cat "$T/race.out")"
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "race, the file back: re-install failed"
 rm -f "$f" "$f".ai-dots.bak.*
-ok "zyaml, a change by another writer between plan and rename: planned again from the file as it is then and kept, the backup the replaced file; changed three times: nothing written, said so; removed under the uninstaller: said, no error"
+ok "zyaml, a change by another writer between plan and rename: planned again from the file as it is then and kept, the backup the replaced file; changed three times: nothing written, said so; removed under the uninstaller: planned again, said when it stays gone, the block taken out when it is back"
 # --- read-only hooks files ---------------------------------------------------------
 # The snapshot a plan is made from holds the file's bytes, not its mode: a
 # read-only hooks file (one that needs no change, then one that does) does
-# not stop the next plan, in either script.
-printf 'model: x\n' >"$f"; chmod 400 "$f"; chmod 444 "$SETTINGS"
+# not stop the next plan, in either script. Changed or not, it stays a file
+# its owner cannot write: mode 400.
+ro_modes() { # ro_modes <label>: both files are there, mode 400
+  local g
+  for g in "$f" "$(readlink -f "$SETTINGS")"; do
+    [ "$(stat -c %a "$g" 2>&1)" = 400 ] || fail "read-only, $1: $g is mode $(stat -c %a "$g" 2>&1), want 400"
+  done
+}
+printf 'model: x\n' >"$f"; chmod 400 "$f"
+jq '.roKeep = 1' "$SETTINGS" >"$T/ro.settings" && cat "$T/ro.settings" >"$SETTINGS"; chmod 444 "$SETTINGS"
 "$PLUGIN/install.sh" --yes >"$T/ro.out" 2>&1 || fail "read-only: install.sh failed: $(cat "$T/ro.out")"
 { printf 'model: x\n'; cat "$(zwiring zyaml)"; } | cmp -s - "$f" || fail "read-only: the block is not added to a file of mode 400: $(cat "$T/ro.out")"
-chmod 400 "$f"; chmod 444 "$SETTINGS"
+ro_modes install
+chmod 444 "$SETTINGS"
 "$PLUGIN/uninstall.sh" >"$T/ro.out" 2>&1 || fail "read-only: uninstall.sh failed: $(cat "$T/ro.out")"
 printf 'model: x\n' | cmp -s - "$f" || fail "read-only: the block is not taken out of a file of mode 400: $(cat "$T/ro.out")"
 ! grep -q 'omarchy-agent-alert' "$SETTINGS" || fail "read-only: our hooks are left in a settings.json of mode 444: $(cat "$T/ro.out")"
+ro_modes uninstall
+[ "$(jq -r .roKeep "$SETTINGS")" = 1 ] || fail "read-only: the user's key is lost from settings.json: $(cat "$SETTINGS")"
+chmod 600 "$(readlink -f "$SETTINGS")"
+jq 'del(.roKeep)' "$SETTINGS" >"$T/ro.settings" && cat "$T/ro.settings" >"$SETTINGS"
 rm -f "$f" "$f".ai-dots.bak.* "$T/fake/zyamltool"
-ok "a read-only hooks file (settings.json 444, a yaml file 400): both scripts read and replace it"
+ok "a read-only hooks file (settings.json 444, a yaml file 400): both scripts read and replace it, and it stays read-only (400)"
 # zfile: ZFILE_HOME names its home
 printf '#!/bin/sh\n' >"$T/fake/zfiletool"; chmod +x "$T/fake/zfiletool"
 ZFILE_HOME="$T/zfhome" "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "zfile with ZFILE_HOME: install failed"

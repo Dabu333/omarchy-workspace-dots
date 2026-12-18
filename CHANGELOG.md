@@ -29,7 +29,8 @@
   to a Hermes `config.yaml` it can read as plain top-level `key:` lines;
   with a `hooks:` key of your own it says so and prints the entries to add
   under that key, and a file that already holds the block is never told to
-  add it again. A read-only hooks file is read and replaced like any other. A block that Hermes itself rewrote in another layout is
+  add it again. A read-only hooks file is read and replaced like any other, and
+  stays read-only. A block that Hermes itself rewrote in another layout is
   taken as the current one: no new question, and `uninstall.sh` removes it.
   `uninstall.sh` prints the `hermes hooks revoke '<command>'` lines that
   drop your answers from Hermes's allowlist; it runs none of them. A `$USER`
