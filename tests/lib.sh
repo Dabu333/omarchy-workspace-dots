@@ -168,14 +168,22 @@ scratch_open() {
   # is eval'd instead), then the line is echoed to the done file so the
   # caller can wait for it. Commands that end in & stay children of this
   # shell, so a helper run from them still resolves this window.
+  # The helper writes only below a process of its agent (the identity guard,
+  # docs/design.md), and keeps one record per such process. No agent runs
+  # here, so each seeded session gets a process of its own to stand for its
+  # agent (a sleep, named to the helper through the AGENT_ALERT_AGENT_PID
+  # seam); it ends with the window. A real session started through "!<cmd>"
+  # has its own agent process and takes no part in this.
   local loop ws
-  loop="while :; do
+  loop="declare -A host=()
+  while :; do
     if [ -s '$WSDOTS_RUN/queue' ]; then
       line=\$(head -1 '$WSDOTS_RUN/queue'); sed -i 1d '$WSDOTS_RUN/queue'
       case \$line in
       '!'*) eval \"\${line#!}\" ;;
       *) set -- \$line
-         printf '{\"session_id\":\"%s\"}' \"\$1\" | '$WSDOTS_HELPER' \"\$2\" ;;
+         [ -n \"\${host[\$1]:-}\" ] || { sleep infinity & host[\$1]=\$!; }
+         printf '{\"session_id\":\"%s\"}' \"\$1\" | AGENT_ALERT_AGENT_PID=\${host[\$1]} '$WSDOTS_HELPER' \"\$2\" ;;
       esac
       echo \"\$line\" >> '$WSDOTS_RUN/done'
     fi
