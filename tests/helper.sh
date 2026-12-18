@@ -1111,15 +1111,18 @@ ok "write_state passes on an adapter's own --arg/--argjson variables only; a row
 reset
 
 # 21j. the registry (lib/agents/registry) names the agents. The helper
-# checks what it uses (docs/design.md, "The registry"; every column is
-# checked by the installer, tests/install.sh): a row without eight columns,
-# with a name or process names off their patterns, or a second row of a
-# name is ignored as a whole, and the rows after it still count; a row
-# without an adapter file is one log line. Run with a copy of the plugin
-# folder in which every bad row's name has a whole adapter.
+# checks the columns it uses as lib/registry.sh does (docs/design.md, "The
+# registry"; the other columns: tests/install.sh): a row without eight
+# columns, with a name or process names off their patterns, or with a name
+# or a process name an earlier row has is ignored as a whole; the rows after
+# it still count, and nothing of it is left behind (IFS). A row without an
+# adapter file is one log line. Run with a copy of the plugin folder in
+# which every bad row's name has a whole adapter.
 REGD=$(mktemp -d)
 cp -r "$(dirname "$REAL")/../bin" "$(dirname "$REAL")/../lib" "$REGD/"
 REGF=$REGD/lib/agents/registry
+cp "$REGF" "$REGD/registry.shipped"
+cp "$REGD/lib/agents/claude.sh" "$REGD/lib/agents/goodz.sh"
 BADROWS=(
   'badc events - badc ~/.c - f'
   'badn events - badn ~/.n - f - extra'
@@ -1128,37 +1131,45 @@ BADROWS=(
   'Badr events - badr ~/.r - f -'
   'bad-s events - bads ~/.s - f -'
   'badtabcdefghijklm events - badt ~/.t - f -'
+  'bade events - ,bade ~/.e - f -'
+  'badf events - badf,,x ~/.f - f -'
+  'badg events - badg, ~/.g - f -'
+  'badl events - abcdefghijklmnop ~/.l - f -'
+  'badu events - badu,claude ~/.u - f -'
   'claude events - other ~/.y - f -'
 )
+hostrun() { # hostrun <helper args…>: a UserPromptSubmit for session $S
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | AGENT_ALERT_AGENT_PID=$$ "$REGD/bin/omarchy-agent-alert" "$@" ||
+    fail "the registry row '$row': the helper exited non-zero"
+}
 for row in "${BADROWS[@]}"; do
-  printf '%s\n' "$row" >>"$REGF"
   name=${row%% *}
   [ "$name" = claude ] || cp "$REGD/lib/agents/claude.sh" "$REGD/lib/agents/$name.sh" 2>/dev/null || true
+  # the bad row, then a good one
+  { cat "$REGD/registry.shipped"; printf '%s\n' "$row" 'goodz events - goodz ~/.goodz - settings.json - # after the bad one'; } >"$REGF"
+  if [ "$name" != claude ]; then
+    rm -f "$ALOG"
+    hostrun --agent "$name" running
+    [ ! -e "$WSDOTS_STATE" ] || fail "the registry row '$row' was taken: $(cat "$WSDOTS_STATE")"
+    { [ "$(loglines)" = 1 ] && grep -q 'unknown agent' "$ALOG"; } || fail "the registry row '$row': log is '$(cat "$ALOG" 2>/dev/null)'"
+  fi
+  hostrun --agent goodz running
+  [ "$(keys)" = '["goodz:unit-test"]' ] || fail "the row after '$row': $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+  reset
+  # the bad row last: a Claude event after it still writes its record
+  { cat "$REGD/registry.shipped"; printf '%s\n' "$row"; } >"$REGF"
+  hostrun running
+  [ "$(keys)" = '["claude:unit-test"]' ] || fail "claude, with '$row' as the last row: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+  reset
 done
-printf '%s\n' 'goodz events - goodz ~/.goodz - settings.json - # after the bad ones' 'gemini events - gemini ~/.gemini - settings.json -' >>"$REGF"
-cp "$REGD/lib/agents/claude.sh" "$REGD/lib/agents/goodz.sh"
-for row in "${BADROWS[@]}"; do
-  name=${row%% *}
-  [ "$name" != claude ] || continue
-  rm -f "$ALOG"
-  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | AGENT_ALERT_AGENT_PID=$$ "$REGD/bin/omarchy-agent-alert" --agent "$name" running ||
-    fail "the registry row '$row' exited non-zero"
-  [ ! -e "$WSDOTS_STATE" ] || fail "the registry row '$row' was taken: $(cat "$WSDOTS_STATE")"
-  { [ "$(loglines)" = 1 ] && grep -q 'unknown agent' "$ALOG"; } || fail "the registry row '$row': log is '$(cat "$ALOG" 2>/dev/null)'"
-done
-rm -f "$ALOG"
-jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | AGENT_ALERT_AGENT_PID=$$ "$REGD/bin/omarchy-agent-alert" --agent goodz running
-[ "$(keys)" = '["goodz:unit-test"]' ] || fail "a row after the bad ones: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
-reset
-jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | AGENT_ALERT_AGENT_PID=$$ "$REGD/bin/omarchy-agent-alert" running
-[ "$(keys)" = '["claude:unit-test"]' ] || fail "claude, with a second claude row below it: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
-reset
+cp "$REGD/registry.shipped" "$REGF"
+printf '%s\n' 'gemini events - gemini ~/.gemini - settings.json -' >>"$REGF"
 rm -f "$ALOG"
 jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev Stop)" | AGENT_ALERT_AGENT_PID=$$ "$REGD/bin/omarchy-agent-alert" --agent gemini done
 { [ ! -e "$WSDOTS_STATE" ] && [ "$(loglines)" = 1 ] && grep -q 'no adapter lib/agents/gemini.sh' "$ALOG"; } ||
   fail "a registered agent without an adapter: $(cat "$WSDOTS_STATE" 2>/dev/null) log '$(cat "$ALOG" 2>/dev/null)'"
 rm -rf "$REGD" "$ALOG"
-ok "registry: ${#BADROWS[@]} rows that fail a pattern are ignored, the rows after them count; a registered agent without an adapter is one log line"
+ok "registry: ${#BADROWS[@]} rows that fail a check of the helper's (columns, name, process names: an empty or long one, one another row has) are ignored; the row after each still counts, and a Claude event after each, as the last row, writes its record; a registered agent without an adapter is one log line"
 reset
 
 # 21k. which agent a hook runs under: the nearest ancestor whose process name
@@ -1276,8 +1287,13 @@ stb stubchild clear '{"session_id": "Z"}'   # any locked write prunes records of
 [ "$(keys)" = '["stubbg:P"]' ] || fail "AGENT_CHILDREN=bg, after the child's process ended: keys $(keys)"
 stb stubbg running '{"session_id": "P", "add": "E"}'
 stb stubbg input '{"session_id": "C"}'
-stb stubbg clear '{"session_id": "C"}'
+AT0=$(jq '.sessions["stubbg:P"].at' "$WSDOTS_STATE")
+rm -f "$SND_LOG"
+AGENT_ALERT_NOW=$((AT0 + 7)) loud stb stubbg clear '{"session_id": "C"}'
 [ "$(rec stubbg:P)" = '{"state":"running","open":[],"bg":["E"]}' ] || fail "AGENT_CHILDREN=bg, the child's clear, other work in bg: $(rec stubbg:P)"
+[ "$(jq '.sessions["stubbg:P"].at' "$WSDOTS_STATE")" = $((AT0 + 7)) ] || fail "AGENT_CHILDREN=bg, the child's clear that ends input: at is $(jq '.sessions["stubbg:P"].at' "$WSDOTS_STATE"), not the clear's time $((AT0 + 7))"
+sleep 0.3
+[ ! -s "$SND_LOG" ] || fail "AGENT_CHILDREN=bg, the child's clear played a sound: $(cat "$SND_LOG")"
 stb stubbg input '{"session_id": "E"}'
 stb stubbg clear '{"session_id": "E"}'
 [ "$(rec stubbg:P)" = '{"state":"done","open":[],"bg":[]}' ] || fail "AGENT_CHILDREN=bg, the last child's clear: $(rec stubbg:P)"

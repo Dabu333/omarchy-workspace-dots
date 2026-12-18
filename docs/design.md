@@ -72,7 +72,7 @@ this order:
 | `AGENT_ARGV0` (optional) | a glob over argv0, for an agent whose process runs under a version number as its comm (`2.1.341`): such an ancestor is the agent when its argv0 matches. The process names themselves are the registry's comm column. |
 | `AGENT_CHILDREN=bg` (optional) | for an agent whose subagents carry session ids of their own: a session id listed in the `bg` of a record of the same agent is that record's child, and its writes go to the parent record. **The adapter's duty:** the core cannot tell a child's event that comes before its id is in `bg` (or after it has left) from a new session of the same process, which drops the parent by the pid rule. So only an event a child session cannot fire may create a record; every other write passes the guard `$r != null`. |
 | `AGENT_PID_SESSIONS=one\|many` (optional, `one` when unset) | `one`: a write drops the other records of the same agent process (a new session id after `/clear`). `many`: one process holds several sessions at once, and nothing is dropped. |
-| `CHILD` (optional, set by `agent_read`) | the id of the child that sent the event, `[A-Za-z0-9._-]`, 1 to 128 characters. A write with a `CHILD` (or a child found through `bg`) never creates a record and keeps the parent's `pid`, `ws` and `win`; without the parent's record it ends after the unlocked read, before any window lookup. A clear takes the child out of `bg` and closes its prompts, and the record stays; an `input` record left without a prompt becomes what a write of `done` makes of it (`running` while `bg` names work, else `done`). |
+| `CHILD` (optional, set by `agent_read`) | the id of the child that sent the event, `[A-Za-z0-9._-]`, 1 to 128 characters. A write with a `CHILD` (or a child found through `bg`) never creates a record and keeps the parent's `pid`, `ws` and `win`; without the parent's record it ends after the unlocked read, before any window lookup. A clear takes the child out of `bg` and closes its prompts, and the record stays; an `input` record left without a prompt becomes what a write of `done` makes of it (`running` while `bg` names work, else `done`), with `at` set to now as a write sets it, and no sound. |
 
 | The core provides | What it does |
 |---|---|
@@ -145,11 +145,10 @@ read as text, never sourced. The installer and the tests read it through
 match is ignored and named by its line, and so is a later row with a name
 or a process name an earlier row already has (`tests/adapters.sh` fails on
 any such row in the shipped file). The helper reads it on every call in one
-pass of `read` and checks only what it uses: eight columns, the name's
-pattern (a path, a record key and the log are built from it) and the
-process names' characters (so that splitting them meets no glob
-character); the first row of a name, and the first to name a process,
-wins.
+pass of `read` and checks, as `lib/registry.sh` does, the columns it uses:
+eight columns, the name (a path, a record key and the log are built from
+it) and the process names, each against its pattern and against the rows
+before it. Shape, detect, home, env, file and flags it does not check.
 
 | Column | What | Pattern |
 |---|---|---|

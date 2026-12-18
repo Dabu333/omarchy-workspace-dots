@@ -298,23 +298,35 @@ LIB=$ROOT/lib
 MAYBE_HERDR=""
 # The registry (lib/agents/registry), as the helper needs it: per row its
 # name and its process names. Read as text in one pass of `read`, no
-# process, nothing sourced; every column is checked against its pattern by
-# lib/registry.sh when install.sh runs. Checked here, on every call, only
-# what the helper uses: eight columns (a trailing comment aside); the name
-# ([a-z][a-z0-9]{0,15}, the first row of a name wins), as the adapter's
-# path, the record key and the log are built from it; the process names'
-# characters ([A-Za-z0-9._-] and commas), so that splitting them meets no
-# glob character (the first row to name a process owns it).
+# process, nothing sourced, IFS left as it is. Checked here, on every call,
+# as lib/registry.sh checks them: eight columns (a trailing comment aside);
+# the name, [a-z][a-z0-9]{0,15} and no earlier row's (a path, the record
+# key and the log are built from it); the process names, "-" or a comma
+# list of [A-Za-z0-9._-]{1,15}, none an earlier row's. Not checked here:
+# shape, detect, home, env, file and flags, which the helper does not use;
+# lib/registry.sh checks them for install.sh and uninstall.sh, and
+# tests/adapters.sh fails on a row of the shipped file that fails any
+# column. A row that fails a check here is skipped as a whole.
 AGENTS=()
 declare -A REG_COMM=() COMM_OWNER=()
 while IFS=$' \t' read -r -a REG_ROW || [ ${#REG_ROW[@]} != 0 ]; do
   [[ ${#REG_ROW[@]} -ge 8 && (${#REG_ROW[@]} == 8 || ${REG_ROW[8]} == '#'*) && ${REG_ROW[0]} == [a-z]* && ${#REG_ROW[0]} -le 16 &&
-    ${REG_ROW[0]} != *[!a-z0-9]* && -z ${REG_COMM[${REG_ROW[0]}]+x} && ${REG_ROW[3]} != *[!A-Za-z0-9._,-]* ]] || continue
+    ${REG_ROW[0]} != *[!a-z0-9]* && -z ${REG_COMM[${REG_ROW[0]}]+x} ]] || continue
+  a=${REG_ROW[3]}
+  if [ "$a" != - ]; then
+    [[ $a != *[!A-Za-z0-9._,-]* && $a != ,* && $a != *, && $a != *,,* ]] || continue
+    # every name, split without IFS: none longer than 15, none owned yet
+    REG_NAMES=()
+    while :; do
+      REG_NAMES+=("${a%%,*}")
+      [[ ${#REG_NAMES[-1]} -le 15 && -z ${COMM_OWNER[${REG_NAMES[-1]}]+x} ]] || continue 2
+      [[ $a == *,* ]] || break
+      a=${a#*,}
+    done
+    for a in "${REG_NAMES[@]}"; do COMM_OWNER[$a]=${REG_ROW[0]}; done
+  fi
   REG_COMM[${REG_ROW[0]}]=${REG_ROW[3]}
   AGENTS+=("${REG_ROW[0]}")
-  IFS=,
-  for a in ${REG_ROW[3]}; do [ -n "${COMM_OWNER[$a]+x}" ] || COMM_OWNER[$a]=${REG_ROW[0]}; done
-  unset IFS
 done 2>/dev/null <"$LIB/agents/registry"
 
 # Sets RESOLVED_WS (one or more workspace ids, newline separated),
@@ -547,7 +559,7 @@ DECIDED='(($r.bg | arrays) // []) as $tasks
     | {state: (if ($o | length) > 0 then "input" elif $st == "done" and ($b | length) > 0 then "running" else $st end), open: $o, bg: $b}'
 # shellcheck disable=SC2016
 BG_KEPT='$bg // $r.bg // []'
-# The stored records, read once without the lock, as one line of four fields
+# The stored records, read once without the lock, as one line of five fields
 # separated by US (which `read` never collapses the way it does whitespace):
 #   1. whether $1 (DECIDED with its open-expr) is what the session's record already
 #      holds ("" without a record)
@@ -741,7 +753,8 @@ write_state() {
 # only the child out of its parent's "bg" and its prompts out of "open"; the
 # record stays. When that closes the last prompt of an "input" record, the
 # record becomes what a write of "done" makes of it (DECIDED): "running"
-# while "bg" names work, else "done".
+# while "bg" names work, else "done", with "at" now, as a write sets it. No
+# sound: a child's clear ends no turn.
 # The session's own clear. The bare key and `.value.sid` are Claude Code's
 # records of older versions: up to v1.6.2 the key was the session id, in
 # v1.0 "<sid>@<ws>".
@@ -760,8 +773,8 @@ clear_record() {
   mutate "$STORED as \$r | if \$child != \"\" then
       if \$r == null then . else .sessions[\$k] |= (.bg = ((.bg // []) | map(select(. != \$child)))
         | .open = ((.open // []) | map(select(.by != \$child)))
-        | if .state == \"input\" and (.open | length) == 0 then .state = (if (.bg | length) > 0 then \"running\" else \"done\" end) else . end) end
-    else $CLEARED end" "${STORED_ARGS[@]}" --argjson keep "$keep"
+        | if .state == \"input\" and (.open | length) == 0 then .state = (if (.bg | length) > 0 then \"running\" else \"done\" end) | .at = \$at else . end) end
+    else $CLEARED end" "${STORED_ARGS[@]}" --argjson keep "$keep" --argjson at "$NOW"
 }
 
 # --- the call ---------------------------------------------------------------
