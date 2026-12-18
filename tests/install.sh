@@ -874,4 +874,27 @@ done
 printf '%s\n' 'zz events - zz ~/.a/b - c/.d -' >"$T/reg1"
 [ "$(bash -c '. "$1/lib/registry.sh"; registry_rows "$2"; echo "${AGENTS[@]}"' _ "$PLUGIN" "$T/reg1")" = zz ] || fail "registry row ~/.a/b c/.d refused"
 ok "registry: a row off any column's pattern (a home or file cell with an empty or \".\" path segment too), or a second name or process, is a bad row named by its line"
+# === the security read ===============================================================
+# Cases for the findings of a security read of the installer. Each sets up
+# what it needs: the cases above leave Claude Code's hooks in settings.json
+# and no scratch agent on PATH.
+ztool() { printf '#!/bin/sh\n' >"$T/fake/${1}tool"; chmod +x "$T/fake/${1}tool"; }
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install before the security cases failed"
+# --- L5: $USER names no folder that is removed ------------------------------------
+# The old plugin's id is "<user>.workspaces", and its folder is removed with
+# rm -rf. A $USER that is no plain name (here it leads out of the plugins
+# folder, to $HOME/victim.workspaces) skips that step in both scripts.
+VICTIM="$HOME/victim.workspaces"
+mkdir -p "$VICTIM"; echo 'abc dots' >"$VICTIM/.dots-sync"; echo mine >"$VICTIM/keep"
+[ "$(readlink -f "$HOME/.config/omarchy/plugins/../../../victim.workspaces")" = "$VICTIM" ] || fail "USER: the test's path does not lead to $VICTIM"
+for s in "install.sh --yes" uninstall.sh; do
+  : >"$LOG"
+  # shellcheck disable=SC2086 # the script and its option
+  USER='../../../victim' "$PLUGIN"/$s >"$T/user.out" 2>&1 || fail "USER=../../../victim: $s failed: $(cat "$T/user.out")"
+  [ "$(cat "$VICTIM/keep" 2>/dev/null)" = mine ] || fail "USER=../../../victim: $s removed $VICTIM, a folder outside the plugins folder"
+  ! grep -q 'victim' "$LOG" || fail "USER=../../../victim: $s handed the name to omarchy: $(grep victim "$LOG")"
+done
+rm -rf "$VICTIM"
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install after the USER cases failed"
+ok "a \$USER that is no plain name (../../../victim): the old-plugin step is skipped by both scripts, nothing outside the plugins folder removed"
 echo PASS

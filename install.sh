@@ -86,7 +86,7 @@ plugin_enabled() { # plugin_enabled <id>
   omarchy plugin list --json | jq -e --arg id "$1" 'any(.[]; .id == $id and .enabled == true)' >/dev/null 2>&1
 }
 old_plugin_dir="$plugins/$old_plugin_id"
-if [ -f "$old_plugin_dir/.dots-sync" ]; then
+if [ -n "$old_plugin_id" ] && [ -f "$old_plugin_dir/.dots-sync" ]; then
   # An older install: swap its clone for this plugin at the same
   # place in the bar. Disabling a clone puts the stock widget back where the
   # clone was, and enabling this plugin (also a clone of it) takes that place.

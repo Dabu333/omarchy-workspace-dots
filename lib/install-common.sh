@@ -3,9 +3,13 @@
 
 # shellcheck disable=SC2034  # used by the scripts that source this
 plugins="$HOME/.config/omarchy/plugins"
-# Older installs cloned the stock widget into this plugin instead.
+# Older installs cloned the stock widget into this plugin instead, under the
+# id <user>.workspaces. Its folder is removed with rm -rf, so the id must be
+# a plain folder name, as read_plugin_id demands of ours: one that is not
+# (a $USER with a slash, say) is empty, and the scripts skip the old plugin.
 # shellcheck disable=SC2034
 old_plugin_id="${USER:-$(id -un)}.workspaces"
+[[ $old_plugin_id =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || old_plugin_id=""
 # The agents: the rows of lib/agents/registry, read and checked by
 # lib/registry.sh ($here: the plugin folder, set by the script that sources
 # this). A row that fails its patterns is named and left out.
