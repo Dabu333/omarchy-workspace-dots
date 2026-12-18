@@ -116,6 +116,9 @@ AGENT=""
 SID=""
 EVENT=""
 AGENT_ARGV0=""
+AGENT_CHILDREN=""
+AGENT_PID_SESSIONS=""
+CHILD=""
 # The unit separator: splits the fields jq hands back in one line (current,
 # and the adapters' payload fields).
 US=$'\x1f'
@@ -124,9 +127,27 @@ US=$'\x1f'
 KEY=""
 LEGACY=false
 # The session's stored record, as a jq expression over the state document,
-# and the jq options naming its three variables (set once KEY is).
+# and the jq options naming its variables (set once KEY is). It binds $k,
+# the key the record is under or goes to, and $child, the sub-agent the
+# event is about ("" for the session itself), then yields the record. Not
+# parenthesised: `$STORED as $r | ...` keeps $k and $child in scope.
+#   STORED: $k is $key, $child the adapter's CHILD.
+#   STORED_BG (AGENT_CHILDREN=bg): a session id that has no record but is
+#   listed in the "bg" of a record of the same agent is that record's
+#   child: $k is the parent's key, $child the session id.
 STORED_ARGS=()
-STORED='((.sessions[$key] | objects) // (if $legacy then .sessions[$sid] | objects else empty end) // null)'
+# shellcheck disable=SC2016 # jq's variables, not bash's
+STORED_TAIL='((.sessions[$k] | objects) // (if $legacy then .sessions[$sid] | objects else empty end) // null)'
+STORED='$key as $k | '$STORED_TAIL
+# shellcheck disable=SC2016
+STORED_BG='(if (.sessions[$key] | type) == "object" then [$key, $child]
+    else (first(.sessions | to_entries[] | select((.value | type) == "object" and .value.agent == $agent
+      and any((.value.bg | arrays)[]; . == $sid))) | [.key, $sid]) // [$key, $child] end) as [$k, $child]
+  | '$STORED_TAIL
+# Any write drops the other records of the agent's process (header), unless
+# the adapter declares AGENT_PID_SESSIONS=many.
+# shellcheck disable=SC2016
+PID_RULE='| if $pid != null then .sessions |= with_entries(select(.key == $k or .value.pid != $pid)) else . end'
 
 # A session id: letters, digits, ".", "_", "-", 1 to 128 of them. Nothing
 # else becomes a record key or enters the log. LC_ALL=C: in other locales a
@@ -581,7 +602,7 @@ REFRESH=1200
 # The names the core's jq programs use. An adapter's variable under one of
 # them would replace the core's value (of two options with one name jq keeps
 # the first) or be hidden by it.
-CORE_NAMES=" key sid legacy agent st bg at pid since wss wins dead r open o c home tasks b "
+CORE_NAMES=" key sid legacy agent st bg at pid since wss wins dead r open o c home tasks b k child "
 write_state() {
   local state=${1:-} openexpr=${2:-'$open'} guard=${3:-true} bg=${4:-null} bgexpr=$BG_KEPT c
   local same cur_at i
@@ -644,17 +665,17 @@ write_state() {
   fi
 
   # The record goes under its key; one the session left under its bare id
-  # (see header) goes with that write.
+  # (see header) goes with that write. An event about a child ($child, see
+  # STORED) only ever changes its parent's record, never creates one.
   mutate "$STORED as \$r
-    | if ($guard) then
+    | if ($guard) and (\$child == \"\" or \$r != null) then
         ($c) as \$c
         | (if \$legacy then del(.sessions[\$sid]) else . end)
-        | .sessions[\$key] = {agent: \$agent, state: \$c.state, at: \$at, pid: \$pid, ws: \$wss, win: \$wins,
-                              open: \$c.open, bg: \$c.bg}
-        | if \$pid != null then .sessions |= with_entries(select(.key == \$key or .value.pid != \$pid))
-          else . end
+        | .sessions[\$k] = {agent: \$agent, state: \$c.state, at: \$at, pid: \$pid, ws: \$wss, win: \$wins,
+                            open: \$c.open, bg: \$c.bg}
+        $PID_RULE
       else . end" \
-    "${vars[@]}" --arg agent "$AGENT" --argjson wss "$WSJSON" --argjson wins "$WINJSON" \
+    "${vars[@]}" --argjson wss "$WSJSON" --argjson wins "$WINJSON" \
     --argjson pid "${RESOLVED_PID:-null}"
 
   # The sound (see header): only when the write changed the state into
@@ -663,7 +684,7 @@ write_state() {
   local change
   { change=$(jq -rn "${STORED_ARGS[@]}" \
     --argjson b "$MUTATE_BEFORE" --argjson a "$MUTATE_AFTER" \
-    "((\$b | $STORED | .state) // \"none\") as \$old | (\$a.sessions[\$key].state // \"none\")
+    "\$b | $STORED as \$r | (\$r.state // \"none\") as \$old | (\$a.sessions[\$k].state // \"none\")
      | select(. != \$old)"); } 2>/dev/null
   case $change in
   done | error) chime done ;;
@@ -675,17 +696,24 @@ write_state() {
 #   clear_record [keep]
 # With keep = true a record with tasks in "bg" stays (they carry over into
 # the agent's next session id) until that session's first write replaces it
-# (same pid, see write_state).
+# (same pid, see write_state). A child's clear ($child, see STORED) takes
+# only the child out of its parent's "bg" and its prompts out of "open"; the
+# record stays.
+# The session's own clear. The bare key and `.value.sid` are Claude Code's
+# records of older versions: up to v1.6.2 the key was the session id, in
+# v1.0 "<sid>@<ws>".
+# shellcheck disable=SC2016 # jq's variables, not bash's
+CLEARED='.sessions |= with_entries(select(
+      (.key != $key and (($legacy | not) or (.key != $sid and .value.sid != $sid)))
+      or ($keep and (.key == $key or ($legacy and .key == $sid)) and ((.value.bg // []) | length) > 0)))'
 clear_record() {
   local keep=false
   [ "${1:-}" = true ] && keep=true
   [ -n "$KEY" ] || return 0
-  # The bare key and `.value.sid` are Claude Code's records of older versions:
-  # up to v1.6.2 the key was the session id, in v1.0 "<sid>@<ws>".
-  mutate '.sessions |= with_entries(select(
-      (.key != $key and (($legacy | not) or (.key != $sid and .value.sid != $sid)))
-      or ($keep and (.key == $key or ($legacy and .key == $sid)) and ((.value.bg // []) | length) > 0)))' \
-    "${STORED_ARGS[@]}" --argjson keep "$keep"
+  mutate "$STORED as \$r | if \$child != \"\" then
+      if \$r == null then . else .sessions[\$k] |= (.bg = ((.bg // []) | map(select(. != \$child)))
+        | .open = ((.open // []) | map(select(.by != \$child)))) end
+    else $CLEARED end" "${STORED_ARGS[@]}" --argjson keep "$keep"
 }
 
 # --- the call ---------------------------------------------------------------
@@ -716,18 +744,25 @@ if [ "$cmd" = clear ] && [ "${1:-}" = "--sid" ] && [ -n "${2:-}" ] && [ "${3:-}"
   exit 0
 fi
 
-# The adapter: its path from the list entry, its two functions and its
-# row's process names, then the session id it read. One that fails valid_id is emptied before the log line.
+# The adapter: its path from the list entry, its two functions, its row's
+# process names and its opt-ins, then the session id it read. One that
+# fails valid_id is emptied before the log line; a child id that fails it
+# ends the call.
 # shellcheck source=/dev/null # lib/agents/*.sh, shellchecked by tests/run-headless.sh
 . "$LIB/agents/$AGENT.sh" 2>/dev/null
-{ declare -F agent_read agent_event >/dev/null && [ "${REG_COMM[$AGENT]}" != - ]; } ||
+{ declare -F agent_read agent_event >/dev/null && [ "${REG_COMM[$AGENT]}" != - ] &&
+  [[ $AGENT_CHILDREN == "" || $AGENT_CHILDREN == bg ]] &&
+  [[ $AGENT_PID_SESSIONS == "" || $AGENT_PID_SESSIONS == one || $AGENT_PID_SESSIONS == many ]]; } ||
   { drop "no adapter lib/agents/$AGENT.sh, or not a whole one"; exit 0; }
 agent_read
 valid_id "$SID" || { SID=""; drop "no session id, or not one of [A-Za-z0-9._-]{1,128}"; exit 0; }
+[ -z "$CHILD" ] || valid_id "$CHILD" || { drop "a child id that is not one of [A-Za-z0-9._-]{1,128}"; exit 0; }
 KEY=$AGENT:$SID
 # Records without an agent are Claude Code's (see header).
 [ "$AGENT" != claude ] || LEGACY=true
-STORED_ARGS=(--arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY")
+STORED_ARGS=(--arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY" --arg agent "$AGENT" --arg child "$CHILD")
+[ "$AGENT_CHILDREN" != bg ] || STORED=$STORED_BG
+[ "$AGENT_PID_SESSIONS" != many ] || PID_RULE=""
 agent_event "$cmd" "$@"
 
 exit 0

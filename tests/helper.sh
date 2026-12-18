@@ -1216,4 +1216,94 @@ for agent in claude codex; do
 done
 ok "under node a Claude or Codex hook writes nothing and logs one line; under its own agent it writes with that pid; a clear needs no agent above"
 
+
+# 21m. sub-agents and sessions sharing a process, the core's opt-ins, with
+# stub adapters in a copy of the plugin folder. A stub reads session_id,
+# event, child (its CHILD) and add (a task its running adds to "bg") from
+# the payload; its input opens a prompt by $child. AGENT_CHILDREN=bg: a
+# session id that no record has but a record of the same agent lists in
+# "bg" is that record's child; the event goes to the parent's record with
+# $child set. With $child set (so, or by the adapter's CHILD) a write never
+# creates a record, a clear takes only the child out of "bg" and "open",
+# and the pid rule keeps the parent. AGENT_PID_SESSIONS=many: sessions of
+# one process do not drop each other's records.
+STB=$(mktemp -d)
+cp -r "$(dirname "$REAL")/../bin" "$(dirname "$REAL")/../lib" "$STB/"
+cat >"$STB/stub.sh" <<'STUB'
+agent_read() {
+  local f
+  f=$(jq -r '[.session_id // "", .event // "x", .child // "", .add // ""] | join("\u001f")' <<<"$payload" 2>/dev/null)
+  IFS=$US read -r SID EVENT CHILD ADD <<<"$f"
+}
+agent_event() {
+  case $1 in
+  running) write_state running '$open' true null '($tasks + (if $add == "" then [] else [$add] end) | unique)' --arg add "$ADD" ;;
+  input) write_state input '$open + [{by: $child, tool: "t", at: $at}]' true null '$tasks' --arg add "$ADD" ;;
+  clear) clear_record ;;
+  esac
+}
+STUB
+for a in stubbg stubchild stubmany stubodd stubodd2; do
+  printf '%s events - %s ~/.%s - f -\n' "$a" "$a" "$a" >>"$STB/lib/agents/registry"
+  cp "$STB/stub.sh" "$STB/lib/agents/$a.sh"
+done
+echo 'AGENT_CHILDREN=bg' >>"$STB/lib/agents/stubbg.sh"
+echo 'AGENT_PID_SESSIONS=many' >>"$STB/lib/agents/stubmany.sh"
+echo 'AGENT_CHILDREN=yes' >>"$STB/lib/agents/stubodd.sh"
+echo 'AGENT_PID_SESSIONS=2' >>"$STB/lib/agents/stubodd2.sh"
+stb() { # stb <agent> <subcommand> <payload>
+  jq -c . <<<"$3" | AGENT_ALERT_AGENT_PID=${STB_PID:-$$} "$STB/bin/omarchy-agent-alert" --agent "$1" "$2" ||
+    fail "the stub $1 $2 exited non-zero"
+}
+rec() { jq -c --arg k "$1" '.sessions[$k] | if . == null then null else {state, open: [.open[] | {by, tool}], bg} end' "$WSDOTS_STATE" 2>/dev/null; }
+reset
+# AGENT_CHILDREN=bg
+stb stubbg running '{"session_id": "P", "add": "C"}'
+stb stubbg input '{"session_id": "C"}'
+[ "$(keys)" = '["stubbg:P"]' ] || fail "AGENT_CHILDREN=bg, the child's event: keys $(keys)"
+[ "$(rec stubbg:P)" = '{"state":"input","open":[{"by":"C","tool":"t"}],"bg":["C"]}' ] || fail "AGENT_CHILDREN=bg, the child's prompt: $(rec stubbg:P)"
+stb stubbg clear '{"session_id": "C"}'
+[ "$(rec stubbg:P)" = '{"state":"input","open":[],"bg":[]}' ] || fail "AGENT_CHILDREN=bg, the child's clear: $(rec stubbg:P)"
+stb stubbg running '{"session_id": "C"}'
+[ "$(keys)" = '["stubbg:C"]' ] || fail "AGENT_CHILDREN=bg, an id no longer in bg is a session of its own (same pid: the pid rule): keys $(keys)"
+reset
+# a record of another agent listing the id in its bg is no parent
+seed --argjson claude:Q "$(old running "$(date +%s)" null | jq -c '.agent = "claude" | .bg = ["C2"]')"
+stb stubbg running '{"session_id": "C2"}'
+[ "$(keys)" = '["claude:Q","stubbg:C2"]' ] || fail "AGENT_CHILDREN=bg, another agent's bg: keys $(keys)"
+reset
+ok "AGENT_CHILDREN=bg: a child's events go to its parent's record (its prompt opened by the child, its clear takes it out of bg and open, the parent stays); another agent's record is no parent"
+# CHILD from the adapter
+stb stubchild running '{"session_id": "P", "child": "K"}'
+[ ! -e "$WSDOTS_STATE" ] || [ "$(keys)" = '[]' ] || fail "CHILD without a record: keys $(keys)"
+stb stubchild running '{"session_id": "P"}'
+stb stubchild input '{"session_id": "P", "child": "K"}'
+[ "$(rec stubchild:P)" = '{"state":"input","open":[{"by":"K","tool":"t"}],"bg":[]}' ] || fail "CHILD, a prompt: $(rec stubchild:P)"
+stb stubchild clear '{"session_id": "P", "child": "K"}'
+[ "$(rec stubchild:P)" = '{"state":"input","open":[],"bg":[]}' ] || fail "CHILD, a clear: $(rec stubchild:P)"
+stb stubchild clear '{"session_id": "P"}'
+[ "$(keys)" = '[]' ] || fail "the session's own clear: keys $(keys)"
+rm -f "$ALOG"
+stb stubchild running '{"session_id": "P", "child": "a b"}'
+{ [ "$(keys)" = '[]' ] && [ "$(loglines)" = 1 ] && grep -q 'child id' "$ALOG"; } || fail "CHILD 'a b': keys $(keys), log '$(cat "$ALOG" 2>/dev/null)'"
+reset
+ok "CHILD: no record is created for a child, its prompt is its own, its clear leaves the record; a child id is checked as a session id is"
+# AGENT_PID_SESSIONS
+stb stubmany running '{"session_id": "A"}'
+stb stubmany running '{"session_id": "B"}'
+[ "$(keys)" = '["stubmany:A","stubmany:B"]' ] || fail "AGENT_PID_SESSIONS=many: keys $(keys)"
+reset
+stb stubchild running '{"session_id": "A"}'
+stb stubchild running '{"session_id": "B"}'
+[ "$(keys)" = '["stubchild:B"]' ] || fail "AGENT_PID_SESSIONS unset (one): keys $(keys)"
+reset
+ok "AGENT_PID_SESSIONS=many keeps the sessions of one process; without it the newest drops the others"
+for a in stubodd stubodd2; do
+  rm -f "$ALOG"
+  stb "$a" running '{"session_id": "A"}'
+  { [ ! -e "$WSDOTS_STATE" ] && grep -q 'not a whole one' "$ALOG"; } || fail "$a: $(cat "$WSDOTS_STATE" 2>/dev/null) log '$(cat "$ALOG" 2>/dev/null)'"
+done
+rm -rf "$STB" "$ALOG"
+ok "AGENT_CHILDREN other than bg, AGENT_PID_SESSIONS other than one or many: no whole adapter"
+reset
 echo "PASS: tests/helper.sh"
