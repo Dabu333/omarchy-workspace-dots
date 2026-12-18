@@ -48,7 +48,10 @@ the sound, the bar's acknowledgement and the log. What one agent's hook
 payload means is in that agent's **adapter**, `lib/agents/<agent>.sh`, which
 the core sources. Claude Code's is `lib/agents/claude.sh`; its rules are the
 ones the next section describes. Codex's is `lib/agents/codex.sh`; its rules
-are in [docs/agents/codex.md](agents/codex.md).
+are in [docs/agents/codex.md](agents/codex.md). Hermes, Antigravity and
+Grok Build have one each (`lib/agents/hermes.sh`, `lib/agents/antigravity.sh`,
+`lib/agents/grok.sh`), with its rules on the agent's page under
+[docs/agents/](agents/).
 
 A call is `omarchy-agent-alert --agent <agent> <running|input|done|error|clear>`
 with the payload on stdin. Without `--agent` the agent is `claude`, and
