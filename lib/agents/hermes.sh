@@ -12,14 +12,14 @@
 #
 #   running   on_session_start, pre_llm_call, post_tool_call,
 #             post_approval_response, subagent_start
-#   input     pre_approval_request
+#   input     pre_approval_request, pre_tool_call (the clarify tool's)
 #   done      on_session_end, subagent_stop
 #   clear     on_session_finalize
 #
-# Rules, from two captures of Hermes Agent v0.21.1 (tests/fixtures/hermes/).
-# The fields read are session_id, hook_event_name and, in "extra",
-# platform, surface, interrupted, failed and child_session_id. "me" is the
-# payload's session_id.
+# Rules, from three captures of Hermes Agent v0.21.1 (tests/fixtures/hermes/).
+# The fields read are session_id, hook_event_name, tool_name and, in
+# "extra", platform, surface, interrupted, failed and child_session_id. "me"
+# is the payload's session_id.
 #
 # Subagents. A subagent of delegate_task is a session of its own in the same
 # process: its events come under its own session id, with no link to the
@@ -38,19 +38,29 @@
 #   pre_llm_call          close; running. The only events that may create a
 #                         record. A child's (platform "subagent"): nothing,
 #                         its subagent_start listed it
-#   post_tool_call     -> running
-#   pre_approval_request  (surface not "smart") -> opens a prompt for me;
+#   pre_tool_call      (tool_name "clarify": Hermes asks the user a
+#                         question) -> opens a question for me; input. Any
+#                         other tool: nothing. The wiring's matcher keeps
+#                         Hermes from starting the helper for another tool
+#                         at all; the name is tested here as well, so a
+#                         block that lost its matcher turns no tool yellow
+#   post_tool_call     -> running; the clarify tool's closes me's question
+#                         (it also comes when Ctrl+C ends the question). No
+#                         other tool's closes a prompt
+#   pre_approval_request  (surface not "smart") -> opens an approval for me;
 #                         input. Surface "smart": Hermes's own model answers
 #                         it (in under a second): nothing
-#   post_approval_response (surface not "smart") -> me's prompt closes;
+#   post_approval_response (surface not "smart") -> me's approval closes;
 #                         running
-#   on_session_end     -> once per turn, despite its name. interrupted (Ctrl+C
-#                         gives interrupted and completed both true): clear,
-#                         without a sound; a child's takes the child out
-#                         of "bg" as its subagent_stop does. Else a child's: nothing, its
-#                         subagent_stop follows. Else failed: error, done
-#                         otherwise; the main session stops working and its
-#                         prompts close
+#   on_session_end     -> once per turn, despite its name. interrupted
+#                         (Ctrl+C; completed is true beside it when the
+#                         model was answering, false when a question was
+#                         open, so interrupted is tested first): clear,
+#                         without a sound; a child's takes the child out of
+#                         "bg" as its subagent_stop does. Else a child's:
+#                         nothing, its subagent_stop follows. Else failed:
+#                         error, done otherwise; the main session stops
+#                         working and its prompts close
 #   subagent_start     -> the child works; running
 #   subagent_stop      -> the child stops working, its prompts close; done
 #   on_session_finalize -> clear
@@ -61,9 +71,12 @@
 # the parent): the main session's on_session_start and pre_llm_call. Every
 # other write passes the guard $r != null.
 #
-# A prompt is an entry of "open", {by, tool, at}; "tool" is "approval".
-# Hermes asks one approval at a time per session, so a session's
-# post_approval_response closes that session's prompt.
+# A prompt is an entry of "open", {by, tool, at}; "tool" is its kind,
+# "approval" or "clarify" (the adapter's own two words, never a payload's
+# text). Hermes asks one approval at a time per session and runs clarify
+# alone, so a session has at most one prompt of a kind: its
+# post_approval_response closes its approval, its post_tool_call of clarify
+# its question, and neither closes the other.
 #
 # Known limits. Hermes gives the session a new id when it compresses the
 # context, with no event for the switch (not observed: which event of the
@@ -76,19 +89,20 @@
 AGENT_CHILDREN="bg"
 
 # Read the payload: SID and EVENT for the core, ME, P_PLATFORM, P_SURFACE,
-# P_INTERRUPTED, P_FAILED and P_CHILD for the rules. One jq run; the fields
-# are joined with the unit separator and split by mapfile (lib/agents/claude.sh
-# says why not by pattern removal). A false boolean reads as "".
+# P_INTERRUPTED, P_FAILED, P_CHILD and P_TOOL for the rules. One jq run; the
+# fields are joined with the unit separator and split by mapfile
+# (lib/agents/claude.sh says why not by pattern removal). A false boolean
+# reads as "".
 ME=""
 agent_read() {
   { fields=$(jq -j 'def f($k): .[$k] // "" | tostring | gsub("\u001f"; "");
     ((.extra | objects) // {}) as $x
     | f("session_id"), "\u001f", f("hook_event_name"), "\u001f", ($x | f("platform")), "\u001f",
       ($x | f("surface")), "\u001f", ($x | f("interrupted")), "\u001f", ($x | f("failed")), "\u001f",
-      ($x | f("child_session_id"))'); } <<<"$payload" 2>/dev/null
+      ($x | f("child_session_id")), "\u001f", f("tool_name")'); } <<<"$payload" 2>/dev/null
   mapfile -t -d "$US" P <<<"$fields"
   P[-1]=${P[-1]%$'\n'}
-  SID=${P[0]-} EVENT=${P[1]-} P_PLATFORM=${P[2]-} P_SURFACE=${P[3]-} P_INTERRUPTED=${P[4]-} P_FAILED=${P[5]-} P_CHILD=${P[6]-}
+  SID=${P[0]-} EVENT=${P[1]-} P_PLATFORM=${P[2]-} P_SURFACE=${P[3]-} P_INTERRUPTED=${P[4]-} P_FAILED=${P[5]-} P_CHILD=${P[6]-} P_TOOL=${P[7]-}
   ME=$SID
 }
 
@@ -99,16 +113,18 @@ TURN_OFF='$tasks - [""]'
 KID_WORKS='$tasks + [$kid] | unique'
 KID_STOPPED='$tasks - [$kid]'
 ME_STOPPED='$tasks - [$me]'
-# Open-exprs: me's prompts close; me's prompt opens (a repeat keeps the first);
-# only the prompts of children still at work stay.
+# Open-exprs: me's prompts close; me's prompt of the kind $kind opens (a
+# repeat keeps the first); it closes; only the prompts of children still at
+# work stay.
 MINE_CLOSE='$open | map(select(.by != $me))'
-ASKS='$open + [{by: $me, tool: "approval", at: $at}] | unique_by(.by)'
+ASKS='$open + [{by: $me, tool: $kind, at: $at}] | unique_by([.by, .tool])'
+ANSWERED='$open | map(select(.by != $me or .tool != $kind))'
 KIDS_ONLY='$open | map(select(.by | IN($tasks[])))'
 
 # The core's write_state with this adapter's variables:
-# set_state <state> <open-expr> <guard> <bg-expr>
+# set_state <state> <open-expr> <guard> <bg-expr> [approval|clarify]
 set_state() {
-  write_state "$1" "$2" "$3" null "$4" --arg me "$ME" --arg kid "$P_CHILD"
+  write_state "$1" "$2" "$3" null "$4" --arg me "$ME" --arg kid "$P_CHILD" --arg kind "${5-}"
 }
 
 # The event: agent_event <subcommand>
@@ -117,17 +133,24 @@ agent_event() {
   running:on_session_start | running:pre_llm_call)
     [ "$P_PLATFORM" = subagent ] || set_state running "$KIDS_ONLY" true "$TURN_ON"
     ;;
+  input:pre_tool_call)
+    [ "$P_TOOL" != clarify ] || set_state input "$ASKS" '$r != null' '$tasks' clarify
+    ;;
   running:post_tool_call)
-    set_state running '$open' '$r != null' '$tasks'
+    if [ "$P_TOOL" = clarify ]; then
+      set_state running "$ANSWERED" '$r != null' '$tasks' clarify
+    else
+      set_state running '$open' '$r != null' '$tasks'
+    fi
     ;;
   input:pre_approval_request)
-    [ "$P_SURFACE" = smart ] || set_state input "$ASKS" '$r != null' '$tasks'
+    [ "$P_SURFACE" = smart ] || set_state input "$ASKS" '$r != null' '$tasks' approval
     ;;
   running:post_approval_response)
-    [ "$P_SURFACE" = smart ] || set_state running "$MINE_CLOSE" '$r != null' '$tasks'
+    [ "$P_SURFACE" = smart ] || set_state running "$ANSWERED" '$r != null' '$tasks' approval
     ;;
   done:on_session_end)
-    # interrupted before completed: Ctrl+C sets both
+    # interrupted before completed: Ctrl+C can set both
     if [ "$P_INTERRUPTED" = true ] && [ "$P_PLATFORM" = subagent ]; then
       set_state done "$MINE_CLOSE" '$r != null' "$ME_STOPPED"
     elif [ "$P_INTERRUPTED" = true ]; then
