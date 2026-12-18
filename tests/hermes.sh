@@ -176,13 +176,15 @@ fi
 # knows the block as ours: an install puts the current block in its place,
 # an uninstall takes it out, the user's lines stay byte for byte.
 BLOCK=$WIRING
+mkdir "$W/tmp"
 plan() { # plan install|uninstall < config.yaml
   (
     here=$REPO
+    # the engine makes its plan folder under TMPDIR and removes it at exit
+    export TMPDIR=$W/tmp
     # shellcheck source=../lib/install-common.sh
     . "$REPO/lib/install-common.sh" >/dev/null 2>&1
     WIRING=$BLOCK
-    plan_dir=$(mktemp -d "$W/plan.XXXXXX")
     plan_yaml "$1" hermes
   )
 }
@@ -204,6 +206,7 @@ for f in "$WSDOTS_TESTS_DIR"/fixtures/hermes/rewritten-*.yaml; do
   nr=$((nr + 1))
 done
 [ "$nr" -eq 3 ] || fail "expected 3 rewritten layouts, found $nr"
+[ -z "$(ls -A "$W/tmp")" ] || fail "a plan left its folder behind: $(ls -A "$W/tmp" | head -3)"
 ok "the block as Hermes's own writers lay it out ($nr layouts) is ours: install renews it, uninstall takes it out, the user's lines stay"
 
 # --- 2. the recorded traces -------------------------------------------------------
