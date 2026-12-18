@@ -18,11 +18,11 @@
 - **Fits your desktop.** The dots take your theme's colours, and
   `uninstall.sh` removes what `install.sh` added.
 
-For Claude Code and Codex users on Omarchy (the coding agents it knows:
-[docs/agents/](docs/agents/)).
+For Claude Code, Codex, Hermes, Antigravity and Grok Build users on Omarchy
+(the coding agents it knows: [docs/agents/](docs/agents/)).
 
-Workspace pills in the Omarchy bar carry a status light for the Claude Code
-and Codex sessions on that workspace — top-left of the pill, visible on the focused
+Workspace pills in the Omarchy bar carry a status light for the
+coding-agent sessions on that workspace — top-left of the pill, visible on the focused
 workspace too.
 
 | Dot | Meaning | Colour | Pulse | Goes away when |
