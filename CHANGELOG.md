@@ -1,6 +1,43 @@
 # Changelog
 
-- **v1.7.2** (this): fourth round of the marketplace review. The backup
+- **v1.8.0** (this): Hermes, Antigravity and Grok Build sessions get dots
+  too, in the same pills. `install.sh` wires an agent only when its program
+  is on your `PATH` (`hermes`; `agy` or `antigravity`; `grok`), and asks
+  before each file it changes: nine hooks as a `hooks:` block appended to
+  `~/.hermes/config.yaml`, two under the key `"ai-dots"` in
+  `~/.gemini/config/hooks.json`, seven in a file of our own,
+  `~/.grok/hooks/ai-dots.json`. `uninstall.sh` removes exactly those.
+  Hermes asks "Allow this hook to run?" once for each of its nine hooks at
+  its next start in a terminal; the installer writes no allowlist entry.
+  Colours: Hermes shows all four; Antigravity white and green; Grok Build
+  white, yellow and green. Known limits, events and rules of each:
+  `docs/agents/hermes.md`, `docs/agents/antigravity.md`,
+  `docs/agents/grok.md`. Checked with Hermes Agent v0.21.1, Antigravity CLI
+  1.5.32 (1.5.22 or newer is needed) and Grok Build 2.0.21.
+  Under the hood the helper and the installer read their agents from one
+  table, `lib/agents/registry`, and a hook writes only when the nearest
+  agent process above it is its own agent: Claude Code's hooks that Grok
+  Build also runs write nothing.
+  Installer and helper, hardened:
+  backups are now named `<file>.ai-dots.bak.<epoch>`, and only files of
+  that name are pruned (the `<file>.bak.<epoch>` backups of releases up to
+  1.7.2 stay; they are yours to delete). The plan, the backup and the new
+  file are made from one snapshot of a hooks file, and the new file
+  replaces it only while it still equals that snapshot; when the agent or
+  an editor saved it in between, the installer plans again, three tries in
+  all, then leaves the file as it is. The installer appends its block only
+  to a Hermes `config.yaml` it can read as plain top-level `key:` lines;
+  with a `hooks:` key of your own it says so and prints the entries to add
+  under that key. A block that Hermes itself rewrote in another layout is
+  taken as the current one: no new question, and `uninstall.sh` removes it.
+  `uninstall.sh` prints the `hermes hooks revoke '<command>'` lines that
+  drop your answers from Hermes's allowlist; it runs none of them. A `$USER`
+  that is no plain name no longer reaches the `rm -rf` of the old plugin
+  folder. The helper no longer runs a program named in
+  `AGENT_ALERT_PLAYER`.
+  Claude Code's and Codex's hooks are unchanged, so neither asks for a new
+  review.
+- **v1.7.2**: fourth round of the marketplace review. The backup
   that comes before every change to Claude Code's `settings.json` or Codex's
   `hooks.json` could fail without stopping the script: a failed copy was
   swallowed, and `uninstall.sh` then replaced or removed the original all
