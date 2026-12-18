@@ -168,13 +168,18 @@ if [ "$#" -gt 0 ]; then
 fi
 
 # Hermes rewrites config.yaml itself (a model switch, an MCP server added, a
-# setup step), through one of two serialisers, and both fold our long command
-# lines. The three layouts they give our block (tests/fixtures/hermes/
+# setup step, `hermes migrate xai`, a memory plugin's setup), through four
+# serialisers: PyYAML with Hermes's indenting dumper, ruamel with Hermes's
+# indents, ruamel with its own, PyYAML as it comes (sorted keys). All fold
+# our long command lines, two set the entries flush with their event, one
+# sorts the events. The layouts they give our block (tests/fixtures/hermes/
 # rewritten-*.yaml, written by Hermes Agent v0.21.1's own writers; each
 # writer turns each of them into one of them again) are listed under hermes
 # in hooks/retired-commands.json, so the install engine (plan_yaml) still
 # knows the block as ours: an install puts the current block in its place,
-# an uninstall takes it out, the user's lines stay byte for byte.
+# an uninstall takes it out, the user's lines stay byte for byte. ruamel
+# leaves blanks at the end of some lines; an editor that trims them makes
+# one more layout of each such one (*-trimmed.yaml), listed as well.
 BLOCK=$WIRING
 mkdir "$W/tmp"
 plan() { # plan install|uninstall < config.yaml
@@ -188,13 +193,30 @@ plan() { # plan install|uninstall < config.yaml
     plan_yaml "$1" hermes
   )
 }
-# The block's meaning as text: quotes gone, a folded line joined to its key.
-flat() { sed -e 's/"//g' -e 's/[[:space:]]*$//' "$1" | awk '/^        [^ ]/ { sub(/^ +/, ""); line = line " " $0; next } NR > 1 { print line } { line = $0 } END { print line }'; }
+# The block's meaning, whatever its layout: sorted lines "<event> <key>:
+# <value>", quotes gone, a folded value joined to its key.
+meaning() {
+  sed -e 's/"//g' -e 's/[[:space:]]*$//' "$1" | awk '
+    function out() { if (k != "") print e " " k ": " v; k = "" }
+    { t = $0; sub(/^ *(- )?/, "", t) }
+    t !~ /^[a-z_]+:( |$)/ { v = (v == "" ? t : v " " t); next }
+    { out() }
+    /^[a-z]/ { next }
+    /^  [a-z_]+:$/ { e = t; sub(/:$/, "", e); next }
+    { k = t; sub(/:.*/, "", k); v = t; sub(/^[a-z_]+: ?/, "", v) }
+    END { out() }' | sort
+}
+WANT=$(meaning "$BLOCK")
+[ "$(wc -l <<<"$WANT")" = 21 ] || fail "the wiring does not read as ten commands, ten timeouts and one matcher: $WANT"
 nr=0
 for f in "$WSDOTS_TESTS_DIR"/fixtures/hermes/rewritten-*.yaml; do
   [ -e "$f" ] || fail "no rewritten layouts in $WSDOTS_TESTS_DIR/fixtures/hermes"
   n=$(basename "$f")
-  cmp -s <(flat "$f") <(flat "$BLOCK") || fail "$n does not say what the wiring says"
+  [ "$(meaning "$f")" = "$WANT" ] || fail "$n does not say what the wiring says"
+  if grep -q '[[:space:]]$' "$f"; then
+    { [ -e "${f%.yaml}-trimmed.yaml" ] && sed 's/[[:space:]]*$//' "$f" | cmp -s - "${f%.yaml}-trimmed.yaml"; } ||
+      fail "$n has lines that end in blanks, and ${n%.yaml}-trimmed.yaml is not the same text without them"
+  fi
   jq -e --rawfile b "$f" '.hermes | index($b) != null' "$REPO/hooks/retired-commands.json" >/dev/null ||
     fail "$n is not listed under hermes in hooks/retired-commands.json"
   { printf 'model:\n  default: m\n'; cat "$f"; printf '# a comment of Hermes\ndisplay:\n  skin: x\n'; } >"$W/rewritten"
@@ -205,7 +227,9 @@ for f in "$WSDOTS_TESTS_DIR"/fixtures/hermes/rewritten-*.yaml; do
   cmp -s "$W/users" "$W/out" || fail "uninstall over $n left: $(cat "$W/out")"
   nr=$((nr + 1))
 done
-[ "$nr" -eq 3 ] || fail "expected 3 rewritten layouts, found $nr"
+[ "$nr" -eq 13 ] || fail "expected 13 rewritten layouts, found $nr"
+[ "$(jq '.hermes | length' "$REPO/hooks/retired-commands.json")" = "$nr" ] ||
+  fail "hooks/retired-commands.json lists a hermes layout that is no fixture"
 left=("$W/tmp"/*)
 [ ! -e "${left[0]}" ] || fail "a plan left its folder behind: ${left[*]##*/}"
 ok "the block as Hermes's own writers lay it out ($nr layouts) is ours: install renews it, uninstall takes it out, the user's lines stay"

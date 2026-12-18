@@ -1,0 +1,52 @@
+hooks:
+  on_session_start:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes running
+    timeout: 10
+  pre_llm_call:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes running
+    timeout: 10
+  pre_tool_call:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes input
+    matcher: clarify
+    timeout: 10
+  post_tool_call:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes running
+    timeout: 10
+  pre_approval_request:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes input
+    timeout: 10
+  post_approval_response:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes running
+    timeout: 10
+  on_session_end:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes done
+    timeout: 10
+  subagent_start:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes running
+    timeout: 10
+  subagent_stop:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes done
+    timeout: 10
+  on_session_finalize:
+  - command: 
+      ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert 
+      --agent hermes clear
+    timeout: 10
