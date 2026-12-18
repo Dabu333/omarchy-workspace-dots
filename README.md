@@ -18,7 +18,8 @@
 - **Fits your desktop.** The dots take your theme's colours, and
   `uninstall.sh` removes what `install.sh` added.
 
-For Claude Code and Codex users on Omarchy.
+For Claude Code and Codex users on Omarchy (the coding agents it knows:
+[docs/agents/](docs/agents/)).
 
 Workspace pills in the Omarchy bar carry a status light for the Claude Code
 and Codex sessions on that workspace — top-left of the pill, visible on the focused
@@ -38,7 +39,7 @@ play a sound (see Sound).
 
 The table describes Claude Code. A Codex session shows white, yellow and
 green in the same way, by Codex's own events
-([docs/design.md](docs/design.md), "Codex"); it never shows red, because
+([docs/agents/codex.md](docs/agents/codex.md)); it never shows red, because
 Codex reports no failed turn (see Known limits).
 
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)

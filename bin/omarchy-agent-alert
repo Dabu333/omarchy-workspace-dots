@@ -26,7 +26,10 @@
 # main thread), tool = what it asks for, at = when it opened. While any entry
 # is open the record is "input"; otherwise it is the state the adapter names.
 #
-# Any write drops the other records of the same agent process (pid).
+# Any write drops the other records of the same agent process (pid),
+# unless the adapter declares AGENT_PID_SESSIONS=many. A write is made only
+# below a process of its agent (the nearest harness ancestor, walk_up); a
+# write with the adapter's CHILD set never creates a record.
 #
 # Every guard is evaluated inside the locked read-modify-write against the
 # file as it is at that moment, so racing hook processes cannot apply a
@@ -578,7 +581,8 @@ REFRESH=1200
 #   write_state <state> [open-expr] [guard] [bg] [bg-expr] [jq option ...]
 # A write also drops every other record of the same agent process: one
 # process is in one session at a time, and an agent may switch its session
-# id without a reliable end event for the old one.
+# id without a reliable end event for the old one (not with
+# AGENT_PID_SESSIONS=many, where one process holds several sessions).
 #   state      what the record says when no prompt is open; "done" while
 #              the new "bg" names work is written as "running"
 #   open-expr  jq expression for the new "open" list over $open (the stored

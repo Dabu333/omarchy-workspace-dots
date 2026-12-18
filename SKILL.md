@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "ai_dots" v1.7.2 — a per-workspace status light in the Omarchy bar for Claude Code and Codex sessions (white = working, yellow = needs input, green = finished, red = turn failed, Claude Code only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "ai_dots" v1.7.2 — a per-workspace status light in the Omarchy bar for coding-agent sessions, Claude Code and Codex today (see docs/agents/; white = working, yellow = needs input, green = finished, red = turn failed, Claude Code only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # ai_dots — agent instructions
@@ -63,7 +63,7 @@ files first. Codex then runs the hooks only after the user has confirmed
 them in Codex's own review (at its next start, or `/hooks`); never write a
 trust record or skip that review, and never change `hooks/codex-hooks.json`
 (a changed entry makes every user review it again; `tests/codex.sh` holds
-the hashes). Rules and limits: `docs/design.md`, "Codex".
+the hashes). Rules and limits: `docs/agents/codex.md`.
 Update: `omarchy plugin update dabu333.workspace-dots`, then `install.sh`
 again (it rebuilds the widget and brings the hooks up to date; the helper
 runs from the plugin folder, so the update itself replaced it). Nothing is
