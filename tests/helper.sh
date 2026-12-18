@@ -1076,4 +1076,60 @@ rm -rf "$STUBD" "$ALOG"
 ok "write_state passes on an adapter's own --arg/--argjson variables only; an adapter without AGENT_COMM is none"
 reset
 
+# 21j. the registry (lib/agents/registry) names the agents. A row that fails
+# one of its patterns is ignored as a whole, and the rows after it still
+# count; a row without an adapter file is one log line. Run with a copy of
+# the plugin folder in which every bad row's name has a whole adapter.
+REGD=$(mktemp -d)
+cp -r "$(dirname "$REAL")/../bin" "$(dirname "$REAL")/../lib" "$REGD/"
+REGF=$REGD/lib/agents/registry
+BADROWS=(
+  'bada events - bada ~/../x - f -'
+  'badb events - badb /etc - f -'
+  'badc events - badc ~/.c - f'
+  'badd shell - badd ~/.d - f -'
+  'bade events - claude ~/.e - f -'
+  'badf events - badf ~/.f lower f -'
+  'badg events - badg ~/.g - /etc/passwd -'
+  'badh events - badh ~/.h - a/../f -'
+  'badi events $(touch) badi ~/.i - f -'
+  'badk events -x badk ~/.k - f -'
+  'badl events - abcdefghijklmnop ~/.l - f -'
+  'badm events - badm ~/.m - f all'
+  'badn events - badn ~/.n - f - extra'
+  'bado events - bad* ~/.o - f -'
+  'badp events - badp ~/.p - f/ -'
+  'claude events - other ~/.y - f -'
+)
+for row in "${BADROWS[@]}"; do
+  printf '%s\n' "$row" >>"$REGF"
+  name=${row%% *}
+  [ "$name" = claude ] || cp "$REGD/lib/agents/claude.sh" "$REGD/lib/agents/$name.sh"
+done
+printf '%s\n' 'goodz events - goodz ~/.goodz - settings.json - # after the bad ones' 'gemini events - gemini ~/.gemini - settings.json -' >>"$REGF"
+cp "$REGD/lib/agents/claude.sh" "$REGD/lib/agents/goodz.sh"
+for row in "${BADROWS[@]}"; do
+  name=${row%% *}
+  [ "$name" != claude ] || continue
+  rm -f "$ALOG"
+  jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | AGENT_ALERT_AGENT_PID=$$ "$REGD/bin/omarchy-agent-alert" --agent "$name" running ||
+    fail "the registry row '$row' exited non-zero"
+  [ ! -e "$WSDOTS_STATE" ] || fail "the registry row '$row' was taken: $(cat "$WSDOTS_STATE")"
+  { [ "$(loglines)" = 1 ] && grep -q 'unknown agent' "$ALOG"; } || fail "the registry row '$row': log is '$(cat "$ALOG" 2>/dev/null)'"
+done
+rm -f "$ALOG"
+jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | AGENT_ALERT_AGENT_PID=$$ "$REGD/bin/omarchy-agent-alert" --agent goodz running
+[ "$(keys)" = '["goodz:unit-test"]' ] || fail "a row after the bad ones: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+reset
+jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev UserPromptSubmit)" | AGENT_ALERT_AGENT_PID=$$ "$REGD/bin/omarchy-agent-alert" running
+[ "$(keys)" = '["claude:unit-test"]' ] || fail "claude, with a second claude row below it: $(cat "$WSDOTS_STATE" 2>/dev/null) $(cat "$ALOG" 2>/dev/null)"
+reset
+rm -f "$ALOG"
+jq -c --arg s "$S" '. + {session_id: $s}' <<<"$(ev Stop)" | AGENT_ALERT_AGENT_PID=$$ "$REGD/bin/omarchy-agent-alert" --agent gemini done
+{ [ ! -e "$WSDOTS_STATE" ] && [ "$(loglines)" = 1 ] && grep -q 'no adapter lib/agents/gemini.sh' "$ALOG"; } ||
+  fail "a registered agent without an adapter: $(cat "$WSDOTS_STATE" 2>/dev/null) log '$(cat "$ALOG" 2>/dev/null)'"
+rm -rf "$REGD" "$ALOG"
+ok "registry: ${#BADROWS[@]} rows that fail a pattern are ignored, the rows after them count; a registered agent without an adapter is one log line"
+reset
+
 echo "PASS: tests/helper.sh"

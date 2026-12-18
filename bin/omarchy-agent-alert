@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2329 # write_state and clear_record are called by the adapters, sourced at run time
 # omarchy-agent-alert — record per-session coding-agent state for the bar.
 #
 # Driven by an agent's hooks; the payload arrives on stdin as JSON:
@@ -104,9 +105,9 @@ payload=""
 [ -t 0 ] || payload=$(cat)
 [ -n "$payload" ] || payload='{}'
 
-# The agents the helper knows. An agent's name reaches a path, a record key
-# and the log only as an entry of this list.
-AGENTS=(claude codex)
+# The agents the helper knows are the rows of lib/agents/registry (AGENTS,
+# read below by lib/registry.sh). An agent's name reaches a path, a record
+# key and the log only as an entry of that list.
 AGENT=""
 # What the adapter reads from the payload (agent_read): the session id, and
 # the event's name for the log. AGENT_COMM is the adapter's: the name of the
@@ -244,6 +245,11 @@ ROOT=${SELF%/*}/..
 # involved (MAYBE_HERDR, see write_state), an adapter by the dispatch below.
 LIB=$ROOT/lib
 MAYBE_HERDR=""
+# The registry: every row checked against its patterns, a bad row ignored
+# (lib/registry.sh). Read as text, one file read and no process.
+# shellcheck source=../lib/registry.sh
+. "$LIB/registry.sh" 2>/dev/null || exit 0
+registry_rows "$LIB/agents/registry"
 
 # Sets RESOLVED_WS (one or more workspace ids, newline separated),
 # RESOLVED_WIN (window addresses, newline separated), RESOLVED_PID, and
@@ -689,7 +695,7 @@ fi
 
 # The adapter: its path from the list entry, its two functions, then the
 # session id it read. One that fails valid_id is emptied before the log line.
-# shellcheck source=../lib/agents/claude.sh source=../lib/agents/codex.sh
+# shellcheck source=/dev/null # lib/agents/*.sh, shellchecked by tests/run-headless.sh
 . "$LIB/agents/$AGENT.sh" 2>/dev/null
 { declare -F agent_read agent_event >/dev/null && [ -n "$AGENT_COMM" ]; } ||
   { drop "no adapter lib/agents/$AGENT.sh, or not a whole one"; exit 0; }

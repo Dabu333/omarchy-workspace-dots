@@ -1,0 +1,5 @@
+# The agents ai_dots knows. Read as text by lib/registry.sh (never sourced);
+# the columns and their patterns: docs/design.md, "The registry".
+# name  shape           detect  comm                                   home       env         file           flags
+claude  events          -       claude,claude.exe                      ~/.claude  -           settings.json  -
+codex   events-inplace  codex   codex,codex-x86_64-un,codex-aarch64-u  ~/.codex   CODEX_HOME  hooks.json     rm-empty
