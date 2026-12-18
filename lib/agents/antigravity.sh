@@ -39,7 +39,7 @@
 IDLE=""
 agent_read() {
   { fields=$(jq -j 'def f($k): .[$k] // "" | tostring | gsub("\u001f"; "");
-    f("rootConversationId") as $root | (f("conversationId") | if . == "" then $root else . end) as $me
+    f("rootConversationId") as $root | ((f("conversationId") | select(. != "")) // $root) as $me
     | $root, "\u001f", f("hookEventName"), "\u001f", (if $me == $root then "" else $me end), "\u001f",
       (if .fullyIdle == true then "1" else "" end)'); } <<<"$payload" 2>/dev/null
   mapfile -t -d "$US" P <<<"$fields"

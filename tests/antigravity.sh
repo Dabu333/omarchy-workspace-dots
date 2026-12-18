@@ -144,6 +144,28 @@ jq '.["ai-dots"].Stop[0].command = "notify-send mine"' "$W/ui.json" | plan insta
   fail "an ai-dots key holding a hook of the user's was taken as ours"
 ok "the install engine: our value after the /hooks UI rewrote it (null SessionStart, enabled, key order) is ours; an install into {} adds exactly it; a changed one is refused"
 
+# install_check: a warning for each of agy and antigravity on PATH that is
+# older than 1.5.22 or tells no version; nothing for a current one; return 0
+mkdir -p "$W/bin"
+check() { # check <agy --version output> <antigravity --version output>: install_check's warnings
+  printf '#!/bin/sh\necho "%s"\n' "$1" >"$W/bin/agy"
+  printf '#!/bin/sh\necho "%s"\n' "$2" >"$W/bin/antigravity"
+  chmod +x "$W/bin/agy" "$W/bin/antigravity"
+  (
+    here=$REPO
+    # shellcheck source=../lib/install-common.sh
+    . "$REPO/lib/install-common.sh" >/dev/null 2>&1
+    # shellcheck source=../lib/agents/antigravity.install.sh
+    . "$REPO/lib/agents/antigravity.install.sh"
+    PATH="$W/bin:$PATH" install_check
+  ) 2>&1
+}
+out=$(check 1.2.7 1.5.32) && [[ $out == *"'agy' is Antigravity CLI 1.2.7, older than 1.5.22"* ]] && [[ $out != *"'antigravity'"* ]] ||
+  fail "install_check, agy 1.2.7 next to antigravity 1.5.32: $out"
+out=$(check 1.5.22 "antigravity 1.6.0") && [ -z "$out" ] || fail "install_check, current versions: $out"
+out=$(check "" 1.6.0) && [[ $out == *"cannot read the version of 'agy'"* ]] || fail "install_check, no version: $out"
+ok "install_check warns about an agy or antigravity older than 1.5.22 or without a version, and stops nothing"
+
 # --- 2. the recorded traces -------------------------------------------------------
 nf=0
 for f in "$WSDOTS_TESTS_DIR"/fixtures/antigravity/*.jsonl; do
@@ -222,5 +244,10 @@ hook 163 running "$(ev PreInvocation $'a\x1fb')"
 [ "$(jq -r '.sessions | keys | join(" ")' "$STATE")" = "antigravity:$R" ] || fail "an invalid id wrote a record: $(rec)"
 if [ -e pwned ] || [ -e "$W/pwned" ]; then fail "a payload value ran as a command"; fi
 ok "a payload without rootConversationId, or with an id that is no id, writes nothing"
+
+# a payload without conversationId is the root's
+hook 170 "done" "$(jq -nc --arg r "$R" '{hookEventName: "Stop", rootConversationId: $r, fullyIdle: true}')"
+is "done" "a Stop without conversationId"
+ok "a payload without conversationId counts as the root conversation's"
 
 echo "PASS: tests/antigravity.sh ($nf traces)"

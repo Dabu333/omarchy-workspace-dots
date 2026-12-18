@@ -16,7 +16,7 @@ DECIDING_NEEDED=()
 install_check() {
   local min=1.5.22 name ver
   for name in agy antigravity; do
-    command -v "$name" >/dev/null 2>&1 || continue
+    hash "$name" 2>/dev/null || continue
     ver=$(timeout 5 "$name" --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1 || true)
     if [ -z "$ver" ]; then
       warn "cannot read the version of '$name'; its hooks need Antigravity CLI $min or newer"
