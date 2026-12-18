@@ -197,7 +197,13 @@ mode 600, after a backup `<file>.ai-dots.bak.<epoch>` next to that file; of
 those it keeps the newest two and prunes no file of any other name (the
 `<file>.bak.<epoch>` backups of releases up to 1.7.2 are yours to delete). When the
 backup cannot be written, `install.sh` and `uninstall.sh` end with an error
-and leave the file exactly as it is. A hook is ours when it equals one this
+and leave the file exactly as it is. The plan, the backup and the new file are all made
+from one snapshot of the file, and the new file replaces it only while it
+still equals that snapshot: when the agent or an editor saved it in
+between, the script plans again from the file as it is then, three tries in
+all, and after the third leaves it as it is and says so. What it cannot
+catch is a save in the instant between that last comparison and the rename
+that puts the new file in place. A hook is ours when it equals one this
 plugin writes (`hooks/<agent>-hooks.json`) or an older release wrote
 (`hooks/retired-commands.json`); a hook of yours that mentions or wraps the
 helper is yours and stays, as do all others. `uninstall.sh` takes exactly

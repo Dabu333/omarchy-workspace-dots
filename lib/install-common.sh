@@ -71,9 +71,9 @@ fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 # file mktemp made (mode 600 from its first byte) and is renamed when it is
 # complete, so a half-written copy never counts as a backup and a link or
 # folder planted under the backup's name is not written through.
-backup_settings() { # backup_settings <target>
+backup_settings() { # backup_settings <target> <copy of it to keep>
   local f n tmp newest="" old=()
-  if ! { tmp=$(mktemp "$1.ai-dots.bak.XXXXXX.tmp") && cp -- "$1" "$tmp" && mv -fT -- "$tmp" "$1.ai-dots.bak.$ts"; }; then
+  if ! { tmp=$(mktemp "$1.ai-dots.bak.XXXXXX.tmp") && cp -- "$2" "$tmp" && mv -fT -- "$tmp" "$1.ai-dots.bak.$ts"; }; then
     [ -z "$tmp" ] || rm -f -- "$tmp"
     fail "no backup of $1 could be written; the file is left exactly as it is"
   fi
@@ -330,15 +330,21 @@ plan_file() { # plan_file install|uninstall <agent> present|absent
 # (a folder, a link that leads nowhere), json (the plan of a JSON shape is
 # not exactly one JSON object: two values, say), json-empty (so, as the file
 # is empty or blank), yaml-mix, yaml-doubt, yaml-shape, yaml-hooks.
+# The plan is made from a snapshot, SNAP (empty: there was no file), which
+# same_file, the backup and write_target's last check read: what the plan
+# replaces is what it was made from.
 plan_now() {
   local fn=plan_${REG_SHAPE[$2]//-/_}
   PLAN_WHY=""
+  SNAP=""
   if [ -L "$AGENT_TARGET" ] || { [ -e "$AGENT_TARGET" ] && [ ! -f "$AGENT_TARGET" ]; }; then
     PLAN_WHY=not-file
     return 1
   fi
   if [ -f "$AGENT_TARGET" ]; then
-    "$fn" "$1" "$2" present 2>/dev/null <"$AGENT_TARGET" >"$3" || return 1
+    SNAP=$plan_dir/snap
+    cp -- "$AGENT_TARGET" "$SNAP" 2>/dev/null || return 1
+    "$fn" "$1" "$2" present 2>/dev/null <"$SNAP" >"$3" || return 1
   else
     case ${REG_SHAPE[$2]} in
     yaml | file) "$fn" "$1" "$2" absent 2>/dev/null </dev/null >"$3" || return 1 ;;
@@ -350,37 +356,51 @@ plan_now() {
   *)
     jq -se 'length == 1 and (.[0] | type) == "object"' "$3" >/dev/null 2>&1 && return 0
     PLAN_WHY=json
-    [ ! -f "$AGENT_TARGET" ] || grep -q '[^[:space:]]' "$AGENT_TARGET" || PLAN_WHY=json-empty
+    [ -z "$SNAP" ] || grep -q '[^[:space:]]' "$SNAP" || PLAN_WHY=json-empty
     return 1
     ;;
   esac
 }
-# same_file <agent> <plan>: whether AGENT_TARGET already is what the plan
-# says: the same JSON for the JSON shapes (formatting kept; a target that is
-# not exactly one JSON value never is), the same bytes otherwise.
+# same_file <agent> <plan>: whether the file plan_now read (SNAP) already is
+# what the plan says: the same JSON for the JSON shapes (formatting kept; a
+# file that is not exactly one JSON value never is), the same bytes
+# otherwise.
 same_file() {
   local want have
-  [ -f "$AGENT_TARGET" ] || return 1
+  [ -n "$SNAP" ] || return 1
   case ${REG_SHAPE[$1]} in
-  yaml | file) cmp -s -- "$2" "$AGENT_TARGET" ;;
+  yaml | file) cmp -s -- "$2" "$SNAP" ;;
   *)
-    want=$(jq -cS . "$2") && have=$(jq -cSs 'if length == 1 then .[0] else error("not one value") end' "$AGENT_TARGET" 2>/dev/null) &&
+    want=$(jq -cS . "$2") && have=$(jq -cSs 'if length == 1 then .[0] else error("not one value") end' "$SNAP" 2>/dev/null) &&
       [ -n "$want" ] && [ "$want" = "$have" ]
     ;;
   esac
 }
+# unchanged: AGENT_TARGET is still what plan_now read: the bytes of SNAP,
+# or still no file at all. Another writer (the agent itself, an editor) may
+# have saved it since; then the plan is stale.
+unchanged() {
+  if [ -n "$SNAP" ]; then cmp -s -- "$SNAP" "$AGENT_TARGET"; else [ ! -e "$AGENT_TARGET" ] && [ ! -L "$AGENT_TARGET" ]; fi
+}
 # write_target <plan>: AGENT_TARGET becomes the plan, through a file mktemp
-# makes next to it (mode 600: the file holds commands), renamed over it. A
-# target that is not a regular file, or any step that fails (a full disk),
-# ends the script with the target as it was and no temp file left.
+# makes next to it (mode 600: the file holds commands), renamed over it,
+# but only while it is unchanged: non-zero, the temp file gone and nothing
+# written, when it is not. A target that is not a regular file, or any step
+# that fails (a full disk), ends the script with the target as it was and
+# no temp file left.
 write_target() {
   local tmp=""
   if [ -L "$AGENT_TARGET" ] || { [ -e "$AGENT_TARGET" ] && [ ! -f "$AGENT_TARGET" ]; } ||
     ! { tmp=$(mktemp "$(dirname "$AGENT_TARGET")/.$(basename "$AGENT_TARGET").XXXXXX") &&
-      cat -- "$1" >"$tmp" && chmod 600 "$tmp" && mv -fT -- "$tmp" "$AGENT_TARGET"; }; then
+      cat -- "$1" >"$tmp" && chmod 600 "$tmp"; }; then
     [ -z "$tmp" ] || rm -f -- "$tmp"
     fail "could not write $AGENT_PATH; it is left exactly as it was"
   fi
+  if ! unchanged; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  mv -fT -- "$tmp" "$AGENT_TARGET" || { rm -f -- "$tmp"; fail "could not write $AGENT_PATH; it is left exactly as it was"; }
 }
 
 # refused <agent> [changed]: the plan failed (plan_now, PLAN_WHY). An agent
@@ -447,7 +467,9 @@ ASK
 # hooks is left as it is (mode 600). Otherwise ask (--yes answers), plan
 # again on the file as it is then (the agent or the user may have written it
 # while the question waited), back it up (backup_settings ends the script on
-# failure), and replace it. $assume_yes: set by install.sh.
+# failure), and replace it, while it is still the file planned from; when
+# another writer changed it meanwhile, plan, back up and write again, three
+# tries in all, then leave it. $assume_yes: set by install.sh.
 # shellcheck disable=SC2154
 install_agent() {
   local a=$1 plan=$plan_dir/plan answer
@@ -480,54 +502,67 @@ install_agent() {
     return 0
     ;;
   esac
-  plan_now install "$a" "$plan" || { refused "$a" changed; return 0; }
   mkdir -p "$(dirname "$AGENT_TARGET")" || fail "could not make the folder of $AGENT_PATH"
-  if [ -f "$AGENT_TARGET" ] && [ "${REG_SHAPE[$a]}" != file ]; then
-    backup_settings "$AGENT_TARGET"
-    say "backup: $AGENT_TARGET.ai-dots.bak.$ts"
-  fi
-  write_target "$plan"
-  AGENT_STATE[$a]=added
-  say "Added the hooks to $AGENT_PATH"
+  for _ in 1 2 3; do
+    plan_now install "$a" "$plan" || { refused "$a" changed; return 0; }
+    if [ -n "$SNAP" ] && [ "${REG_SHAPE[$a]}" != file ]; then
+      backup_settings "$AGENT_TARGET" "$SNAP"
+      say "backup: $AGENT_TARGET.ai-dots.bak.$ts"
+    fi
+    if write_target "$plan"; then
+      AGENT_STATE[$a]=added
+      say "Added the hooks to $AGENT_PATH"
+      return 0
+    fi
+  done
+  AGENT_STATE[$a]=unreadable
+  warn "$AGENT_PATH changed while it was being written, three times; left as it is, no $LABEL hooks added. Run install.sh again once nothing else writes it"
 }
 
 # uninstall_agent <agent>: exactly our wiring goes, whether the agent is
 # installed or not; everything else keeps its place. The file a symlink
 # points at is changed, never the link, and only after a backup next to it.
 # A file that held nothing but ours is removed (after that backup) when the
-# row's flags say rm-empty; a file of the file shape, ours, is removed.
+# row's flags say rm-empty; a file of the file shape, ours, is removed. As
+# for install_agent, a file is replaced or removed only while it is still
+# the one planned from: three tries, then it is left.
 uninstall_agent() {
   local a=$1 plan=$plan_dir/plan
   load_agent "$a"
   [ -f "$AGENT_PATH" ] || return 0
   legacy_backups
   say "Removing our hooks from $AGENT_PATH"
-  if ! plan_now uninstall "$a" "$plan"; then
-    if [ "$PLAN_WHY" = yaml-mix ]; then
-      warn "$AGENT_PATH: lines of your own follow our block, indented under its hooks key; left exactly as it is. Remove our block (the lines that call omarchy-agent-alert, and the hooks key above them if nothing of yours is left under it) by hand"
-    elif [ "${REG_SHAPE[$a]}" = file ]; then
-      warn "$AGENT_PATH is not the file this plugin wrote; left exactly as it is"
-    else
-      warn "$AGENT_PATH is not a hooks file this script can read; left exactly as it is. If it holds hooks that call omarchy-agent-alert, remove them by hand"
+  for _ in 1 2 3; do
+    if ! plan_now uninstall "$a" "$plan"; then
+      if [ "$PLAN_WHY" = yaml-mix ]; then
+        warn "$AGENT_PATH: lines of your own follow our block, indented under its hooks key; left exactly as it is. Remove our block (the lines that call omarchy-agent-alert, and the hooks key above them if nothing of yours is left under it) by hand"
+      elif [ "${REG_SHAPE[$a]}" = file ]; then
+        warn "$AGENT_PATH is not the file this plugin wrote; left exactly as it is"
+      else
+        warn "$AGENT_PATH is not a hooks file this script can read; left exactly as it is. If it holds hooks that call omarchy-agent-alert, remove them by hand"
+      fi
+      return 0
     fi
-    return 0
-  fi
-  if [ "${REG_SHAPE[$a]}" = file ]; then
-    rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
-    say "$AGENT_PATH was ours; removed"
-    return 0
-  fi
-  if same_file "$a" "$plan"; then
-    chmod 600 "$AGENT_TARGET"
-    say "$AGENT_PATH holds none of our hooks; left as it is"
-    return 0
-  fi
-  backup_settings "$AGENT_TARGET"
-  say "backup: $AGENT_TARGET.ai-dots.bak.$ts"
-  if [ "${REG_FLAGS[$a]}" = rm-empty ] && { [ ! -s "$plan" ] || [ "$(jq -c . "$plan" 2>/dev/null)" = '{}' ]; }; then
-    rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
-    say "$AGENT_PATH held nothing else; removed"
-    return 0
-  fi
-  write_target "$plan"
+    if [ "${REG_SHAPE[$a]}" = file ]; then
+      unchanged || continue
+      rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
+      say "$AGENT_PATH was ours; removed"
+      return 0
+    fi
+    if same_file "$a" "$plan"; then
+      chmod 600 "$AGENT_TARGET"
+      say "$AGENT_PATH holds none of our hooks; left as it is"
+      return 0
+    fi
+    backup_settings "$AGENT_TARGET" "$SNAP"
+    say "backup: $AGENT_TARGET.ai-dots.bak.$ts"
+    if [ "${REG_FLAGS[$a]}" = rm-empty ] && { [ ! -s "$plan" ] || [ "$(jq -c . "$plan" 2>/dev/null)" = '{}' ]; }; then
+      unchanged || continue
+      rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
+      say "$AGENT_PATH held nothing else; removed"
+      return 0
+    fi
+    write_target "$plan" && return 0
+  done
+  warn "$AGENT_PATH changed while our hooks were being taken out, three times; left as it is. Run uninstall.sh again once nothing else writes it"
 }

@@ -532,7 +532,7 @@ CODEX_HOME="$T/cxhome" "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall
 ok "codex: \$CODEX_HOME names the home for installer and uninstaller"
 
 # --- no backup, no change -----------------------------------------------------
-# The copy of the original fails (a cp that refuses exactly these two files;
+# The backup fails (a cp that refuses to write a backup of one of these two files;
 # every other copy runs). Installer and uninstaller must then stop with an
 # error before they change, replace or remove the original, and before they
 # prune: the file byte-identical, the older backups still there, nothing of
@@ -540,7 +540,7 @@ ok "codex: \$CODEX_HOME names the home for installer and uninstaller"
 mkdir "$T/nocp"
 cat >"$T/nocp/cp" <<FAKE
 #!/bin/bash
-for a in "\$@"; do case \${a##*/} in settings.json|hooks.json) echo "cp: cannot copy \$a (test)" >&2; exit 1 ;; esac; done
+case \${!#} in */settings.json.ai-dots.bak.*.tmp | */hooks.json.ai-dots.bak.*.tmp) echo "cp: cannot write \${!#} (test)" >&2; exit 1 ;; esac
 exec '$(command -v cp)' "\$@"
 FAKE
 chmod +x "$T/nocp/cp"
@@ -691,7 +691,7 @@ for z in zkey zyaml zfile; do
   if [ "$z" != zfile ]; then
     cat >"$T/nocp/cp" <<FAKE
 #!/bin/bash
-for a in "\$@"; do case \${a##*/} in target) echo "cp: cannot copy \$a (test)" >&2; exit 1 ;; esac; done
+case \${!#} in */target.ai-dots.bak.*.tmp) echo "cp: cannot write \${!#} (test)" >&2; exit 1 ;; esac
 exec '$(command -v cp)' "\$@"
 FAKE
     no_backup "$z, uninstall" "$f" "$PLUGIN/uninstall.sh"
@@ -715,6 +715,42 @@ jq --slurpfile w "$(zwiring zkey)" -n '{"ai-dots": ($w[0] + {enabled: false, Ses
 [ ! -e "$f" ] || fail "zkey, rewritten by its UI: not removed: $(cat "$f")"
 rm -f "$f".ai-dots.bak.* "$T/fake/zkeytool"
 ok "zkey: a value its UI rewrote (enabled, a null event) is ours: left by the installer, removed by the uninstaller"
+# --- a file another writer changes while the installer writes it -------------------
+# A cp that, before it writes a backup of the zyaml file, appends a line of
+# another writer's to that file ("late<k>: 1"), $RACE_N times in all: a
+# change between the plan and the rename. The scripts plan again from the
+# file as it is then, three tries in all, and past that write nothing.
+mkdir "$T/race"
+cat >"$T/race/cp" <<FAKE
+#!/bin/bash
+case \${!#} in "\$RACE_FILE".ai-dots.bak.*.tmp)
+  if [ "\$(wc -l <"\$RACE_COUNT")" -lt "\$RACE_N" ]; then
+    echo x >>"\$RACE_COUNT"; printf 'late%s: 1\n' "\$(wc -l <"\$RACE_COUNT")" >>"\$RACE_FILE"
+  fi ;;
+esac
+exec '$(command -v cp)' "\$@"
+FAKE
+chmod +x "$T/race/cp"
+printf '#!/bin/sh\n' >"$T/fake/zyamltool"; chmod +x "$T/fake/zyamltool"
+f=$(zpath zyaml); mkdir -p "$(dirname "$f")"
+race() { # race <n> <script…>: the script, with that cp
+  local n=$1; shift
+  : >"$T/race.count"
+  RACE_FILE=$f RACE_COUNT=$T/race.count RACE_N=$n PATH="$T/race:$PATH" "$@" >"$T/race.out" 2>&1
+}
+printf 'model: x\n' >"$f"
+race 1 "$PLUGIN/install.sh" --yes || fail "race, install: install.sh failed: $(cat "$T/race.out")"
+{ printf 'model: x\nlate1: 1\n'; cat "$(zwiring zyaml)"; } | cmp -s - "$f" || fail "race, install: the other writer's line is lost, or our block missing: $(cat "$f")"
+printf 'model: x\nlate1: 1\n' | cmp -s - "$f".ai-dots.bak.[0-9]* || fail "race, install: the backup is not the file the write replaced: $(cat "$f".ai-dots.bak.*)"
+race 1 "$PLUGIN/uninstall.sh" || fail "race, uninstall: uninstall.sh failed: $(cat "$T/race.out")"
+printf 'model: x\nlate1: 1\nlate1: 1\n' | cmp -s - "$f" || fail "race, uninstall: the other writer's line is lost, or our block left: $(cat "$f")"
+printf 'model: x\n' >"$f"; rm -f "$f".ai-dots.bak.*
+race 3 "$PLUGIN/install.sh" --yes || fail "race, three times: install.sh failed: $(cat "$T/race.out")"
+printf 'model: x\nlate1: 1\nlate2: 1\nlate3: 1\n' | cmp -s - "$f" || fail "race, three times: the file is not the other writer's: $(cat "$f")"
+grep -q "changed while it was being written, three times" "$T/race.out" || fail "race, three times: not said: $(cat "$T/race.out")"
+grep -q "hooks  : not added to $f" "$T/race.out" || fail "race, three times: the summary does not say the hooks are not added"
+rm -f "$f" "$f".ai-dots.bak.* "$T/fake/zyamltool"
+ok "zyaml, a change by another writer between plan and rename: planned again from the file as it is then and kept, the backup the replaced file; changed three times: nothing written, said so"
 # zfile: ZFILE_HOME names its home
 printf '#!/bin/sh\n' >"$T/fake/zfiletool"; chmod +x "$T/fake/zfiletool"
 ZFILE_HOME="$T/zfhome" "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "zfile with ZFILE_HOME: install failed"
