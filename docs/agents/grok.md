@@ -41,7 +41,8 @@ every one.
   that. Grok's `[compat.claude] hooks = false` turns that import off.
 - **Limits.** An allowed tool that runs long keeps the dot yellow until it
   ends. Questions to you came as plain text in the captures: no event, so
-  no yellow. Grok reports a failed turn as `StopFailure`, which is not
+  no yellow. A subagent's permission prompt was not captured; every payload
+  about a subagent is dropped, so it would leave the dot white. Grok reports a failed turn as `StopFailure`, which is not
   wired yet (not captured): no red. Grok's sandbox profiles `workspace`,
   `read-only` and `strict` allow writes only in the working folder,
   `~/.grok` and temp: under them the helper cannot write its state file,

@@ -46,8 +46,8 @@
 #                         running
 #   on_session_end     -> once per turn, despite its name. interrupted (Ctrl+C
 #                         gives interrupted and completed both true): clear,
-#                         without a sound; a child's clear takes the child out
-#                         of "bg" only. Else a child's: nothing, its
+#                         without a sound; a child's takes the child out
+#                         of "bg" as its subagent_stop does. Else a child's: nothing, its
 #                         subagent_stop follows. Else failed: error, done
 #                         otherwise; the main session stops working and its
 #                         prompts close
@@ -93,11 +93,12 @@ agent_read() {
 }
 
 # jq fragments. Bg-exprs: the main session's turn is on; it is over; the
-# child $kid works; it has stopped.
+# child $kid works; it has stopped; the child $me has stopped.
 TURN_ON='$tasks + [""] | unique'
 TURN_OFF='$tasks - [""]'
 KID_WORKS='$tasks + [$kid] | unique'
 KID_STOPPED='$tasks - [$kid]'
+ME_STOPPED='$tasks - [$me]'
 # Open-exprs: me's prompts close; me's prompt opens (a repeat keeps the first);
 # only the prompts of children still at work stay.
 MINE_CLOSE='$open | map(select(.by != $me))'
@@ -127,7 +128,9 @@ agent_event() {
     ;;
   done:on_session_end)
     # interrupted before completed: Ctrl+C sets both
-    if [ "$P_INTERRUPTED" = true ]; then
+    if [ "$P_INTERRUPTED" = true ] && [ "$P_PLATFORM" = subagent ]; then
+      set_state done "$MINE_CLOSE" '$r != null' "$ME_STOPPED"
+    elif [ "$P_INTERRUPTED" = true ]; then
       clear_record
     elif [ "$P_PLATFORM" != subagent ]; then
       if [ "$P_FAILED" = true ]; then
@@ -138,11 +141,11 @@ agent_event() {
     fi
     ;;
   running:subagent_start)
-    [[ $P_CHILD =~ ^[A-Za-z0-9._-]{1,128}$ ]] || return 0
+    valid_id "$P_CHILD" || return 0
     set_state running '$open' '$r != null' "$KID_WORKS"
     ;;
   done:subagent_stop)
-    [[ $P_CHILD =~ ^[A-Za-z0-9._-]{1,128}$ ]] || return 0
+    valid_id "$P_CHILD" || return 0
     ME=$P_CHILD
     set_state done "$MINE_CLOSE" '$r != null' "$KID_STOPPED"
     ;;

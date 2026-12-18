@@ -290,6 +290,30 @@ hook 182 clear "$(ev "$S" on_session_finalize '{"platform":"cli","reason":"shutd
 nothing "on_session_finalize"
 ok "a subagent's interrupted turn leaves bg; on_session_finalize clears"
 
+# a subagent's Ctrl+C after the parent's turn has ended: nothing works any more
+hook 183 running "$(ev "$S" pre_llm_call "$MAIN")"
+hook 183 running "$(ev "$S" subagent_start "$(start "$K1")")"
+hook 184 "done" "$(ev "$S" on_session_end "$END")"
+is "[\"running\",[],[\"$K1\"]]" "the parent's turn ended while a subagent runs"
+heard "" "the parent's turn ended while a subagent runs"
+hook 185 "done" "$(ev "$K1" on_session_end '{"platform":"subagent","completed":true,"interrupted":true}')"
+is '["done",[],[]]' "the last subagent's interrupted turn after the parent's"
+heard done.mp3 "the last subagent's interrupted turn after the parent's"
+hook 186 clear "$(ev "$S" on_session_finalize '{"platform":"cli","reason":"shutdown"}')"
+ok "a subagent's interrupted turn after the parent's turn ends green"
+
+# a prompt nobody answered closes when its session's turn ends
+hook 187 running "$(ev "$S" pre_llm_call "$MAIN")"
+hook 187 input "$(ev "$S" pre_approval_request "$ASK")"
+is "[\"input\",[\"$S\"],[\"\"]]" "pre_approval_request before the turn's end"
+heard request.mp3 "an approval prompt"
+hook 188 "done" "$(ev "$S" on_session_end "$END")"
+is '["done",[],[]]' "the turn's end with a prompt left open"
+heard done.mp3 "the turn's end with a prompt left open"
+hook 189 clear "$(ev "$S" on_session_finalize '{"platform":"cli","reason":"shutdown"}')"
+nothing "on_session_finalize"
+ok "the main session's unanswered prompt closes at the end of its turn"
+
 # record creation: without the parent's record, only the parent's start or
 # prompt makes one; every event a subagent can fire writes nothing. A late
 # event of a stopped subagent (same process) leaves the parent alone.

@@ -38,7 +38,8 @@ call, and `post_tool_call` tells the dot what it needs.
 - **`on_session_end` is per turn.** Despite its name it fires at the end of
   every turn, with `completed`, `failed` and `interrupted`. Ctrl+C gives
   `interrupted: true` *and* `completed: true`, so `interrupted` is tested
-  first: the record goes, without the done sound. `failed` is red; any
+  first: the record goes, without the done sound (a subagent's interrupted
+  turn only takes that subagent out of `bg`). `failed` is red; any
   other end is green, with the done sound.
 - **Who works is in `bg`.** `""` while the main session's turn is on, and
   the session id of every running subagent. The core writes `done` as
