@@ -1,0 +1,16 @@
+{
+  "PreInvocation": [
+    {
+      "type": "command",
+      "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent antigravity running || true",
+      "timeout": 10
+    }
+  ],
+  "Stop": [
+    {
+      "type": "command",
+      "command": "[ -x ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert ] && ~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert --agent antigravity done || true",
+      "timeout": 10
+    }
+  ]
+}
