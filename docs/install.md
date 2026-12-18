@@ -13,8 +13,7 @@ time.
 | 0 | Checks for `omarchy`, `hyprctl` and a running shell; installs missing `jq`, `util-linux` (`flock`), `iproute2` (`ss`) with `omarchy pkg add`; warns if Claude Code is older than 2.1.241; stops if the plugin folder from `omarchy plugin add` is missing, or if `install.sh` is run from another folder than that one | — | only `omarchy pkg add`, only for a missing package |
 | 1 | Leftovers of older installs: removes the helper copy from `~/.local/bin`; looks for the root-owned copies that installs up to v1.4.0 left, and when there are any, ends with the `sudo rm -rf …` command that removes them | `~/.local/bin/omarchy-agent-alert`; `/usr/local/bin/omarchy-agent-alert`, `/usr/local/bin/omarchy-workspace-dots-sync`, `/usr/local/share/omarchy-workspace-dots` | no (the printed command is yours to run) |
 | 2 | Swaps an old `<user>.workspaces` plugin of ours for this one, or enables this one; installs the two Omarchy hooks that rebuild the widget | `~/.config/omarchy/shell.json` (via `omarchy plugin`), `~/.config/omarchy/hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook` | no |
-| 3 | Asks, then merges ten hooks into Claude Code's settings, backup beside the real file | `~/.claude/settings.json` | no |
-| 3b | Only when `codex` is installed: asks, then appends nine hooks to Codex's hooks file, backup beside the real file when there was one | `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when that is set) | no |
+| 3 | Per row of `lib/agents/registry` ([3](#3-the-agents-hooks)): asks, then merges ten hooks into Claude Code's settings; for each other agent only when its program is installed: asks, then appends nine hooks to Codex's hooks file, appends a `hooks:` block of nine hooks to Hermes's `config.yaml`, sets the key `"ai-dots"` (two hooks) in Antigravity's hooks file, writes a file of our own (seven hooks) for Grok Build; backup beside the real file when an existing file changes | `~/.claude/settings.json`; `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when that is set); `~/.hermes/config.yaml`; `~/.gemini/config/hooks.json`; `~/.grok/hooks/ai-dots.json` | no |
 | 4 | Creates the state file when it is missing; an existing one, and the files helpers stage next to it, are never deleted or overwritten, so the dots of live sessions survive an update | `~/.local/state/omarchy/agent-alerts.json` | no |
 | 5 | Builds the widget, restarts the shell, checks its log | `~/.config/omarchy/plugins/dabu333.workspace-dots/build/` | no |
 
@@ -34,13 +33,22 @@ other settings and hooks stay, and where the backup goes; then
   on (a script, a pipe) the installer stops before it changes anything,
   unless `--yes` is given.
 
-**The question in step 3b** is the same question for Codex's
+**The question for Codex** is the same question for Codex's
 `hooks.json`, asked only when `codex` is on your `PATH` and the file does not
 hold the hooks yet; `--yes` answers it too. **n** leaves the file as it is
 (none is created) and Codex sessions show no dot. A `hooks.json` the
 installer cannot read as a hooks file is left byte for byte, with a warning.
 After a **y** one more step is yours: Codex asks you to review the new hooks
-before it runs them (see [3b](#3b-codex-hooks--codexhooksjson)).
+before it runs them (see [docs/agents/codex.md](agents/codex.md)).
+
+**The questions for Hermes, Antigravity and Grok Build** work the same way,
+each asked only when that agent's program is on your `PATH` (`hermes`; `agy`
+or `antigravity`; `grok`) and its file does not hold the hooks yet. After a
+**y** for Hermes one more step is yours: Hermes asks "Allow this hook to
+run? [y/N]" for each hook at its next start in a terminal (see
+[docs/agents/hermes.md](agents/hermes.md)). Antigravity and Grok Build run
+the hooks without a review ([docs/agents/antigravity.md](agents/antigravity.md),
+[docs/agents/grok.md](agents/grok.md)).
 
 **`sudo`** is used by `omarchy pkg add` in step 0, and only when a package
 is missing. `install.sh` calls it nowhere else, and `uninstall.sh` not at
@@ -48,7 +56,11 @@ all.
 
 **Outside the plugin folder** the installer writes exactly these: the ten
 hooks in `~/.claude/settings.json` (step 3), the nine hooks in
-`~/.codex/hooks.json` when Codex is installed (step 3b), the two Omarchy hook files and
+`~/.codex/hooks.json` when Codex is installed (step 3), the `hooks:` block in
+`~/.hermes/config.yaml`, the key `"ai-dots"` in `~/.gemini/config/hooks.json`
+and the file `~/.grok/hooks/ai-dots.json` when Hermes, Antigravity or Grok
+Build is installed (step 3), the backups step 3 writes next to a file it
+changes, the two Omarchy hook files and
 the plugin's entry in `~/.config/omarchy/shell.json` (step 2), and the state
 file (step 4).
 
@@ -56,7 +68,10 @@ file (step 4).
 
 - Omarchy 4.x with its Quickshell bar (checked on 4.6.0);
 - Claude Code 2.1.241 or newer (older: installs, but never shows yellow or red);
-- Codex: optional (checked with 0.175.0); without it step 3b is skipped;
+- Codex: optional (checked with 0.175.0); without it step 3 skips it;
+- Hermes Agent: optional (checked with v0.21.1);
+- Antigravity CLI: optional, 1.5.22 or newer (checked with 1.5.32; older: installs, but shows no dot);
+- Grok Build: optional (checked with 2.0.21);
 - `jq`, `flock` (util-linux), `ss` (iproute2): installed by step 0 if missing;
 - `patch`, `sha256sum` (coreutils): part of every Omarchy install;
 - herdr: optional (see [Sound](../README.md#sound) and
@@ -75,7 +90,7 @@ omarchy plugin add file://$PWD/omarchy-workspace-dots
 ~/.config/omarchy/plugins/dabu333.workspace-dots/install.sh
 ```
 
-`install.sh` backs up `settings.json` as `<file>.bak.<epoch>` when it changes
+`install.sh` backs up `settings.json` as `<file>.ai-dots.bak.<epoch>` when it changes
 it. It ends with `Installed ai_dots v<version>.` and the paths it
 wrote. What it does, step by step — and what you would do by hand:
 
@@ -183,95 +198,41 @@ bin/omarchy-workspace-dots-sync --force     # build into build/, restart the she
 `bin/omarchy-workspace-dots-sync --check` only says whether the patch fits the
 installed stock widget, and when not, shows the hunk that no longer fits.
 
-## 3. Claude Code hooks — `~/.claude/settings.json`
+## 3. The agents' hooks
 
-Ten events, all calling the helper (see `hooks/claude-hooks.json`; every
-command is wrapped as `[ -x …helper ] && …helper <state> || true` with a 10 s
-timeout; `…helper` is `~/.config/omarchy/plugins/dabu333.workspace-dots/bin/omarchy-agent-alert`). For one tool call Claude Code runs them in this order:
-`PreToolUse` → permission rules → `PermissionRequest` → dialog (plus a
-`Notification` 6 s later if you have not answered) → on approval: the tool
-runs → `PostToolUse` or `PostToolUseFailure`. On a deny nothing else fires.
+Step 3 runs once per row of `lib/agents/registry`
+([design.md](design.md), "The registry"), in the registry's order. A row
+whose detect names programs is skipped unless one of them is on your `PATH`;
+Claude Code's row has none and is always wired. Each agent's hooks file is
+yours: the installer works out what the merge would write, and when that
+differs from what is there it says what it adds and asks first (`--yes`
+answers). A file it cannot read as that agent's hooks file is left byte for
+byte, with a warning (for Claude Code, whose hooks are the plugin's purpose,
+the installer stops there). For Hermes, whose hooks are a block in its
+`config.yaml`, that means any file the installer cannot read as plain
+top-level `key:` lines, or one with a `hooks:` key of yours; it then prints
+the block, or next to your own `hooks:` key just its entries, to add by
+hand ([docs/agents/hermes.md](agents/hermes.md), "Limits"). It writes through a symlink onto the real file,
+mode 600 (mode 400 where you made that file read-only), after a backup `<file>.ai-dots.bak.<epoch>` next to that file; of
+those it keeps the newest two and prunes no file of any other name (the
+`<file>.bak.<epoch>` backups of releases up to 1.7.2 are yours to delete). When the
+backup cannot be written, `install.sh` and `uninstall.sh` end with an error
+and leave the file exactly as it is. The plan, the backup and the new file are all made
+from one snapshot of the file, and the new file replaces it only while it
+still equals that snapshot: when the agent or an editor saved it in
+between, the script plans again from the file as it is then, three tries in
+all, and after the third leaves it as it is and says so. What it cannot
+catch is a save in the instant between that last comparison and the rename
+that puts the new file in place. A hook is ours when it equals one this
+plugin writes (`hooks/<agent>-hooks.json`) or an older release wrote
+(`hooks/retired-commands.json`); a hook of yours that mentions or wraps the
+helper is yours and stays, as do all others. `uninstall.sh` takes exactly
+ours out of the file of every row, whatever its detect says.
 
-| Event | Call | Why |
-|---|---|---|
-| `UserPromptSubmit` | `running` | you sent a prompt: every open prompt closes (after a plain deny or Esc this is what turns yellow back to white). A prompt Claude Code submits by itself — a background task reporting back (`<task-notification>…`), a message from another session — is not you: it closes only the prompts of the tasks it names, which have stopped |
-| `PreToolUse` (all tools) | `running` | a tool is about to run. It fires **before** the permission dialog, so it is **not** an approval signal. `AskUserQuestion` / `ExitPlanMode` → `input` instead (Claude is asking you). While a prompt is open, a `PreToolUse` from the thread or agent that asked, within 2 s of its prompt, is a sibling of the same batch and leaves it open; a later one means that dialog was resolved (a deny fires no hook) → the prompt closes. Tools of anyone else leave it open |
-| `PostToolUse` | `running` | the tool finished. When the thread or agent that called it has a prompt open with this tool's fingerprint, or one without, this is the **approval signal**: that prompt closes (white once none is open) |
-| `PostToolUseFailure` | `running` | same, for an approved tool that then failed |
-| `PermissionRequest` | `input` | the permission dialog is about to open: the immediate yellow. Adds the prompt to `open`, with the tool fingerprint and who asked (no stdout → normal prompting continues) |
-| `Notification` (matcher `permission_prompt\|agent_needs_input\|elicitation_dialog\|elicitation_url_dialog\|idle_prompt`) | `input` | the 6 s-late backup for prompts (it opens one only when none is open) and the only signal for elicitation dialogs; `idle_prompt` (60 s of silence) closes Claude's own prompt and turns a white/yellow record **green**, because Esc and a plain deny end a turn without `Stop` (an agent's prompt stays open); it is ignored while background tasks run (`bg` non-empty), since Claude Code sends it 60 s after `Stop` even then. Every notification is ignored when the record changed less than 2 s ago (late news about a prompt that was just answered) |
-| `Stop` | `done` | turn finished (ignored with `stop_hook_active`, the auto-compact boundary). Its `background_tasks` lists the subagents and background shells still running; while any runs the helper writes `running` instead and keeps their ids in `bg`. Each that ends on its own, and an agent you stop from `/tasks`, hands a turn back to Claude, and that turn's `Stop` brings the new list. Claude's own prompts end with its turn; a background agent's prompt stays open while the list names that agent |
-| `StopFailure` | `error` | turn failed |
-| `PostCompact` | `running` | after an **auto**-compact the agent carries on; the helper reads `trigger` and turns a **manual** `/compact` into `clear` |
-| `SessionEnd` | `clear` | session gone — `/exit`, and closing the terminal (SIGHUP) |
-
-Every prompt has an owner: Claude's main thread, or the background subagent
-whose `agent_id` its `PermissionRequest` carries. Only the owner's own events
-close it — or its hand-back, a `Stop` that no longer lists it running, a
-prompt you type; events of anyone else never do. Claude Code shows a
-main-thread dialog before an agent's that is already open, so prompts are not
-answered in the order they opened, and the dot stays yellow until the last
-one is answered.
-
-Claude Code's own agents are nobody's work. Right after a turn's `Stop` it
-forks the conversation to suggest your next prompt (the grey text in the
-input box). That fork's payloads carry an `agent_id` but no `agent_type` (a
-subagent's carry both), and every tool it tries is denied, so only its
-`PreToolUse` fires. Tool events of such an agent act only on a white or
-yellow record, never on a green, red or acknowledged one.
-
-The installer takes every hook of ours out and appends the current set, so
-re-running it after an upgrade never leaves a stale wiring behind. A hook is
-ours when its command equals one this plugin writes (`hooks/claude-hooks.json`)
-or an older release wrote (`hooks/retired-commands.json`); a hook of yours
-that mentions or wraps the helper is yours and stays, as do all others. It writes
-through a symlinked `settings.json` onto the real file (mode 600). The state
-file it only creates when missing; it never resets it. By hand:
-`jq --slurpfile h hooks/claude-hooks.json '.hooks = $h[0]' ~/.claude/settings.json`
-(only if you have no other hooks).
-
-## 3b. Codex hooks — `~/.codex/hooks.json`
-
-Only when Codex is installed. Nine events, all calling the helper as
-`…helper --agent codex <state>` (see `hooks/codex-hooks.json`; the same
-`[ -x …helper ] && … || true` wrapper, a 10 s timeout, 3 s for `Interrupt`
-and `SessionEnd`, to which Codex gives no more). The rules behind the table:
-[design.md](design.md), "Codex".
-
-| Event | Call | Why |
-|---|---|---|
-| `UserPromptSubmit` | `running` | you sent a prompt: every open prompt closes, and only the main thread counts as working |
-| `PreToolUse` | `running` | a tool is about to run, so its thread works. Closes that thread's question and its approval prompts that are 2 s old or older (a decline that lets the turn go on fires no hook). The main thread's `request_user_input` → `input` instead (Codex is asking you) |
-| `PostToolUse` | `running` | the tool finished: closes that thread's question and its approval prompt for this call |
-| `SubagentStart` | `running` | a subagent works |
-| `PermissionRequest` | `input` | the approval dialog is about to open: the immediate yellow |
-| `Stop` | `done` | the main thread's turn is over: green once no subagent works, white until then |
-| `SubagentStop` | `done` | that subagent has stopped: green when it was the last one at work |
-| `Interrupt` | `done` | Esc: as `Stop`. It stops no subagent |
-| `SessionEnd` | `clear` | session gone |
-
-**Codex's review.** Codex runs a hook only after you have confirmed it. At
-its next start Codex asks you to review the new hooks (later: `/hooks`
-inside Codex); ours are the nine entries titled
-`ai_dots: update the workspace dot`. Until you confirm them, Codex sessions
-show no dot. The installer cannot do this for you and does not try: it
-writes no trust record and uses no flag that skips the review. The nine
-entries stay byte for byte the same from release to release
-(`tests/codex.sh` checks their hashes), so an update asks for no new review.
-
-The installer appends one group of ours to the end of each event's list,
-only where that exact group is not there yet, and takes out entries of ours
-elsewhere (ours: a command equal to one in `hooks/codex-hooks.json`); your
-own hooks, a wrapper of the helper included, keep their places and their text. The file gets mode
-600, and a backup `<file>.bak.<epoch>` when an existing file changes.
-For this file and for `settings.json` alike, the backup comes first: when it
-cannot be written, `install.sh` and `uninstall.sh` end with an error and
-leave the file exactly as it is.
-`uninstall.sh` removes exactly our entries, removes the file after a backup
-when nothing else is left in it, and leaves what Codex noted about its review in
-`config.toml` alone. By hand:
-`jq '{hooks: .}' hooks/codex-hooks.json > ~/.codex/hooks.json`
-(only if you have no `hooks.json`).
+Each agent's events, calls and rules: [docs/agents/](agents/) —
+[Claude Code](agents/claude.md), [Codex](agents/codex.md),
+[Hermes](agents/hermes.md), [Antigravity](agents/antigravity.md),
+[Grok Build](agents/grok.md).
 
 ## 4. Verify
 

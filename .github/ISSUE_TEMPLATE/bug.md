@@ -6,7 +6,7 @@ labels: bug
 ---
 
 **What the dot did**
-<!-- e.g. "stayed white after Claude had finished" -->
+<!-- e.g. "stayed white after the agent had finished" -->
 
 **What you expected**
 
@@ -15,8 +15,7 @@ labels: bug
 
 **Versions**
 - Omarchy (`omarchy version`):
-- Claude Code (`claude --version`):
-- Codex (`codex --version`), if the dot belongs to a Codex session:
+- The agent the dot belongs to, and its version (`claude --version`, `codex --version`, `hermes --version`, `agy --version`, `grok --version`):
 - ai_dots (`jq -r .version ~/.config/omarchy/plugins/dabu333.workspace-dots/manifest.json`):
 - Terminal (foot, alacritty, kitty, ghostty, …):
 - Multiplexer, if any (tmux, herdr, …):

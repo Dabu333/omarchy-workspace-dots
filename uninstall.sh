@@ -10,44 +10,14 @@ read_plugin_id "$here/manifest.json"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 
 # --- 1. hooks first, so no session calls the helper once it is gone ----------
-# Exactly our hooks go (lib/install-common.sh: owned_commands); everything
+# Every row of lib/agents/registry, whatever its detect says
+# (lib/install-common.sh: uninstall_agent): exactly our hooks go, everything
 # else keeps its place. The file a symlink points at is replaced, never the
-# link, and only after a backup next to it. A Codex hooks.json that held
-# nothing but ours is removed (after that backup); settings.json always stays.
-# What Codex noted about its review of the hooks stays in its config.toml:
-# that file is Codex's.
-remove_ours() { # remove_ours <file> <agent>
-  local target left tmp
-  [ -f "$1" ] || return 0
-  say "Removing our hooks from $1"
-  target=$(readlink -f "$1")
-  if ! left=$(jq --argjson owned "$(owned_commands "$2")" "$hooks_jq"'
-      if hooks_file_ok | not then error("not a hooks file") else . end
-      | if .hooks then (.hooks | strip_events([])) as $h
-          | if $h == .hooks then . elif $h == {} then del(.hooks) else .hooks = $h end else . end' "$target" 2>/dev/null); then
-    warn "$1 is not a hooks file this script can read; left exactly as it is. If it holds hooks that call omarchy-agent-alert, remove them by hand"
-    return 0
-  fi
-  if [ "$(jq -cS . <<<"$left")" = "$(jq -cS . "$target")" ]; then
-    chmod 600 "$target"
-    say "$1 holds none of our hooks; left as it is"
-    return 0
-  fi
-  backup_settings "$target"
-  say "backup: $target.bak.$ts"
-  if [ "$2" = codex ] && [ "$(jq -c . <<<"$left")" = '{}' ]; then
-    rm -f -- "$target"
-    say "$1 held nothing else; removed"
-    return 0
-  fi
-  tmp=$(mktemp "$(dirname "$target")/.hooks.XXXXXX")
-  printf '%s\n' "$left" >"$tmp"
-  chmod 600 "$tmp"   # the file holds hook commands: keep it private, as Claude Code does
-  mv -f "$tmp" "$target"
-}
-[ ! -f "$settings" ] || legacy_backups
-remove_ours "$settings" claude
-remove_ours "$codex_hooks" codex
+# link, and only after a backup next to it. A file that held nothing but ours
+# is removed (after that backup) where the row says rm-empty; settings.json
+# always stays. What an agent noted about its own review of the hooks (Codex:
+# config.toml) is that agent's.
+for a in "${AGENTS[@]}"; do uninstall_agent "$a"; done
 
 # --- 2. copies older installs left outside the plugin folder ----------------
 # The helper, the builder and the sounds live in the plugin folder and go with
@@ -63,7 +33,7 @@ done
 # Disabling a clone of the stock widget puts the stock widget back in its place.
 say "Restoring the built-in omarchy.workspaces widget"
 omarchy plugin disable "$plugin_id" 2>/dev/null || true
-if [ -f "$plugins/$old_plugin_id/.dots-sync" ]; then
+if [ -n "$old_plugin_id" ] && [ -f "$plugins/$old_plugin_id/.dots-sync" ]; then
   omarchy plugin disable "$old_plugin_id" 2>/dev/null || true
   rm -rf -- "${plugins:?}/$old_plugin_id"
 fi

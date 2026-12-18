@@ -1,28 +1,49 @@
 # ai_dots
 
-![Drawing of a bar with five pills and a legend: 1 white dot, working; 2 yellow dot, needs you; 3 green dot, finished; 4 red dot, failed; 5 no dot, no session. White and yellow pulse; green and red stay until you have seen the workspace.](assets/readme/states.png)
+**Stop cycling through workspaces to check.** Start your AI coding agents on
+several workspaces and stay on the one in front of you: each workspace
+number in the Omarchy bar carries a dot that tells you what its agent is
+doing.
+
+![Animation of the ai_dots card: in the bar and on a glass plate the workspace numbers 1 to 4 carry a white, a yellow, a green and a red dot; white pulses slowly, yellow twice as fast. A spotlight moves through the states in turn: waiting, done, failed, working. The dot on the i of the ai_dots lettering takes that state's colour, its number, dot and word are lit, the other three dimmed.](assets/readme/card.gif)
 
 ## Why ai_dots
 
-- **Know where you are needed.** A yellow dot means a Claude Code or Codex
-  session is blocked on your answer. You see it on the workspace number, from any
-  workspace.
-- **Multitask without checking.** Start work on several workspaces and stay
-  on the one in front of you. White is still working, green is finished, red
-  has failed.
+- **Know where you are needed.** A yellow dot means an agent is blocked on
+  your answer. You see it on the workspace number, from any workspace.
+- **Multitask without checking.** White is still working, green is
+  finished, red has failed.
 - **Hear it too.** A sound plays when a session finishes, fails or needs you.
 - **Dots that stay right.** Move a terminal to another workspace and its dot
   moves with it. Works across several monitors.
-- **Claude Code and Codex, side by side.** Sessions of both show in the same
-  pills, with the same colours.
+- **Five agents, one bar.** Claude Code, Codex, Hermes, Antigravity and Grok
+  Build show in the same pills, with the same colours; terminals running
+  herdr work too (each agent: [docs/agents/](docs/agents/)).
 - **Fits your desktop.** The dots take your theme's colours, and
   `uninstall.sh` removes what `install.sh` added.
 
-For Claude Code and Codex users on Omarchy.
+![Simulated screen recording of an Omarchy desktop with five workspaces: 1 Claude Code, 2 Codex, 3 Hermes, 4 Grok Build, 5 herdr with a Codex and a Claude Code pane. A magnified view of the bar shows each workspace number with its dot, all white: working. Workspace 2 turns yellow, Codex needs you; the user clicks 2, approves the command, and the dot turns white. Workspace 3 turns green, Hermes is done; the user reads the result and starts the next task, white again. Workspace 5 turns red, Claude Code's turn failed; the user retries. Workspace 4 is still white, still working. Closing card: Stay where you are. The bar tells you who needs you.](assets/readme/demo.gif)
 
-Workspace pills in the Omarchy bar carry a status light for the Claude Code
-and Codex sessions on that workspace — top-left of the pill, visible on the focused
-workspace too.
+## Quick start
+
+In a terminal inside your Omarchy session:
+
+```bash
+omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots
+~/.config/omarchy/plugins/dabu333.workspace-dots/install.sh
+```
+
+The first command adds the plugin, the second connects your agents. It asks
+before it changes each agent's settings. Details: [Install](#install).
+
+## The dots
+
+![Drawing of a bar with five pills and a legend: 1 white dot, working; 2 yellow dot, needs you; 3 green dot, finished; 4 red dot, failed; 5 no dot, no session. White and yellow pulse; green and red stay until you have seen the workspace.](assets/readme/states.png)
+
+Workspace pills in the Omarchy bar carry a status light for the
+coding-agent sessions on that workspace — top-left of the pill, visible on the focused
+workspace too. The table shows Claude Code's sessions; the other agents
+follow below it.
 
 | Dot | Meaning | Colour | Pulse | Goes away when |
 |---|---|---|---|---|
@@ -36,16 +57,21 @@ white. For yellow, green and red the workspace number takes the same colour;
 a merely running session leaves the number alone. Green, red and yellow also
 play a sound (see Sound).
 
-The table describes Claude Code. A Codex session shows white, yellow and
+A Codex session shows white, yellow and
 green in the same way, by Codex's own events
-([docs/design.md](docs/design.md), "Codex"); it never shows red, because
-Codex reports no failed turn (see Known limits).
+([docs/agents/codex.md](docs/agents/codex.md)); it never shows red, because
+Codex reports no failed turn (see Known limits). A Hermes session shows all
+four colours; an Antigravity session white and green; a Grok Build session
+white, yellow and green
+([docs/agents/hermes.md](docs/agents/hermes.md),
+[antigravity.md](docs/agents/antigravity.md),
+[grok.md](docs/agents/grok.md)).
 
 ![Animation of one pill: white dot with slow pulse (working), yellow dot with fast pulse (needs you), white again (you answered), green dot and green number (finished), then no dot once you have seen the workspace and left it.](assets/readme/lifecycle.gif)
 
-![Animation of the ai_dots card: in the bar and on a glass plate the workspace numbers 1 to 4 carry a white, a yellow, a green and a red dot; white pulses slowly, yellow twice as fast. A spotlight moves through the states in turn: waiting, done, failed, working. The dot on the i of the ai_dots lettering takes that state's colour, its number, dot and word are lit, the other three dimmed.](assets/readme/card.gif)
 
-v1.7.2 makes that backup a hard rule: when it cannot be written, `install.sh` and `uninstall.sh` stop and leave your `settings.json` and Codex's `hooks.json` exactly as they are; the dots and the hooks are unchanged.
+v1.8.0 adds Hermes, Antigravity and Grok Build: their sessions get dots in the same pills (checked with **Hermes Agent v0.21.1**, **Antigravity CLI 1.5.32** and **Grok Build 2.0.21**). Claude Code's and Codex's hooks are unchanged; backups are now named `<file>.ai-dots.bak.<epoch>`.
+v1.7.2 made that backup a hard rule: when it cannot be written, `install.sh` and `uninstall.sh` stop and leave your `settings.json` and Codex's `hooks.json` exactly as they are; the dots and the hooks are unchanged.
 v1.7.1 made `install.sh` and `uninstall.sh` touch only the hooks this plugin wrote, matched by their exact command, and back a file up before they change it.
 v1.7.0 added Codex: its sessions get dots in the same pills (checked with **Codex 0.175.0**). For Claude Code nothing visible changed, and its hooks are the ones v1.6.2 wrote.
 v1.6.2 made an update keep the dots of live sessions: the installer no longer resets the state. v1.6.1 hardened the helper's lock; v1.6.0 is v1.5.2 under its new name, ai_dots. The dots behave as before.
@@ -60,7 +86,7 @@ each version, and what the older ones were verified on:
 
 ## Several sessions
 
-Each session, Claude Code's or Codex's, has its own record, keyed by agent
+Each agent session has its own record, keyed by agent
 and session id, and each record holds the **window address(es)** of the terminal the session runs in.
 The bar maps those addresses to workspaces live:
 
@@ -166,6 +192,20 @@ you confirm them, Codex sessions show no dot. The installer writes no trust
 record and skips no review. Answering no leaves the file as it is; Claude
 Code's dots work without it.
 
+**With Hermes, Antigravity or Grok Build** (`hermes`; `agy` or
+`antigravity`; `grok` on your `PATH`) the installer puts **one more question
+for each**, before it changes that agent's file: nine hooks as a `hooks:`
+block appended to `~/.hermes/config.yaml`, two hooks under the key
+`"ai-dots"` in `~/.gemini/config/hooks.json`, seven hooks in a file of our
+own, `~/.grok/hooks/ai-dots.json`. What else is in those files stays as it
+is; an existing `config.yaml` or `hooks.json` is backed up first. For Hermes
+one step is yours: the next time you start `hermes` in a terminal it asks
+"Allow this hook to run? [y/N]" once for each of the nine; answer y. Until
+then, and in a Hermes session that was already running, no dot shows.
+Antigravity and Grok Build run the hooks without a review. Antigravity needs
+CLI 1.5.22 or newer; the installer warns about an older one. Each agent's
+events, rules and limits: [docs/agents/](docs/agents/).
+
 **Update:**
 
 ```bash
@@ -196,7 +236,9 @@ by printing the one `sudo rm -rf …` command that removes them.
 
 - [docs/install.md](docs/install.md): every step of the installer, the
   question it asks, dependencies, installing from a checkout, each step by
-  hand, Claude Code's ten hooks and Codex's nine, the state file, and how to verify an install.
+  hand, the state file, and how to verify an install.
+- [docs/agents/](docs/agents/): one page per agent, with its hooks, the
+  rules behind its colours and its limits.
 - [docs/design.md](docs/design.md): how the helper finds the workspace of a
   session, and the design rules behind the dots.
 - [docs/tests.md](docs/tests.md): the test scripts, what each checks and
@@ -263,6 +305,19 @@ by printing the one `sudo rm -rf …` command that removes them.
   interrupted or was closed) keeps the dot white until your next prompt. Esc
   stops the main thread only, no subagent.
 - **Codex was checked with 0.175.0**; the limits above are that version's.
+- **Hermes: a `clarify` question shows no yellow**; approval prompts do.
+  Only the default profile (`~/.hermes`) is wired. Checked with Hermes Agent
+  v0.21.1; all limits: [docs/agents/hermes.md](docs/agents/hermes.md).
+- **Antigravity: no yellow, no red.** It fires no event for a prompt or a
+  question, and a failed turn ends green. Esc fires no event either: a
+  cancelled turn stays white until your next prompt ends. Checked with
+  Antigravity CLI 1.5.32; all limits:
+  [docs/agents/antigravity.md](docs/agents/antigravity.md).
+- **Grok Build: no red**, and a question Grok asks as plain text shows no
+  yellow; permission prompts do. Under its sandbox profiles `workspace`,
+  `read-only` and `strict` the helper cannot write its state file: no dot.
+  Checked with Grok Build 2.0.21; all limits:
+  [docs/agents/grok.md](docs/agents/grok.md).
 - **`claude --agent` sessions are not captured.** Claude Code then puts the
   session's `agent_type` on main-thread events too. If the prompt
   suggestion's events carry it as well, they count as a subagent's, and the
@@ -274,6 +329,8 @@ by printing the one `sudo rm -rf …` command that removes them.
 |---|---|
 | No dot ever | `cat ~/.local/state/omarchy/agent-alerts.json` right after sending a prompt. Empty → hooks not active (`/hooks` in that session, or restart it). Has an entry → widget: `omarchy restart shell`. |
 | No dot for Codex sessions, while Claude Code's dots work | Codex has not run the hooks yet: `/hooks` inside Codex, and confirm the nine entries titled `ai_dots: update the workspace dot`. None listed there → `jq 'keys' ~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when that is set); no file or none of the nine events → re-run `install.sh` and answer y to the Codex question. |
+| No dot for Hermes sessions | Hermes has not been allowed to run the hooks yet, or the session was running before the install: start `hermes` anew in a terminal and answer y to each "Allow this hook to run?". `grep -c omarchy-agent-alert ~/.hermes/config.yaml` prints 0 → re-run `install.sh` and answer y to the Hermes question. |
+| No dot for Antigravity sessions | `agy --version` and `antigravity --version`: a CLI older than 1.5.22 writes nothing; update it. |
 | Workspace numbers are there, but no dots (for example after dragging the workspaces off the bar and putting them back) | `omarchy plugin list \| grep -iE 'dots\|workspaces'`. `omarchy.workspaces enabled` and `dabu333.workspace-dots disabled` means the bar shows Omarchy's stock widget, which has no dots. Removing ai_dots from the bar takes the dots with it; putting back `omarchy.workspaces` brings the numbers back without them. Fix: `omarchy plugin enable dabu333.workspace-dots`; it takes the stock widget's place. |
 | Entry has `"win": []` or the dot is on the wrong workspace | The window was not resolved; you are probably in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
 | Yellow never turns white after approval | Check the approved tool has finished; then `jq '.sessions[].open' ~/.local/state/omarchy/agent-alerts.json` — an entry that never clears means `PostToolUse` / `PostToolUseFailure` are not hooked (`/hooks`, or re-run `install.sh`). |
@@ -301,7 +358,11 @@ omarchy plugin remove dabu333.workspace-dots
 the hooks first (settings backed up, written through a symlink onto the real
 file), takes our nine hooks out of Codex's `hooks.json` (backed up; removed
 when it held nothing else; what Codex noted about its review in
-`config.toml` stays), disables the plugin (Omarchy's own workspace widget comes back in its
+`config.toml` stays), takes our block out of Hermes's `config.yaml` (backed
+up; it prints the `hermes hooks revoke` lines that drop your answers from
+Hermes's allowlist, and runs none of them), takes the key `"ai-dots"` out of
+Antigravity's `hooks.json` (backed up; removed when it held nothing else),
+removes `~/.grok/hooks/ai-dots.json` when it is ours, disables the plugin (Omarchy's own workspace widget comes back in its
 place) and an old `<user>.workspaces` plugin of ours, removes `build/`, the
 two Omarchy hooks, the state file, its temp files and the drop log (these
 three under the helper's lock; if a session is writing for 10 s on end, it
@@ -311,7 +372,8 @@ helper, the builder and the sounds.
 
 **Keep that order.** `omarchy plugin remove` runs no script of the plugin.
 Run alone, it leaves the ten hooks in `~/.claude/settings.json`, the nine in
-Codex's `hooks.json`, the two Omarchy hook files and the state file behind. They do nothing once the folder
+Codex's `hooks.json`, the hooks of Hermes, Antigravity and Grok Build, the
+two Omarchy hook files and the state file behind. They do nothing once the folder
 is gone (each hook first checks that its script exists), but they stay until
 you remove them.
 
@@ -326,7 +388,7 @@ was not tried on (another terminal, another multiplexer, another agent): please
 tell me.
 
 - **Bug:** [open a bug report](https://github.com/Dabu333/omarchy-workspace-dots/issues/new?template=bug.md).
-  It asks for your Omarchy, Claude Code and Codex versions, your terminal, what the
+  It asks for your Omarchy version, your agent and its version, your terminal, what the
   dot did and what you expected.
 - **Idea:** [open an idea](https://github.com/Dabu333/omarchy-workspace-dots/issues/new?template=idea.md).
 

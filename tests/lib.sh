@@ -70,11 +70,13 @@ theme_color() {
   printf '%s\n' "$hex"
 }
 
-# jq, for the repo's wiring (hooks/claude-hooks.json): helper_sub is the
+# jq, for the repo's wiring (hooks/<agent>-hooks.json): helper_sub is the
 # helper's subcommand in a hook command, what stands between the helper's
-# name and "||". tests/capture.sh and tests/replay.sh prepend it.
+# name and "||", or the end of a command that runs without a shell.
+# tests/capture.sh, tests/replay.sh, tests/codex.sh and tests/adapters.sh
+# prepend it.
 # shellcheck disable=SC2034  # the suites read it
-WSDOTS_HELPER_SUB='def helper_sub: capture("omarchy-agent-alert (?<sub>[a-z-][^|]*?) *\\|\\|").sub;'
+WSDOTS_HELPER_SUB='def helper_sub: capture("omarchy-agent-alert (?<sub>[a-z-][^|]*?) *(\\|\\||$)").sub;'
 
 # --- state file -------------------------------------------------------------
 
@@ -166,14 +168,22 @@ scratch_open() {
   # is eval'd instead), then the line is echoed to the done file so the
   # caller can wait for it. Commands that end in & stay children of this
   # shell, so a helper run from them still resolves this window.
+  # The helper writes only below a process of its agent (the identity guard,
+  # docs/design.md), and keeps one record per such process. No agent runs
+  # here, so each seeded session gets a process of its own to stand for its
+  # agent (a sleep, named to the helper through the AGENT_ALERT_AGENT_PID
+  # seam); it ends with the window. A real session started through "!<cmd>"
+  # has its own agent process and takes no part in this.
   local loop ws
-  loop="while :; do
+  loop="declare -A host=()
+  while :; do
     if [ -s '$WSDOTS_RUN/queue' ]; then
       line=\$(head -1 '$WSDOTS_RUN/queue'); sed -i 1d '$WSDOTS_RUN/queue'
       case \$line in
       '!'*) eval \"\${line#!}\" ;;
       *) set -- \$line
-         printf '{\"session_id\":\"%s\"}' \"\$1\" | '$WSDOTS_HELPER' \"\$2\" ;;
+         [ -n \"\${host[\$1]:-}\" ] || { sleep infinity & host[\$1]=\$!; }
+         printf '{\"session_id\":\"%s\"}' \"\$1\" | AGENT_ALERT_AGENT_PID=\${host[\$1]} '$WSDOTS_HELPER' \"\$2\" ;;
       esac
       echo \"\$line\" >> '$WSDOTS_RUN/done'
     fi
@@ -269,4 +279,29 @@ age() {
     '(if .sessions | has("claude:" + $s) then "claude:" + $s else $s end) as $k
      | .sessions[$k] |= (.at -= $d | if .open then .open |= map(.at -= $d) else . end)' \
     "$WSDOTS_STATE" >"$tmp" && mv "$tmp" "$WSDOTS_STATE"
+}
+
+# --- agent host -------------------------------------------------------------
+
+# The helper writes only below a process of the agent it is called for (the
+# identity guard, docs/design.md). A suite that calls it without the
+# AGENT_ALERT_AGENT_PID seam runs again, once, as the child of a host named
+# claude (bash under that name, as tests/helper.sh case 12b runs herdr), the
+# way Claude Code runs its hooks. The host stands above the suite's own
+# shell, and so above the window the suite's client map gives that shell:
+# the walk that finds the window stops below it. Call it before anything
+# else: claude_host "$@"
+claude_host() {
+  [ -z "${WSDOTS_CLAUDE_HOST:-}" ] || return 0
+  local d rc
+  d=$(mktemp -d "${TMPDIR:-/tmp}/wsdots-host.XXXXXX") || fail "no temp dir for the claude host"
+  ln -s "$BASH" "$d/claude"
+  # Two commands per -c, so each bash runs the next as its child instead of
+  # exec'ing it; a plain shell between host and suite, so that the suite's
+  # parent is no agent (tests/helper.sh takes $PPID for another process).
+  WSDOTS_CLAUDE_HOST=$d "$d/claude" -c '"$@"; rc=$?; exit $rc' _ \
+    "$BASH" -c '"$@"; rc=$?; exit $rc' _ "$BASH" "$0" "$@"
+  rc=$?
+  rm -rf "$d"
+  exit "$rc"
 }

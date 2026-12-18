@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "ai_dots" v1.7.2 — a per-workspace status light in the Omarchy bar for Claude Code and Codex sessions (white = working, yellow = needs input, green = finished, red = turn failed, Claude Code only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "ai_dots" v1.8.0 — a per-workspace status light in the Omarchy bar for coding-agent sessions, Claude Code, Codex, Hermes, Antigravity and Grok Build today (see docs/agents/; white = working, yellow = needs input, green = finished, red = turn failed, Claude Code and Hermes only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # ai_dots — agent instructions
@@ -63,7 +63,7 @@ files first. Codex then runs the hooks only after the user has confirmed
 them in Codex's own review (at its next start, or `/hooks`); never write a
 trust record or skip that review, and never change `hooks/codex-hooks.json`
 (a changed entry makes every user review it again; `tests/codex.sh` holds
-the hashes). Rules and limits: `docs/design.md`, "Codex".
+the hashes). Rules and limits: `docs/agents/codex.md`.
 Update: `omarchy plugin update dabu333.workspace-dots`, then `install.sh`
 again (it rebuilds the widget and brings the hooks up to date; the helper
 runs from the plugin folder, so the update itself replaced it). Nothing is
@@ -108,7 +108,7 @@ of every version coordinated, and wipes the dots of sessions waiting for input.
    mode 600.
 2. Run the scripts that need no bar and no focus, from the checkout:
    ```bash
-   node --test tests/agent-alerts.test.js && tests/sync.sh && tests/install.sh && tests/helper.sh && tests/stress.sh && tests/replay.sh && tests/codex.sh
+   tests/run-headless.sh
    ```
    `tests/sync.sh` (a) checks that the patch fits the stock widget installed
    on this machine; red there means Omarchy moved an anchor line.
@@ -314,7 +314,7 @@ of every version coordinated, and wipes the dots of sessions waiting for input.
   `~/.local/state/wireplumber/stream-properties`) and gives it to every later
   `paplay` stream: from then on the helper's sounds and herdr's play at 0 %,
   and `paplay` still exits 0. v1.2.0's build did this; the owner's check by
-  ear found it. A silent test goes through `AGENT_ALERT_PLAYER`
+  ear found it. A silent test puts a stub `paplay` first on `PATH`
   (`tests/helper.sh`); `pactl list sink-inputs` while a sound plays shows the
   volume it plays at. Repair: README, Troubleshooting, the row after "No sound".
 - **The helper runs on every `PreToolUse`/`PostToolUse`.** Its fast path

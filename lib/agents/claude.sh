@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034,SC2154  # a sourced adapter: the helper reads AGENT_COMM, SID and EVENT, and sets payload and US
+# shellcheck shell=bash disable=SC2034,SC2154  # a sourced adapter: the helper reads SID and EVENT (and AGENT_ARGV0), and sets payload and US
 # lib/agents/claude.sh — the Claude Code adapter of omarchy-agent-alert.
 # Sourced by the helper for a call without --agent (Claude Code's hooks) and
 # for `--agent claude`.
@@ -70,9 +70,11 @@
 #                                           with tasks in bg stays (they carry
 #                                           over into the new session id)
 
-# The process the session lives in: liveness pruning checks the first
-# ancestor of the hook with this name.
-AGENT_COMM=claude
+# The names of Claude Code's process are its row's comm column in
+# lib/agents/registry. A launcher that execs versions/<version> of the
+# native install runs it under the version number: such a process is Claude
+# Code when its argv0 matches this.
+AGENT_ARGV0='*/claude/versions/*'
 
 # notification_type values that mean "a human is being waited on". Everything
 # else Claude Code emits here (auth_success, push_notification, the ten

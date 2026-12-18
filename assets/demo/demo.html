@@ -1,0 +1,258 @@
+<!doctype html>
+<!-- Source of assets/readme/demo.gif: a simulated screen recording (not a capture) of a desktop
+     with five agents on five workspaces. Render with assets/demo/render.sh.
+     ?t=<milliseconds> shows that moment of the 33.6 s loop (24 white pulses, so it closes without a jump); without ?t the page shows t = 5200.
+     Bar, dots, pulses and number colours follow plugin/AgentDot.qml and plugin/AgentAlertState.qml
+     (Tokyo Night): white pulses in 1400 ms, yellow in 700 ms, opacity 0.4-1 and scale 0.7-1;
+     yellow, green and red also colour the workspace number. -->
+<html><head><meta charset="utf-8"><style>
+:root{--bg:#11111b;--bar:#1a1b26;--fg:#a9b1d6;--txt:#c0caf5;--muted:#565f89;--w:#c0caf5;--y:#e0af68;--g:#9ece6a;--r:#f7768e;--b:#7aa2f7;--c:#7dcfff;
+  --mono:"JetBrainsMono Nerd Font",monospace;--sans:"Noto Sans",sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1600px;height:900px;overflow:hidden;background:var(--bg);font-family:var(--sans)}
+.stage{position:relative;width:1600px;height:900px;overflow:hidden}
+.wall{position:absolute;inset:0;background:url(../preview/liftoff.jpg) center/cover;filter:saturate(1.1) brightness(.8)}
+
+/* the bar */
+.bar{position:absolute;left:0;top:0;width:1600px;height:44px;background:var(--bar);display:flex;align-items:center;font-family:var(--mono);color:var(--fg);z-index:5}
+.logo{position:absolute;left:16px;top:13px;width:18px;height:18px;border:2px solid var(--b);border-radius:3px}
+.bar .pills{position:absolute;left:45px;top:0;font-size:17px}
+.clock{position:absolute;left:0;right:0;text-align:center;font-size:16px}
+.tray{position:absolute;right:18px;top:0;height:44px;display:flex;align-items:center;gap:18px;font-size:16px}
+.tray i{width:14px;height:14px;border-radius:4px;border:2px solid var(--muted)}
+
+/* a pill: sizes in em, so the lens is the same drawing, larger */
+.pills{display:flex}
+.pill{position:relative;width:2em;height:2.59em;display:flex;align-items:center;justify-content:center;color:var(--fg);opacity:.5}
+.pill.occ{opacity:1}
+.pill .dot{position:absolute;left:.18em;top:.42em;width:.42em;height:.42em;border-radius:50%;background:currentColor}
+.pill .act{display:inline-block;width:.95em;height:.95em;border-radius:50%;background:currentColor}
+.pill.y{color:var(--y)}.pill.g{color:var(--g)}.pill.r{color:var(--r)}
+.pill .dot.w{background:var(--w)}
+
+/* the lens */
+.cone{position:absolute;left:0;top:44px;width:560px;height:16px;z-index:4;
+  background:linear-gradient(180deg,rgba(122,162,247,.22),rgba(122,162,247,0));clip-path:polygon(46px 0,216px 0,520px 100%,24px 100%)}
+.lens{position:absolute;left:24px;top:60px;width:496px;height:152px;border-radius:18px;z-index:4;
+  background:rgba(17,17,27,.93);border:1.5px solid rgba(255,255,255,.18);box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.12)}
+.lens .pills{position:absolute;left:20px;top:2px;font-size:44px;font-family:var(--mono);color:var(--fg)}
+.lens .pill .dot{box-shadow:0 0 14px 2px currentColor}
+.lens .pill .dot.w{box-shadow:0 0 14px 2px rgba(192,202,245,.7)}
+.tags{position:absolute;left:20px;top:116px;display:flex;font-size:14px;color:#7a83b0}
+.tags span{width:88px;text-align:center;white-space:nowrap}
+.ring{position:absolute;top:14px;width:84px;height:92px;border-radius:16px;border:2.5px solid currentColor;box-shadow:0 0 18px currentColor}
+.note{position:absolute;top:8px;font-size:22px;color:#fdf1dc;text-shadow:0 0 8px #000}
+
+/* workspaces and windows */
+.desk{position:absolute;left:0;top:44px;width:1600px;height:856px;overflow:hidden}
+.ws{position:absolute;inset:0}
+.win{position:absolute;border-radius:8px;border:2px solid #414868;background:#1a1b26;overflow:hidden;
+  font-family:var(--mono);font-size:19px;line-height:30px;color:var(--txt);padding:16px 22px;white-space:pre}
+.win.on{border-color:var(--b)}
+.tag{position:absolute;right:14px;top:12px;font-family:var(--sans);font-size:17px;line-height:1;padding:7px 12px;border-radius:14px;
+  color:#e6eaff;background:rgba(122,162,247,.16);border:1px solid rgba(122,162,247,.45)}
+.ln{color:#3b4261;display:inline-block;width:2.4em}
+.k{color:#bb9af7}.s{color:#9ece6a}.f{color:#7aa2f7}.m{color:var(--muted)}.cy{color:var(--c)}.ok{color:var(--g)}.er{color:var(--r)}.ye{color:var(--y)}
+.cwd{color:var(--b)}.gt{color:var(--g)}
+.caret{display:inline-block;width:.6em;height:1.1em;vertical-align:-.2em;background:var(--txt)}
+.ask{display:inline-block;margin:6px 0 0;padding:8px 18px;border:2px solid var(--y);border-radius:8px;line-height:30px}
+.sel{background:rgba(224,175,104,.18);color:#fdf1dc}
+.herdr-top{position:absolute;left:0;right:0;top:0;height:34px;line-height:34px;padding:0 16px;background:#16161e;color:var(--muted);font-size:17px}
+.herdr-top b{color:var(--txt);font-weight:400;background:#292e42;padding:3px 10px;border-radius:4px}
+.pane{position:absolute;top:34px;bottom:0;padding:14px 20px;overflow:hidden}
+.pane h4{font-weight:400;color:var(--muted);font-size:16px;line-height:24px;margin-bottom:6px}
+.pane.on h4{color:var(--b)}
+
+/* motion graphics */
+.cap{position:absolute;z-index:8;padding:12px 20px;border-radius:14px;background:rgba(17,17,27,.93);border:1px solid rgba(255,255,255,.16);
+  box-shadow:0 16px 40px rgba(0,0,0,.5);font-size:26px;line-height:1.3;color:#e6eaff;white-space:nowrap}
+.cap b{font-weight:700}
+.cap i{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:12px;vertical-align:2px;background:currentColor;box-shadow:0 0 10px currentColor}
+.cap.side::before{content:"";position:absolute;left:-9px;top:50%;margin-top:-8px;border:8px solid transparent;border-left:0;border-right-color:rgba(255,255,255,.16)}
+.key{position:absolute;z-index:8;padding:6px 14px;border-radius:9px;font-family:var(--mono);font-size:21px;color:#e6eaff;
+  background:linear-gradient(#2a2e45,#1c1f30);border:1px solid rgba(255,255,255,.25);box-shadow:0 4px 0 #0c0d14,0 10px 24px rgba(0,0,0,.5)}
+.cursor{position:absolute;z-index:9;width:26px;height:34px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.6))}
+.ripple{position:absolute;z-index:9;border-radius:50%;border:3px solid #fdf1dc}
+
+/* closing card */
+.final{position:absolute;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  background:rgba(17,17,27,.96)}
+.fl{font-family:var(--mono);font-weight:800;font-size:112px;line-height:1;letter-spacing:-3px;color:#fdf1dc;
+  text-shadow:0 4px 0 #9ece6a,0 8px 0 #3d6b2a,0 14px 28px rgba(0,0,0,.65)}
+.fl .i{position:relative}
+.fl .i::before{content:"";position:absolute;left:50%;top:13px;width:26px;height:26px;margin-left:-13px;border-radius:50%;background:var(--y);box-shadow:0 0 26px 7px var(--y)}
+.fm{margin-top:46px;font-size:46px;line-height:1.3;font-weight:700;color:#fdf1dc;text-align:center}
+.fs{margin-top:30px;display:flex;gap:34px;font-size:27px;color:var(--txt)}
+.fs i{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:10px;vertical-align:2px;box-shadow:0 0 10px currentColor;background:currentColor}
+.fa{margin-top:26px;font-family:var(--mono);font-size:20px;color:#7a83b0}
+</style></head><body><div class="stage" id="stage"></div>
+<script>
+// Everything on the page is a function of one moment T. The story, 33.6 s:
+// 1 Claude Code (you), 2 Codex, 3 Hermes, 4 Grok Build, 5 herdr (Codex + Claude Code panes), all white.
+// 4.0 s Codex asks (yellow) -> click 2 -> approve -> white. 10.6 s Hermes done (green) -> click 3 -> new task -> white.
+// 16.4 s Claude Code in the herdr pane fails (red) -> click 5 -> retry -> white. Click 4: Grok still working.
+// Click 1, closing card, and the loop starts again where it began.
+const LOOP = 33600;
+const q = new URLSearchParams(location.search).get("t");
+const T = q === null ? 5200 : ((Number(q) % LOOP) + LOOP) % LOOP;
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const vis = (a, b, f = 250) => clamp(Math.min((T - a) / f, (b - T) / f));   // 0..1 fade in at a, out at b
+const typed = (s, a, b, t = T) => s.slice(0, Math.round(s.length * clamp((t - a) / (b - a))));
+const spin = () => "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[Math.floor(T / 80) % 10];
+const TW = T >= 28100 ? T - LOOP : T;   // what starts over under the closing card
+const clock = base => { const s = base + Math.floor(TW / 1000); return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
+const pulse = period => 0.7 + 0.3 * Math.cos(2 * Math.PI * (T % period) / period);   // AgentAlertState.qml
+
+// --- states, workspaces, cursor ---------------------------------------------
+const events = {1: [[0, "w"]], 2: [[0, "w"], [4000, "y"], [9200, "w"]], 3: [[0, "w"], [10600, "g"], [15900, "w"]],
+                4: [[0, "w"]], 5: [[0, "w"], [16400, "r"], [21200, "w"]]};
+const stateOf = (n, t = T) => events[n].reduce((s, [a, v]) => t >= a ? v : s, "");
+const switches = [[6000, 1, 2], [12400, 2, 3], [18400, 3, 5], [23000, 5, 4], [27000, 4, 1]];
+let cur = 1;   // Omarchy switches workspaces without an animation (hypr looknfeel.lua: workspaces disabled)
+for (const [a, , to] of switches) if (T >= a + 60) cur = to;
+const path = [[0, 430, 470], [4600, 430, 470], [5800, 96, 24], [6600, 96, 24], [7400, 935, 470], [10800, 935, 470],
+  [12000, 130, 24], [12600, 130, 24], [13400, 1330, 430], [16600, 1330, 430], [17800, 198, 24], [18600, 198, 24],
+  [19400, 1260, 365], [21600, 1260, 365], [22700, 164, 24], [23400, 164, 24], [24200, 1180, 380], [26000, 1180, 380],
+  [26800, 62, 24], [28600, 62, 24], [31800, 430, 470], [33600, 430, 470]];
+let cx = 430, cy = 470;
+for (let k = 0; k < path.length - 1; k++) {
+  const [a, x0, y0] = path[k], [b, x1, y1] = path[k + 1];
+  if (T >= a && T <= b) { const e = ease((T - a) / (b - a)); cx = x0 + (x1 - x0) * e; cy = y0 + (y1 - y0) * e; }
+}
+const clicks = [6000, 12400, 18400, 23000, 27000];
+const keys = [[8300, 8900, "⏎ Enter"], [15700, 16300, "⏎ Enter"], [21000, 21600, "⏎ Enter"]];
+const stateCaps = [[300, 3700, 0, `<i style="color:var(--w)"></i>Five agents at work. <b>White</b>: working.`],
+  [4200, 6700, 2, `<i style="color:var(--y)"></i><b style="color:var(--y)">Yellow</b>: Codex needs you.`],
+  [10800, 13000, 3, `<i style="color:var(--g)"></i><b style="color:var(--g)">Green</b>: Hermes is done.`],
+  [16600, 18900, 5, `<i style="color:var(--r)"></i><b style="color:var(--r)">Red</b>: Claude Code's turn failed.`]];
+const cursorCaps = [[7300, 9100, `Answer it where it asks`, [1222, 436]],   // [x, y]: pinned beside the prompt, not under the cursor [9300, 10700, `<i style="color:var(--w)"></i>White again: working`],
+  [13400, 15600, `Read the result, start the next task`], [19400, 21000, `See why, then retry`],
+  [23600, 25900, `<i style="color:var(--w)"></i><b>White</b>: still working. Nothing to do.`]];
+const notes = [[4000, 5600, 2], [10600, 12200, 3]];   // the request and done sounds
+
+// --- drawing ----------------------------------------------------------------
+const agents = ["Claude Code", "Codex", "Hermes", "Grok Build", "herdr"];
+function pills() {
+  let h = "";
+  for (let n = 1; n <= 5; n++) {
+    const s = stateOf(n), p = s === "w" ? pulse(1400) : s === "y" ? pulse(700) : 1;
+    const dot = s ? `<i class="dot ${s === "w" ? "w" : ""}" style="opacity:${p.toFixed(3)};transform:scale(${(0.5 + p * 0.5).toFixed(3)})"></i>` : "";
+    h += `<div class="pill occ ${s === "w" ? "" : s}">${dot}${n === cur ? `<span class="act"></span>` : n}</div>`;
+  }
+  return `<div class="pills">${h}</div>`;
+}
+const S = (cwd, cmd, out) => `<span class="m">${cwd} ❯ ${cmd}\n${out}\n</span>\n`;   // earlier scrollback, under the captions
+const P = (cwd, cmd) => `<span class="cwd">${cwd}</span> <span class="gt">❯</span> ${cmd}\n`;
+const caret = on => on && Math.floor(T / 500) % 2 === 0 ? `<span class="caret"></span>` : "";
+const working = (base, on = true) => on ? `<span class="cy">${spin()}</span> working… <span class="m">${clock(base)}</span>` : "";
+const win = (x, y, w, h, on, body, tag = "") =>
+  `<div class="win ${on ? "on" : ""}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">${body}${tag ? `<div class="tag">${tag}</div>` : ""}</div>`;
+const left = (on, body, tag) => win(10, 10, 785, 836, on, body, tag), right = (on, body, tag) => win(805, 10, 785, 836, on, body, tag);
+const code = (lines, from = 1) => lines.map((l, i) => `<span class="ln">${from + i}</span>${l}`).join("\n");
+
+function ws1() {
+  return left(true, "\n\n\n\n\n" + code([
+    `<span class="k">export function</span> <span class="f">total</span>(items: Item[]): Money {`,
+    `  <span class="k">let</span> sum = Money.zero();`,
+    `  <span class="k">for</span> (<span class="k">const</span> item <span class="k">of</span> items) sum = sum.add(item.price.times(item.qty));`,
+    `  <span class="k">return</span> sum;`, `}`, ``,
+    `<span class="k">export function</span> <span class="f">discount</span>(total: Money, code: string) {`,
+    `  ` + typed(`const rate = RATES[code] ?? 0;`, 300, 3300, TW) + `<span class="caret"></span>`,
+    `}`], 6))
+  + right(false, S("~/shop", "git pull", "Already up to date.") + P("~/shop", "claude") + `<span class="m">&gt;</span> make the checkout total round half-even\n\n`
+    + `<span class="cy">•</span> Read src/cart.ts\n<span class="cy">•</span> Read src/money.ts\n<span class="cy">•</span> Edit src/money.ts <span class="ok">+12</span> <span class="er">−3</span>\n\n`
+    + working(68), "Claude Code");
+}
+function ws2() {
+  const s = stateOf(2);
+  let tail = working(131);
+  if (s === "y" || (T >= 4000 && T < 9200)) {
+    tail = T < 8500
+      ? `<span class="ask"><span class="ye">Allow command?</span>\n<span class="m">$</span> npm run lint\n\n<span class="sel"> › Yes, run it          </span>\n   No, tell Codex what to do </span>`
+      : `<span class="ok">✓</span> Approved: npm run lint\n` + (T >= 9100 ? `<span class="ok">✓</span> Ran npm run lint <span class="m">(1.2 s, no problems)</span>\n` : "");
+  } else if (T >= 9200) tail = `<span class="ok">✓</span> Approved: npm run lint\n<span class="ok">✓</span> Ran npm run lint <span class="m">(1.2 s, no problems)</span>\n\n` + working(140);
+  return left(false, "\n\n\n\n\n" + `<span class="m">routes/orders.ts</span>\n`
+    + `<span class="ok">+  const page = Number(req.query.page ?? 1);</span>\n<span class="ok">+  const size = Math.min(100, Number(req.query.size ?? 20));</span>\n`
+    + `   const rows = await db.orders.find(query)\n<span class="er">-    .limit(50);</span>\n<span class="ok">+    .skip((page - 1) * size).limit(size);</span>\n`
+    + `<span class="ok">+  res.json({ page, size, rows });</span>`)
+  + right(true, S("~/shop-api", "npm test", "38 passed") + P("~/shop-api", "codex") + `<span class="m">&gt;</span> add pagination to GET /orders\n\n`
+    + `<span class="cy">•</span> Edited routes/orders.ts <span class="ok">+42</span> <span class="er">−8</span>\n<span class="cy">•</span> Edited tests/orders.test.ts <span class="ok">+30</span>\n\n` + tail, "Codex");
+}
+function ws3() {
+  const s = stateOf(3);
+  let tail;
+  if (s === "w" && T < 10600) tail = working(204);
+  else if (T < 15900) tail = `<span class="ok">✓</span> Done. CHANGELOG.md has a new "Orders" section.\n\n<span class="m">&gt;</span> `
+    + typed("now draft the release notes", 14000, 15500) + caret(T >= 13400);
+  else tail = `<span class="ok">✓</span> Done. CHANGELOG.md has a new "Orders" section.\n\n<span class="m">&gt;</span> now draft the release notes\n\n` + working(-16);
+  return left(false, "\n\n\n\n\n" + `<span class="m">CHANGELOG.md</span>\n\n<span class="f">## Orders</span>\n\n- GET /orders is paginated: <span class="s">page</span>, <span class="s">size</span> (max 100)\n- Totals round half-even\n- Faster tokenizer for search queries`)
+  + right(true, S("~/shop-docs", "git log --oneline | wc -l", "14") + P("~/shop-docs", "hermes") + `<span class="m">&gt;</span> summarise this week's API changes into CHANGELOG.md\n\n`
+    + `<span class="cy">•</span> Read 14 commits\n<span class="cy">•</span> Wrote CHANGELOG.md <span class="ok">+31</span>\n\n` + tail, "Hermes");
+}
+function ws4() {
+  return left(false, "\n\n\n\n\n" + code([
+    `<span class="k">function</span> <span class="f">readIdent</span>(src: string, i: number) {`,
+    `  <span class="k">let</span> j = i;`, `  <span class="k">while</span> (j &lt; src.length &amp;&amp; IDENT[src.charCodeAt(j)]) j++;`,
+    `  <span class="k">return</span> [src.slice(i, j), j] <span class="k">as const</span>;`, `}`], 40))
+  + right(true, S("~/parser", "npm run bench", "tokenize: 412 ms") + P("~/parser", "grok") + `<span class="m">&gt;</span> make the tokenizer twice as fast\n\n`
+    + `<span class="cy">•</span> Profiled: 61 % of the time in readIdent()\n<span class="cy">•</span> Edited src/tokenizer.ts <span class="ok">+18</span> <span class="er">−25</span>\n<span class="cy">•</span> Running the benchmark\n\n` + working(232), "Grok Build");
+}
+function ws5() {
+  const s = stateOf(5);
+  let tail;
+  if (T < 16400) tail = working(95);
+  else if (T < 21200) tail = `<span class="er">✗ API error 529: overloaded. Try again.</span>\n\n<span class="m">&gt;</span> ` + typed("retry", 20200, 20900) + caret(T >= 19400);
+  else tail = `<span class="er">✗ API error 529: overloaded. Try again.</span>\n\n<span class="m">&gt;</span> retry\n\n` + working(-21);
+  const body = `<div class="herdr-top">herdr   <b>1 shop</b>   2 infra</div>`
+    + `<div class="pane" style="left:0;width:50%;border-right:2px solid #292e42"><h4>pane 1</h4>${S("~/shop-web", "git switch -c fix/e2e", "Switched to a new branch 'fix/e2e'")}${P("~/shop-web", "codex")}<span class="m">&gt;</span> fix the flaky cart e2e test\n\n<span class="cy">•</span> Read e2e/cart.spec.ts\n<span class="cy">•</span> Edited e2e/cart.spec.ts <span class="ok">+6</span> <span class="er">−2</span>\n\n${working(310)}</div>`
+    + `<div class="pane on" style="left:50%;right:0"><h4>pane 2</h4>${P("~/shop-db", "claude")}<span class="m">&gt;</span> migrate orders to the new schema\n\n<span class="cy">•</span> Read db/schema.sql\n<span class="cy">•</span> Wrote db/migrations/042.sql\n\n${tail}</div>`;
+  return `<div class="win on" style="left:10px;top:10px;width:1580px;height:836px;padding:0">${body}<div class="tag" style="top:46px">herdr: Codex + Claude Code</div></div>`;
+}
+const draw = [null, ws1, ws2, ws3, ws4, ws5];
+
+let html = `<div class="wall"></div><div class="desk">`;
+html += `<div class="ws">${draw[cur]()}</div>`;
+html += `</div>`;
+html += `<div class="bar"><div class="logo"></div>${pills()}<div class="clock">Fri 18 Dec 14:05</div><div class="tray">DE<i></i><i></i>79%</div></div>`;
+
+// the lens: the same pills, 2.6 times larger, with each workspace's agent below
+let lens = `<div class="cone"></div><div class="lens">${pills()}<div class="tags">${agents.map(a => `<span>${a}</span>`).join("")}</div>`;
+for (const [a, b, n, text] of stateCaps) {
+  const v = vis(a, b);
+  if (v > 0 && n) lens += `<div class="ring" style="left:${20 + (n - 1) * 88 + 2}px;color:var(--${stateOf(n, a + 100)});opacity:${v.toFixed(3)}"></div>`;
+}
+for (const [a, b, n] of notes) {
+  const v = vis(a, b, 200);
+  if (v > 0) lens += `<div class="note" style="left:${20 + n * 88 - 18}px;opacity:${v.toFixed(3)};transform:translateY(${((1 - v) * 8).toFixed(1)}px)">♪</div>`;
+}
+html += lens + `</div>`;
+for (const [a, b, n, text] of stateCaps) {
+  const v = vis(a, b);
+  if (v > 0) html += `<div class="cap side" style="left:540px;top:${106 - 26}px;opacity:${v.toFixed(3)};transform:translateX(${((1 - v) * -12).toFixed(1)}px)">${text}</div>`;
+}
+const flip = cx > 1100;   // keep captions near the cursor inside the frame
+for (const [a, b, text, pin] of cursorCaps) {
+  const v = vis(a, b);
+  if (v > 0 && pin) html += `<div class="cap side" style="left:${pin[0]}px;top:${pin[1]}px;opacity:${v.toFixed(3)};transform:translateX(${((1 - v) * -12).toFixed(1)}px)">${text}</div>`;
+  else if (v > 0) html += `<div class="cap" style="left:${(cx + (flip ? -24 : 30)).toFixed(1)}px;top:${(cy + 34).toFixed(1)}px;opacity:${v.toFixed(3)};transform:translate(${flip ? "-100%" : "0"},${((1 - v) * 10).toFixed(1)}px)">${text}</div>`;
+}
+for (const [a, b, text] of keys) {
+  const v = vis(a, b, 120);
+  if (v > 0) html += `<div class="key" style="left:${(cx + (flip ? -16 : 34)).toFixed(1)}px;top:${(cy - 2).toFixed(1)}px;opacity:${v.toFixed(3)};transform:translateX(${flip ? "-100%" : "0"}) scale(${(0.9 + 0.1 * v).toFixed(3)})">${text}</div>`;
+}
+for (const c of clicks) {
+  const k = (T - c) / 450;
+  if (k >= 0 && k <= 1) { const r = 8 + 30 * k; html += `<div class="ripple" style="left:${(cx - r).toFixed(1)}px;top:${(cy - r).toFixed(1)}px;width:${2 * r}px;height:${2 * r}px;opacity:${(1 - k).toFixed(3)}"></div>`; }
+}
+const press = clicks.some(c => T >= c && T < c + 140) ? 0.85 : 1;
+html += `<svg class="cursor" viewBox="0 0 26 34" style="left:${cx.toFixed(1)}px;top:${cy.toFixed(1)}px;transform:scale(${press});transform-origin:0 0"><path d="M2 2 L2 27 L8.5 21 L13 31.5 L17.5 29.5 L13 19.5 L22 19.5 Z" fill="#fff" stroke="#11111b" stroke-width="2" stroke-linejoin="round"/></svg>`;
+
+const fv = vis(27900, 33300, 200);
+if (fv > 0) html += `<div class="final" style="opacity:${fv.toFixed(3)}"><div class="fl">a<span class="i">ı</span>_dots</div>`
+  + `<div class="fm">Stay where you are.<br>The bar tells you who needs you.</div>`
+  + `<div class="fs"><span style="color:var(--w)"><i></i>working</span><span style="color:var(--y)"><i></i>needs you</span><span style="color:var(--g)"><i></i>done</span><span style="color:var(--r)"><i></i>failed</span></div>`
+  + `<div class="fa">Claude Code · Codex · Hermes · Antigravity · Grok Build · herdr</div></div>`;
+document.getElementById("stage").innerHTML = html;
+</script></body></html>

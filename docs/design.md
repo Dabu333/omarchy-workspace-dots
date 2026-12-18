@@ -48,7 +48,10 @@ the sound, the bar's acknowledgement and the log. What one agent's hook
 payload means is in that agent's **adapter**, `lib/agents/<agent>.sh`, which
 the core sources. Claude Code's is `lib/agents/claude.sh`; its rules are the
 ones the next section describes. Codex's is `lib/agents/codex.sh`; its rules
-are under "Codex" at the end of this section.
+are in [docs/agents/codex.md](agents/codex.md). Hermes, Antigravity and
+Grok Build have one each (`lib/agents/hermes.sh`, `lib/agents/antigravity.sh`,
+`lib/agents/grok.sh`), with its rules on the agent's page under
+[docs/agents/](agents/).
 
 A call is `omarchy-agent-alert --agent <agent> <running|input|done|error|clear>`
 with the payload on stdin. Without `--agent` the agent is `claude`, and
@@ -67,9 +70,12 @@ this order:
 
 | The adapter provides | What it is |
 |---|---|
-| `AGENT_COMM` | the name of the agent's process (`/proc/<pid>/comm`), never empty. The first ancestor of the hook with that name is the record's `pid`, which the pruning checks. |
 | `agent_read` | reads the payload (the core's `$payload`, with `jq` only) and sets `SID`, the session id, and `EVENT`, the event's name for the log. |
 | `agent_event <state>` | decides what the record becomes and says so through the two functions below. Never called without a valid `SID`. |
+| `AGENT_ARGV0` (optional) | a glob over argv0, for an agent whose process runs under a version number as its comm (`2.1.341`): such an ancestor is the agent when its argv0 matches. The process names themselves are the registry's comm column. |
+| `AGENT_CHILDREN=bg` (optional) | for an agent whose subagents carry session ids of their own: a session id listed in the `bg` of a record of the same agent is that record's child, and its writes go to the parent record. **The adapter's duty:** the core cannot tell a child's event that comes before its id is in `bg` (or after it has left) from a new session of the same process, which drops the parent by the pid rule. So only an event a child session cannot fire may create a record; every other write passes the guard `$r != null`. |
+| `AGENT_PID_SESSIONS=one\|many` (optional, `one` when unset) | `one`: a write drops the other records of the same agent process (a new session id after `/clear`). `many`: one process holds several sessions at once, and nothing is dropped. |
+| `CHILD` (optional, set by `agent_read`) | the id of the child that sent the event, `[A-Za-z0-9._-]`, 1 to 128 characters. A write with a `CHILD` (or a child found through `bg`) never creates a record and keeps the parent's `pid`, `ws` and `win`; without the parent's record it ends after the unlocked read, before any window lookup. A clear takes the child out of `bg` and closes its prompts, and the record stays; an `input` record left without a prompt becomes what a write of `done` makes of it (`running` while `bg` names work, else `done`), with `at` set to now as a write sets it, and no sound. |
 
 | The core provides | What it does |
 |---|---|
@@ -83,13 +89,15 @@ adapter gets all of that by calling `write_state`. Of the core's jq names
 an adapter's expressions read five: `$open`, `$at`, `$bg`, `$tasks` and `$r`. Its own
 variables go under any other name, and the core checks that: a variable
 named like one of the core's (`CORE_NAMES`: `$key $sid $legacy $agent $st
-$bg $at $pid $since $wss $wins $dead $r $open $o $c $home $tasks $b`) is refused, so
+$bg $at $pid $since $wss $wins $dead $r $open $o $c $home $tasks $b $k $child`)
+is refused, so
 an adapter's author need not know the list.
 
 **What keeps the seam safe.**
 
-- The agent's name is taken from the list `AGENTS` in the core, and the
-  adapter's path is built from that list entry, never from the argument, and
+- The agent's name is taken from the rows of `lib/agents/registry` that
+  pass every check, and the adapter's path is built from that row's name,
+  never from the argument, and
   under the plugin folder the helper itself lies in: a symlink to the helper
   is resolved first, so a file next to the symlink or in the working
   directory is never sourced. An unknown name writes one log line and
@@ -111,58 +119,60 @@ an adapter's author need not know the list.
   but `2>/dev/null` and no background process. `tests/helper.sh` case 21f
   checks every file in `lib/agents/` for that.
 
-**Adding an adapter** is one list entry, one file and its tests; the core
-stays as it is:
+**Adding an adapter** touches no shared file: one registry row, its files,
+its tests.
 
-1. Add the name to `AGENTS` in `bin/omarchy-agent-alert` (and its file to the
-   `shellcheck source` line above the place where the core sources it).
-2. Write `lib/agents/<name>.sh`: `AGENT_COMM`, `agent_read`, `agent_event`.
-3. Wire the agent's hooks to `omarchy-agent-alert --agent <name> <state>`.
-   The installer wires Claude Code's and Codex's.
-4. Tests: crafted payloads in the manner of `tests/helper.sh`, and a
-   recorded trace for `tests/replay.sh` when the agent can be captured.
-   Case 21f covers the new file by itself.
+1. A row in `lib/agents/registry` (see "The registry" below).
+2. `lib/agents/<name>.sh`: `agent_read`, `agent_event`, and the optional
+   declarations of the contract.
+3. `lib/agents/<name>.install.sh`: `LABEL`, `DECIDING`, `DECIDING_NEEDED`
+   and, when needed, `install_check`, `install_question`, `install_note`,
+   `install_declined`, `uninstall_note`.
+4. The wiring: `hooks/<name>-hooks.json` (shapes `events`,
+   `events-inplace`, `key`), `hooks/<name>-hooks.yaml` (`yaml`) or
+   `hooks/<name>/<file>` (`file`); every command calls
+   `omarchy-agent-alert --agent <name> <state>`. Retired forms go under the
+   name in `hooks/retired-commands.json`; a yaml wiring's current block as
+   the agent's own writers lay it out goes, verbatim, under the name in its
+   `current-layouts`.
+5. `docs/agents/<name>.md`: the row, the events and the rules.
+6. Tests: `tests/adapters.sh` checks every row by itself; payloads under
+   `tests/fixtures/<name>/`; `tests/<name>.sh` for the agent's own rules,
+   which `tests/run-headless.sh` runs when it exists. Case 21f covers the
+   new files by themselves.
 
-### Codex
+### The registry
 
-`lib/agents/codex.sh`, wired by `hooks/codex-hooks.json` (nine events; the
-table is in [install.md](install.md), "3b. Codex hooks"). The rules come from
-a capture of Codex 0.175.0 (`tests/fixtures/codex/`) and from its source at
-that tag; the adapter's header states every one.
+`lib/agents/registry` lists the agents, one row each, eight columns
+separated by spaces. `#` starts a comment and `-` is an empty cell. It is
+read as text, never sourced. The installer and the tests read it through
+`lib/registry.sh`, which checks every cell: a row whose cells do not all
+match is ignored and named by its line, and so is a later row with a name
+or a process name an earlier row already has (`tests/adapters.sh` fails on
+any such row in the shipped file). The helper reads it on every call in one
+pass of `read` and checks, as `lib/registry.sh` does, the columns it uses:
+eight columns, the name (a path, a record key and the log are built from
+it) and the process names, each against its pattern and against the rows
+before it. Shape, detect, home, env, file and flags it does not check.
 
-- **Who works is in `bg`.** A Codex payload names one thread, and no `Stop`
-  lists what still runs. So the record's `bg` holds who is at work: `""`
-  while the main thread's turn is on, and the id of every running subagent.
-  Each event adds or removes its own thread (the `bg-expr`), and the core
-  writes `done` as `running` while the list names anyone: the dot turns
-  green when the last of them has stopped, whichever that is.
-- **Prompts.** `PermissionRequest` opens an approval prompt for its thread,
-  stored with the call's fingerprint: `sha1(tool_name, tool_input)` without
-  the `description` Codex adds to `tool_input` in that event only. It closes
-  with the thread's `PostToolUse` of that fingerprint, with the thread's
-  next `PreToolUse` 2 s or more after it (a decline that lets the turn go on
-  fires no hook; a younger prompt is a sibling's of the same batch), with
-  your next prompt, and with the end of the thread's turn. The main thread's
-  `request_user_input` is a question: yellow from its `PreToolUse` until
-  the main thread's next event.
-- **Interrupt.** Esc fires `Interrupt` for the main thread only and stops no
-  subagent. The main thread's prompts close; the dot is green once no
-  subagent is listed.
-- **Limits.** Outside plan mode Codex refuses `request_user_input` after its
-  `PreToolUse`, and no payload says which mode is on: the dot is yellow
-  until the thread's next event. Codex reports no failed turn, so a Codex
-  session never shows red. A subagent that fails, is interrupted or is
-  closed fires no `SubagentStop`: it stays listed, and the dot white, until
-  your next prompt, which starts the list afresh; a subagent still at work
-  then is listed again by its next tool event.
-- **Codex's review, and why the wiring is frozen.** Codex runs a hook only
-  after you have confirmed it in Codex's own review, and remembers the
-  review as a hash over the entry: event, matcher, command, timeout, async
-  flag, status message. The installer writes `hooks.json` and nothing else:
-  no trust record, no flag that skips the review. A change to one of the
-  nine entries would make every user review that hook again, so
-  `tests/codex.sh` holds their hashes, computed as Codex 0.175.0 computes
-  them, and fails when one moves.
+| Column | What | Pattern |
+|---|---|---|
+| name | the agent, `--agent <name>`, and the name of its files | `[a-z][a-z0-9]{0,15}` |
+| shape | how its hooks file is merged: `events` (a `hooks` object of event lists, Claude Code's), `events-inplace` (one group per event appended, others left in place, Codex's), `key` (one top-level `ai-dots` key), `yaml` (one verbatim block), `file` (a file of our own) | one of the five |
+| detect | programs on `PATH` that mean the agent is installed; `-`: always wired | comma list, items 1-64 characters, none starting with `-` |
+| comm | the agent's process names (`/proc/<pid>/comm`) | comma list of `[A-Za-z0-9._-]{1,15}` |
+| home | the folder of its hooks file | `~/` and `[A-Za-z0-9._/-]`, no `..` |
+| env | a variable that names the home instead, or `-` | `[A-Z_][A-Z0-9_]*` |
+| file | the hooks file under the home | relative, no `..`, not ending in `/` |
+| flags | `rm-empty`: the uninstaller removes a file left without hooks | `-` or `rm-empty` |
+
+The nearest ancestor of the hook whose comm a row names decides the agent: a
+record is written only when that is the agent of `--agent` (Claude Code
+under a version-named comm is told by its argv0, `AGENT_ARGV0`). A hook
+without such an ancestor writes nothing and logs `no <agent> process above
+the hook`; a clear needs none.
+
+Each agent's rules: [docs/agents/](agents/).
 
 ## Design rules that keep it from being annoying
 

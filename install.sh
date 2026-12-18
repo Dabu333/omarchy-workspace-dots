@@ -1,9 +1,9 @@
 #!/bin/bash
 # ai_dots — installer. Idempotent; safe to re-run.
-# Asks before it changes settings.json (--yes answers yes; "no" leaves the
-# file alone and installs the rest).
-# settings.json is backed up as <file>.bak.<epoch> next to the file it
-# resolves to, only when the merge changes it; the newest two are kept.
+# Asks before it changes an agent's hooks file (--yes answers yes; "no" leaves
+# the file alone and installs the rest). A hooks file is backed up as
+# <file>.ai-dots.bak.<epoch> next to the file it resolves to, only when the merge
+# changes it; the newest two are kept.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -17,7 +17,7 @@ for arg in "$@"; do
   -h|--help)
     cat <<USAGE
 Usage: install.sh [--yes]
-  --yes, -y   add the Claude Code hooks to $settings without asking
+  --yes, -y   add the hooks of every agent found without asking
 USAGE
     exit 0 ;;
   *) fail "unknown option: $arg (see install.sh --help)" ;;
@@ -25,10 +25,10 @@ USAGE
 done
 
 # --- 0. preflight -----------------------------------------------------------
-# Step 3 asks before it changes settings.json. With nobody to ask, stop here,
-# before anything is installed.
+# Step 3 asks before it changes an agent's hooks file. With nobody to ask,
+# stop here, before anything is installed.
 [ "$assume_yes" = 1 ] || [ -t 0 ] ||
-  fail "no terminal to ask on before changing $settings; run 'install.sh --yes' to add the Claude Code hooks without being asked"
+  fail "no terminal to ask on before changing the agents' hooks files; run 'install.sh --yes' to add the hooks without being asked"
 for c in omarchy hyprctl; do
   command -v "$c" >/dev/null 2>&1 || fail "missing '$c' — is this Omarchy?"
 done
@@ -62,16 +62,9 @@ plugin_dir="$plugin_root/build"
 helper="$plugin_root/bin/omarchy-agent-alert"
 [ -x "$helper" ] || fail "$helper is missing or not executable; run 'omarchy plugin update $plugin_id'"
 
-# The hook set relies on PermissionRequest / StopFailure / PostCompact, which
-# exist from Claude Code 2.1.241. An older Claude Code installs fine but would
-# never light yellow or red, so say so instead of failing.
-claude_min=2.1.241
-claude_ver=$(claude --version 2>/dev/null | grep -oE '^[0-9]+(\.[0-9]+)+' || true)
-if [ -z "$claude_ver" ]; then
-  warn "'claude' not found on PATH; hooks are installed anyway but need Claude Code >= $claude_min"
-elif [ "$(printf '%s\n' "$claude_min" "$claude_ver" | sort -V | head -n1)" != "$claude_min" ]; then
-  warn "Claude Code $claude_ver is older than $claude_min: PermissionRequest/StopFailure/PostCompact hooks will not fire (no yellow/red dots) until you update it"
-fi
+# Each detected agent's own check (lib/agents/<agent>.install.sh:
+# install_check, e.g. Claude Code's version), before anything is installed.
+check_agents
 
 # --- 1. leftovers of older installs ------------------------------------------
 # Up to v1.4.0 the helper, the builder and the sounds were root-owned copies in
@@ -93,7 +86,7 @@ plugin_enabled() { # plugin_enabled <id>
   omarchy plugin list --json | jq -e --arg id "$1" 'any(.[]; .id == $id and .enabled == true)' >/dev/null 2>&1
 }
 old_plugin_dir="$plugins/$old_plugin_id"
-if [ -f "$old_plugin_dir/.dots-sync" ]; then
+if [ -n "$old_plugin_id" ] && [ -f "$old_plugin_dir/.dots-sync" ]; then
   # An older install: swap its clone for this plugin at the same
   # place in the bar. Disabling a clone puts the stock widget back where the
   # clone was, and enabling this plugin (also a clone of it) takes that place.
@@ -112,124 +105,15 @@ for event in post-update post-boot; do
   install -D -m 755 "$here/hooks/omarchy-workspace-dots.hook" "$omarchy_hooks/$event.d/omarchy-workspace-dots.hook"
 done
 
-# --- 3. Claude Code hooks ---------------------------------------------------
-# settings.json is the user's: work out what the merge would write, and when
-# that differs from what is there, say what is added and ask first.
-say "Checking the Claude Code hooks in $settings"
-legacy_backups
+# --- 3. the agents' hooks ---------------------------------------------------
+# One pass per row of lib/agents/registry (lib/install-common.sh:
+# install_agent): an agent whose detect names no program on PATH is skipped;
+# a hooks file is the user's, so what the merge would add is said and asked
+# first, and a file this installer cannot read is left exactly as it is.
 # settings.json may be a symlink (e.g. into an encrypted drive shared between
-# machines): write to the file it points at, so the link survives.
-target=$(readlink -f "$settings" 2>/dev/null) || target=$settings
-# Take every hook of ours (lib/install-common.sh: owned_commands) out of every
-# event, then append the current set. An upgrade therefore never keeps a stale
-# event wiring; hooks that are not ours are left untouched.
-merge_hooks() { # merge_hooks < settings  > settings with our hooks
-  jq --slurpfile ours "$here/hooks/claude-hooks.json" --argjson owned "$(owned_commands claude)" "$hooks_jq"'
-  if hooks_file_ok | not then error("not a hooks file") else . end
-  | .hooks = reduce ($ours[0] | to_entries[]) as $e ((.hooks // {}) | strip_events([]);
-      .[$e.key] = ((.[$e.key] // []) + $e.value))'
-}
-# Say what would be added and ask; Enter means no. --yes answers for the user.
-confirm_hooks() {
-  local answer
-  cat <<ASK
-
-Dots and sounds need $(jq '[.[][].hooks[]] | length' "$here/hooks/claude-hooks.json") hooks in $settings, one for each of these Claude Code events:
-  $(jq -r 'keys_unsorted | join(", ")' "$here/hooks/claude-hooks.json")
-Each one runs $helper, which sets the dot of that session's workspace.
-Your other settings and hooks stay as they are.
-ASK
-  if [ -f "$target" ]; then echo "A backup is written first: $target.bak.$ts"; fi
-  if [ "$assume_yes" = 1 ]; then echo "Adding the hooks (--yes)."; return 0; fi
-  read -r -p "Add the hooks? [y/N] " answer || answer=
-  case $answer in y|Y|yes|Yes|YES) return 0 ;; *) return 1 ;; esac
-}
-# The file as it is now with our hooks merged in, into $merged.
-merge_now() {
-  if [ -f "$target" ]; then merged=$(merge_hooks <"$target"); else merged=$(merge_hooks <<<'{}'); fi ||
-    fail "could not merge hooks; settings.json untouched"
-  jq -e . <<<"$merged" >/dev/null || fail "generated settings.json is not valid JSON; settings.json untouched"
-}
-merge_now
-hooks_added=1
-if [ -f "$target" ] && [ "$(jq -cS . <<<"$merged")" = "$(jq -cS . "$target")" ]; then
-  # Nothing to add: keep the file as it is (formatting included).
-  chmod 600 "$target"
-  say "$settings already holds the hooks; left as it is"
-elif confirm_hooks; then
-  # Claude Code or the user may have written the file while the question
-  # waited: merge into what is there now, not into what was read before.
-  merge_now
-  # Build the new file next to the target so the final mv is an atomic rename.
-  mkdir -p "$(dirname "$settings")"
-  if [ -f "$target" ]; then backup_settings "$target"; say "backup: $target.bak.$ts"; fi
-  tmp=$(mktemp "$(dirname "$target")/.settings.json.XXXXXX")
-  printf '%s\n' "$merged" >"$tmp"
-  chmod 600 "$tmp"   # the file holds hook commands: keep it private, as Claude Code does
-  mv -f "$tmp" "$target"
-  say "Added the hooks to $settings"
-else
-  hooks_added=0
-  say "Left $settings as it is"
-fi
-
-# --- 3b. Codex hooks ----------------------------------------------------------
-# Only when Codex is installed. hooks.json is the user's: one group of ours is
-# appended to the end of each event's list, and only where that exact group is
-# not there yet. Codex remembers its review of a hook by the hook's place in
-# the list, so nothing that is not ours is moved or rewritten, and a file this
-# cannot read as a hooks file is left exactly as it is. Codex runs a hook only
-# after the user has confirmed it in Codex's own review; nothing here touches
-# that.
-codex_state=absent
-merge_codex() { # merge_codex < hooks.json  > hooks.json with our entries
-  jq --slurpfile ours "$here/hooks/codex-hooks.json" --argjson owned "$(owned_commands codex)" "$hooks_jq"'
-  if hooks_file_ok | not then error("not a hooks file") else . end
-  | .hooks = (reduce ($ours[0] | to_entries[]) as $e (
-      (.hooks // {}) | strip_events($ours[0] | keys);
-      .[$e.key] = ((.[$e.key] // []) | if any(.[]; . == $e.value[0]) then . else strip + $e.value end)))'
-}
-if command -v codex >/dev/null 2>&1; then
-  say "Checking the Codex hooks in $codex_hooks"
-  codex_target=$(readlink -f "$codex_hooks" 2>/dev/null) || codex_target=$codex_hooks
-  merge_codex_now() {
-    if [ -f "$codex_target" ]; then codex_merged=$(merge_codex <"$codex_target" 2>/dev/null); else codex_merged=$(merge_codex <<<'{}'); fi
-  }
-  if ! merge_codex_now; then
-    codex_state=unreadable
-    warn "$codex_hooks is not a hooks file this installer can read; left exactly as it is, no Codex hooks added"
-  elif [ -f "$codex_target" ] && [ "$(jq -cS . <<<"$codex_merged")" = "$(jq -cS . "$codex_target")" ]; then
-    codex_state=added
-    say "$codex_hooks already holds the hooks; left as it is"
-  else
-    cat <<ASK
-
-Dots for Codex sessions need $(jq '[.[][].hooks[]] | length' "$here/hooks/codex-hooks.json") hooks in $codex_hooks, one for each of these Codex events:
-  $(jq -r 'keys_unsorted | join(", ")' "$here/hooks/codex-hooks.json")
-Each one runs $helper. Your other hooks stay as they are, in their places.
-ASK
-    if [ -f "$codex_target" ]; then echo "A backup is written first: $codex_target.bak.$ts"; fi
-    if [ "$assume_yes" = 1 ]; then echo "Adding the hooks (--yes)."; answer=y; else read -r -p "Add the hooks? [y/N] " answer || answer=; fi
-    case $answer in
-    y|Y|yes|Yes|YES)
-      # Merge into the file as it is now, not as it was before the question.
-      if merge_codex_now; then
-        mkdir -p "$(dirname "$codex_target")"
-        if [ -f "$codex_target" ]; then backup_settings "$codex_target"; say "backup: $codex_target.bak.$ts"; fi
-        tmp=$(mktemp "$(dirname "$codex_target")/.hooks.json.XXXXXX")
-        printf '%s\n' "$codex_merged" >"$tmp"
-        chmod 600 "$tmp"
-        mv -f "$tmp" "$codex_target"
-        codex_state=added
-        say "Added the hooks to $codex_hooks"
-      else
-        codex_state=unreadable
-        warn "$codex_hooks changed into something this installer cannot read; left exactly as it is"
-      fi ;;
-    *) codex_state=declined; say "Left $codex_hooks as it is" ;;
-    esac
-  fi
-fi
+# machines): the file it points at is written, so the link survives.
+for a in "${AGENTS[@]}"; do install_agent "$a"; done
+[ ${#REG_BAD[@]} = 0 ] || warn "lib/agents/registry: line(s) ${REG_BAD[*]} are not valid rows; ignored"
 
 # --- 4. state -----------------------------------------------------------------
 # The state file and the .agent-alerts.* files next to it belong to the
@@ -261,15 +145,21 @@ case $sync_rc in
 *) fail "could not build the workspace widget (omarchy-workspace-dots-sync exit $sync_rc)" ;;
 esac
 
-if [ "$hooks_added" = 1 ]; then hooks_line=$settings; else hooks_line="not added to $settings (see below)"; fi
+hooks_lines=""
+for a in "${AGENTS[@]}"; do
+  case ${AGENT_STATE[$a]} in
+  added | present) hooks_lines+="  hooks  : ${AGENT_PATHS[$a]}"$'\n' ;;
+  declined) hooks_lines+="  hooks  : not added to ${AGENT_PATHS[$a]} (see below)"$'\n' ;;
+  unreadable) hooks_lines+="  hooks  : not added to ${AGENT_PATHS[$a]} (see above)"$'\n' ;;
+  esac
+done
 cat <<DONE
 
-Installed ai_dots v1.7.1.
+Installed ai_dots v1.8.0.
   plugin : $plugin_root  (id $plugin_id; helper, sounds and widget builder run from here)
   widget : $plugin_dir  (built from the stock widget + workspaces-dots.patch)
   sync   : $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook  (rebuild the widget after an Omarchy update)
-  hooks  : $hooks_line
-  state  : $state   (kept as it is)
+${hooks_lines}  state  : $state   (kept as it is)
 DONE
 
 if [ ${#old_root[@]} -gt 0 ]; then
@@ -277,35 +167,12 @@ if [ ${#old_root[@]} -gt 0 ]; then
   sudo rm -rf ${old_root[*]}"
 fi
 
-if [ "$codex_state" = added ]; then
-  cat <<CODEX
-
-Codex runs a hook only once you have confirmed it: at its next start Codex
-asks you to review the new hooks (later: /hooks inside Codex). They are the
-nine entries titled "ai_dots: update the workspace dot". Until then Codex
-sessions show no dot.
-CODEX
-fi
-
-if [ "$hooks_added" = 0 ]; then
-  cat <<NOHOOKS
-
-Dots and sounds need these hooks, and you chose not to add them. To add them
-later, put this under "hooks" in $settings, or re-run install.sh and answer y:
-
-$(cat "$here/hooks/claude-hooks.json")
-NOHOOKS
-  exit 0
-fi
-
-cat <<DONE
-
-Claude Code sessions that were already running pick the hooks up via the
-settings watcher; if unsure, run /hooks inside them or restart them.
-
-Test: in a Claude session on workspace N, ask something trivial. Pill N gets a
-white pulsing dot top-left at once and a green one when the turn ends; the
-green dot goes away once you have been on workspace N and leave it. Ask for
-something that needs permission: the dot turns yellow, and white again the
-moment you approve. Dots follow a window you move to another workspace.
-DONE
+# Per agent: what to do next once this run has added its hooks (hooks that
+# were already there need no next step), or how to add them later.
+for a in "${AGENTS[@]}"; do
+  load_agent "$a"
+  case ${AGENT_STATE[$a]} in
+  added) if declare -F install_note >/dev/null; then install_note; fi ;;
+  declined) if declare -F install_declined >/dev/null; then install_declined; fi ;;
+  esac
+done
