@@ -33,7 +33,7 @@ done
 # Disabling a clone of the stock widget puts the stock widget back in its place.
 say "Restoring the built-in omarchy.workspaces widget"
 omarchy plugin disable "$plugin_id" 2>/dev/null || true
-if [ -f "$plugins/$old_plugin_id/.dots-sync" ]; then
+if [ -n "$old_plugin_id" ] && [ -f "$plugins/$old_plugin_id/.dots-sync" ]; then
   omarchy plugin disable "$old_plugin_id" 2>/dev/null || true
   rm -rf -- "${plugins:?}/$old_plugin_id"
 fi

@@ -874,4 +874,85 @@ done
 printf '%s\n' 'zz events - zz ~/.a/b - c/.d -' >"$T/reg1"
 [ "$(bash -c '. "$1/lib/registry.sh"; registry_rows "$2"; echo "${AGENTS[@]}"' _ "$PLUGIN" "$T/reg1")" = zz ] || fail "registry row ~/.a/b c/.d refused"
 ok "registry: a row off any column's pattern (a home or file cell with an empty or \".\" path segment too), or a second name or process, is a bad row named by its line"
+# === the security read ===============================================================
+# Cases for the findings of a security read of the installer. Each sets up
+# what it needs: the cases above leave Claude Code's hooks in settings.json
+# and no scratch agent on PATH.
+ztool() { printf '#!/bin/sh\n' >"$T/fake/${1}tool"; chmod +x "$T/fake/${1}tool"; }
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install before the security cases failed"
+# --- L5: $USER names no folder that is removed ------------------------------------
+# The old plugin's id is "<user>.workspaces", and its folder is removed with
+# rm -rf. A $USER that is no plain name (here it leads out of the plugins
+# folder, to $HOME/victim.workspaces) skips that step in both scripts.
+VICTIM="$HOME/victim.workspaces"
+mkdir -p "$VICTIM"; echo 'abc dots' >"$VICTIM/.dots-sync"; echo mine >"$VICTIM/keep"
+[ "$(readlink -f "$HOME/.config/omarchy/plugins/../../../victim.workspaces")" = "$VICTIM" ] || fail "USER: the test's path does not lead to $VICTIM"
+for s in "install.sh --yes" uninstall.sh; do
+  : >"$LOG"
+  # shellcheck disable=SC2086 # the script and its option
+  USER='../../../victim' "$PLUGIN"/$s >"$T/user.out" 2>&1 || fail "USER=../../../victim: $s failed: $(cat "$T/user.out")"
+  [ "$(cat "$VICTIM/keep" 2>/dev/null)" = mine ] || fail "USER=../../../victim: $s removed $VICTIM, a folder outside the plugins folder"
+  ! grep -q 'victim' "$LOG" || fail "USER=../../../victim: $s handed the name to omarchy: $(grep victim "$LOG")"
+done
+rm -rf "$VICTIM"
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install after the USER cases failed"
+ok "a \$USER that is no plain name (../../../victim): the old-plugin step is skipped by both scripts, nothing outside the plugins folder removed"
+# --- M1: the yaml plan appends only to a document it can read as plain -----------
+# Our block is appended in column 0, so the plan must know that this makes a
+# new top-level key and not a second hooks key: the agent's loader keeps the
+# last of two, and the user's own hooks would stop running. Refused, the
+# file byte for byte, on a hooks key the old test on the text did not see
+# (after a byte order mark, as "? hooks", under a tag or an anchor, brought
+# in by a merge key, behind a line break that is no newline, with an escape
+# in its quotes), and on a document the append would break (indented or in
+# braces as a whole, a list, a "..." or a second "---" line, a key without
+# its space).
+ztool zyaml
+F=$HOME/.zyaml/config.yaml; mkdir -p "$(dirname "$F")"
+BLOCK=$(cat "$PLUGIN/hooks/zyaml-hooks.yaml"; echo .); BLOCK=${BLOCK%.}
+for c in '\xef\xbb\xbfhooks:\n  pre_tool_call:\n    - command: guard\n' '? hooks\n: {pre_tool_call: []}\n' '!!str hooks:\n  x: 1\n' \
+  '&k hooks:\n  x: 1\n' 'base: &b\n  hooks:\n    x: 1\n<<: *b\n' 'model: x\xe2\x80\xa8hooks:\n  x: 1\n' 'model: x\xc2\x85hooks:\n  x: 1\n' \
+  '"ho\\x6fks":\n  x: 1\n' '  model: x\n  other: 1\n' '{model: x}\n' '- a\n' 'model: x\n...\n' 'model: x\n---\nother: 1\n' 'model:x\n' \
+  '--- {model: x}\n' '%YAML 1.1\n---\nmodel: x\n'; do
+  printf '%b' "$c" >"$F"
+  keep "zyaml '$c', install" "$F" "$PLUGIN/install.sh" --yes
+  grep -q "$F .*left exactly as it is, no zyaml hooks added" "$T/keep.out" || fail "zyaml '$c', install: not refused with a reason: $(cat "$T/keep.out")"
+  ! grep -q "Added the hooks to $F\|$F already holds" "$T/keep.out" || fail "zyaml '$c': reported as added"
+  "$PLUGIN/uninstall.sh" >"$T/keep.out" 2>&1 || fail "zyaml '$c': uninstall failed: $(cat "$T/keep.out")"
+  cmp -s "$F" "$T/keep.before" || fail "zyaml '$c', uninstall: the file changed: $(od -c "$F" | head -3)"
+  "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "zyaml '$c': re-install of the others failed"
+done
+# Accepted, the block appended and the user's bytes kept: comments and blank
+# lines, "---" as the first line, a last line without its newline, quoted
+# keys, a block scalar that holds the word, a value in brackets over lines.
+for c in 'model: x\n' '# c\n\nmodel: x\n  # in\n\nother:\n  - a\n# end\n' '---\nmodel: x\n' '# c\n--- # d\nmodel: x\n' \
+  '"model": x\n\x27other\x27 : 1\n' 'notes: |\n  hooks: no\n\n  text\nlist: [a,\n  b]\n_v-1: 2\n'; do
+  yaml_to install "$c" "$c$BLOCK"
+  yaml_to uninstall "$c$BLOCK" "$c"
+done
+yaml_to install 'model: x' "model: x\n$BLOCK"
+rm -f "$F" "$F".*bak.* "$T/fake/zyamltool"
+ok "zyaml: a hooks key in a form the text test missed, and a document the append would break, are refused byte for byte on both scripts; plain documents (comments, ---, quoted keys, block scalars, no last newline) get the block"
+# --- L1: a hooks key of the user's is named, and no second one is suggested -------
+# The refusal says the file has a hooks key of its own and prints our event
+# entries without their "hooks:" line: pasted as a second hooks key they
+# would switch the user's own hooks off. Any other refusal prints the block whole.
+ztool zyaml
+F=$HOME/.zyaml/config.yaml; mkdir -p "$(dirname "$F")"
+for c in 'model: x\nhooks:\n  on_tool_call:\n    - command: mine\n' 'model: x\n"hooks" : []\n'; do
+  printf '%b' "$c" >"$F"
+  keep "zyaml '$c', install" "$F" "$PLUGIN/install.sh" --yes
+  grep -q "$F has a hooks: key of its own" "$T/keep.out" || fail "zyaml '$c': the refusal does not name the user's hooks key: $(cat "$T/keep.out")"
+  ! grep -q "is not a hooks file this installer can read" "$T/keep.out" || fail "zyaml '$c': still called a file the installer cannot read"
+  sed -n '/^To add them by hand/,$p' "$T/keep.out" >"$T/advice"
+  grep -q 'never a second hooks: key' "$T/advice" || fail "zyaml '$c': the advice does not warn of a second hooks key: $(cat "$T/advice")"
+  ! grep -qx 'hooks:' "$T/advice" || fail "zyaml '$c': the block to paste still starts with its own hooks: line"
+  [ "$(tail -n +2 "$PLUGIN/hooks/zyaml-hooks.yaml" | grep -Fxc -f - "$T/advice")" = "$(tail -n +2 "$PLUGIN/hooks/zyaml-hooks.yaml" | wc -l)" ] ||
+    fail "zyaml '$c': the event entries are not printed: $(cat "$T/advice")"
+done
+printf '{model: x}\n' >"$F"
+keep "zyaml, another refusal" "$F" "$PLUGIN/install.sh" --yes
+sed -n '/^To add them by hand/,$p' "$T/keep.out" | grep -qx 'hooks:' || fail "zyaml, a refusal without a hooks key of the user's: the block is not printed whole"
+rm -f "$F" "$T/fake/zyamltool"
+ok "zyaml, a hooks key of the user's: named as the reason; the event entries printed without a second hooks: line, with the warning; any other refusal prints the whole block"
 echo PASS

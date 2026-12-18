@@ -526,8 +526,9 @@ sound_on() { [ "$IN_HERDR" != 1 ] && [ "${AGENT_ALERT_SOUND:-}" != off ]; }
 # Play sound $1 (done | request), detached, so the hook returns at once.
 # A fallback list of players, each with a 15 s limit; the first that plays
 # the file wins.
-# Test seams: AGENT_ALERT_SOUND_DIR holds the sounds, AGENT_ALERT_PLAYER
-# names one program to play them instead.
+# The players are this list and nothing else: no variable names a program
+# to run (the tests put a stub paplay first on PATH). Test seam:
+# AGENT_ALERT_SOUND_DIR holds the sounds.
 SOUND_DIR="${AGENT_ALERT_SOUND_DIR:-$ROOT/assets/sounds}"
 # shellcheck disable=SC2016 # $1 is the file, expanded by the player's bash
 PLAYERS='timeout 15 paplay "$1" ||
@@ -536,12 +537,11 @@ PLAYERS='timeout 15 paplay "$1" ||
   timeout 15 mpg123 -q "$1" ||
   timeout 15 mpv --no-video --really-quiet "$1"'
 chime() {
-  local file="$SOUND_DIR/$1.mp3" play=(bash -c "$PLAYERS" _)
+  local file="$SOUND_DIR/$1.mp3"
   [ -f "$file" ] || return 0
-  [ -z "${AGENT_ALERT_PLAYER:-}" ] || play=("$AGENT_ALERT_PLAYER")
   # The player must not inherit fd 9: it would hold the lock for as long as
   # the sound plays and keep every other session from writing.
-  setsid -f "${play[@]}" "$file" </dev/null >/dev/null 2>&1 9>&-
+  setsid -f bash -c "$PLAYERS" _ "$file" </dev/null >/dev/null 2>&1 9>&-
 }
 
 # The part of a record an event decides, as a jq expression over the stored
