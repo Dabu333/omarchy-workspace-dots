@@ -6,11 +6,12 @@ plugins="$HOME/.config/omarchy/plugins"
 # Older installs cloned the stock widget into this plugin instead.
 # shellcheck disable=SC2034
 old_plugin_id="${USER:-$(id -un)}.workspaces"
-settings="$HOME/.claude/settings.json"
-# Codex reads its hooks from hooks.json in its home. One home per run: the
-# one this shell names, else the default.
-# shellcheck disable=SC2034
-codex_hooks="${CODEX_HOME:-$HOME/.codex}/hooks.json"
+# The agents: the rows of lib/agents/registry, read and checked by
+# lib/registry.sh ($here: the plugin folder, set by the script that sources
+# this). A row that fails its patterns is named and left out.
+# shellcheck source=registry.sh disable=SC2154 # here
+. "$here/lib/registry.sh"
+registry_rows "$here/lib/agents/registry"
 
 # Which hooks are ours: exactly the commands this plugin writes for an agent
 # (hooks/<agent>-hooks.json) or wrote in an older release
@@ -74,12 +75,319 @@ backup_settings() { # backup_settings <target>
   for f in "$1".bak.[0-9]*; do if [[ $f =~ \.bak\.[0-9]+$ && $f != "$1.bak.$ts" ]]; then printf '%s\n' "$f"; fi; done |
     sort -V | head -n -1 | while IFS= read -r f; do rm -f -- "$f"; done
 }
-# Before v1.4 the backup was a plain copy beside the link, outside the
-# encrypted drive. Name such copies; they are the user's to delete.
+# Before v1.4 the backup of settings.json was a plain copy beside the link,
+# outside the encrypted drive. Name such copies beside a linked AGENT_PATH;
+# they are the user's to delete.
 legacy_backups() {
   local old
-  [ "$(readlink -f "$settings")" != "$settings" ] || return 0
-  old=$(ls -1d "$settings".bak.* 2>/dev/null) || return 0
-  warn "older backups of your linked settings.json lie unencrypted in $(dirname "$settings"); delete them if you do not need them:
+  [ "$(readlink -f "$AGENT_PATH")" != "$AGENT_PATH" ] || return 0
+  old=$(ls -1d "$AGENT_PATH".bak.* 2>/dev/null) || return 0
+  warn "older backups of your linked $(basename "$AGENT_PATH") lie unencrypted in $(dirname "$AGENT_PATH"); delete them if you do not need them:
 $old"
+}
+
+# --- the agents' wiring ---------------------------------------------------------
+# One flow for every row of the registry: install_agent and uninstall_agent.
+# What differs by agent is data: the row, the wiring (a constant file of
+# this plugin, never templated) and lib/agents/<agent>.install.sh. What
+# differs by shape is a plan: a function from the file as it is (stdin) to
+# the file as it should be (stdout), whose failure means "refuse, leave the
+# file exactly as it is".
+
+# AGENT_STATE[<agent>]: what install_agent did. absent: not detected, or
+# skipped by its install_check; added: the file holds the hooks (now or
+# already); declined: the user said no; unreadable: refused, file untouched.
+declare -A AGENT_STATE=() AGENT_PATHS=()
+# The plans go into a folder of this run's own, gone at exit.
+plan_dir=$(mktemp -d "${TMPDIR:-/tmp}/ai-dots-plan.XXXXXX")
+trap 'rm -rf -- "$plan_dir"' EXIT
+
+# load_agent <agent>: the agent's install file (LABEL, DECIDING,
+# DECIDING_NEEDED and the optional install_check, install_question,
+# install_note, install_declined), AGENT_PATH / AGENT_TARGET and WIRING.
+# Every name it may set is reset first: nothing carries over between agents.
+load_agent() {
+  unset -f install_check install_question install_note install_declined
+  LABEL=$1
+  DECIDING=()
+  DECIDING_NEEDED=()
+  # shellcheck source=/dev/null # lib/agents/*.install.sh, shellchecked on their own
+  [ ! -f "$here/lib/agents/$1.install.sh" ] || . "$here/lib/agents/$1.install.sh"
+  agent_target "$1"
+  AGENT_PATHS[$1]=$AGENT_PATH
+  case ${REG_SHAPE[$1]} in
+  yaml) WIRING=$here/hooks/$1-hooks.yaml ;;
+  file) WIRING=$here/hooks/$1/${REG_FILE[$1]} ;;
+  *) WIRING=$here/hooks/$1-hooks.json ;;
+  esac
+}
+
+# agent_target <agent>: AGENT_PATH, the file that holds the agent's wiring as
+# the user knows it (the row's file in the row's home, or in the folder the
+# row's env variable names when that is set), and AGENT_TARGET, the file it
+# resolves to: a symlink is written through and stays a link.
+agent_target() {
+  local home=${REG_HOME[$1]} var=${REG_ENV[$1]}
+  home=$HOME/${home#\~/}
+  [ "$var" = - ] || [ -z "${!var:-}" ] || home=${!var}
+  AGENT_PATH=$home/${REG_FILE[$1]}
+  AGENT_TARGET=$(readlink -f "$AGENT_PATH" 2>/dev/null) || AGENT_TARGET=$AGENT_PATH
+}
+
+# detected <agent>: whether one of the row's detect programs is on PATH (or
+# the row has none: then the agent is always wired).
+detected() {
+  local d IFS=,
+  [ "${REG_DETECT[$1]}" != - ] || return 0
+  for d in ${REG_DETECT[$1]}; do
+    command -v -- "$d" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
+# The forms of the agent's wiring an older release wrote, as a JSON array:
+# whole values for the key shape, whole blocks for yaml, sha256 sums for file.
+retired() { jq -c --arg a "$1" '.[$a] // []' "$here/hooks/retired-commands.json"; }
+
+# Shape events (Claude Code): take every hook of ours (owned_commands) out of
+# every event, then append the current set. An upgrade therefore never keeps
+# a stale event wiring; hooks that are not ours are left untouched.
+merge_hooks() { # merge_hooks <agent> < settings  > settings with our hooks
+  jq --slurpfile ours "$here/hooks/$1-hooks.json" --argjson owned "$(owned_commands "$1")" "$hooks_jq"'
+  if hooks_file_ok | not then error("not a hooks file") else . end
+  | .hooks = reduce ($ours[0] | to_entries[]) as $e ((.hooks // {}) | strip_events([]);
+      .[$e.key] = ((.[$e.key] // []) + $e.value))'
+}
+# Shape events-inplace (Codex): one group of ours is appended to the end of
+# each event's list, and only where that exact group is not there yet. Codex
+# remembers its review of a hook by the hook's place in the list, so nothing
+# that is not ours is moved or rewritten.
+merge_inplace() { # merge_inplace <agent> < hooks.json  > hooks.json with our entries
+  jq --slurpfile ours "$here/hooks/$1-hooks.json" --argjson owned "$(owned_commands "$1")" "$hooks_jq"'
+  if hooks_file_ok | not then error("not a hooks file") else . end
+  | .hooks = (reduce ($ours[0] | to_entries[]) as $e (
+      (.hooks // {}) | strip_events($ours[0] | keys);
+      .[$e.key] = ((.[$e.key] // []) | if any(.[]; . == $e.value[0]) then . else strip + $e.value end)))'
+}
+# Both events shapes, uninstalled: exactly our hooks go, everything else
+# keeps its place.
+strip_ours() { # strip_ours <agent> < file  > file without our hooks
+  jq --argjson owned "$(owned_commands "$1")" "$hooks_jq"'
+    if hooks_file_ok | not then error("not a hooks file") else . end
+    | if .hooks then (.hooks | strip_events([])) as $h
+        | if $h == .hooks then . elif $h == {} then del(.hooks) else .hooks = $h end else . end'
+}
+plan_events() { if [ "$1" = install ]; then merge_hooks "$2"; else strip_ours "$2"; fi; }
+plan_events_inplace() { if [ "$1" = install ]; then merge_inplace "$2"; else strip_ours "$2"; fi; }
+
+# Shape key: our wiring is the value of one top-level key, "ai-dots". A value
+# is ours when it equals the current or a retired wiring after `norm` on both
+# sides: the agent's own hooks UI rewrites the file (drops "enabled", sets an
+# event it does not list to null, reorders keys). Install: add the key, or
+# replace a retired value; a current one stays as it is. Uninstall: delete
+# the key. A value under the key that is not ours, or a file that is no JSON
+# object, is refused.
+plan_key() { # plan_key install|uninstall <agent>
+  jq --slurpfile now "$WIRING" --argjson old "$(retired "$2")" --arg op "$1" '
+    def norm: walk(if type == "object" then del(.enabled) else . end)
+      | if type == "object" then with_entries(select(.value != null)) else . end;
+    if type != "object" then error("not a JSON object") else . end
+    | if has("ai-dots") | not then (if $op == "install" then .["ai-dots"] = $now[0] else . end)
+      else (.["ai-dots"] | norm) as $v
+        | if $v == ($now[0] | norm) then (if $op == "install" then . else del(.["ai-dots"]) end)
+          elif any($old[]; norm == $v) then (if $op == "install" then .["ai-dots"] = $now[0] else del(.["ai-dots"]) end)
+          else error("ai-dots is not ours") end
+      end'
+}
+
+# Shape yaml: our wiring is a block of whole lines, found verbatim. Install:
+# a current block stays, a retired one goes, then the block is appended; a
+# file with a top-level hooks key of its own is refused (no YAML is parsed or
+# merged: the user pastes the block). Uninstall: every current or retired
+# block goes. The file passes through jq as text only when that is lossless
+# (valid UTF-8, no NUL): anything else is refused.
+plan_yaml() { # plan_yaml install|uninstall <agent>
+  local in=$plan_dir/yaml.in
+  cat >"$in"
+  # shellcheck disable=SC2094 # both only read it
+  jq -jRs . <"$in" | cmp -s - "$in" || return 1
+  jq -jRs --rawfile now "$WIRING" --argjson old "$(retired "$2")" --arg op "$1" '
+    def without($b): ("\n" + .) | split("\n" + $b) | join("\n") | .[1:];
+    if $op == "uninstall" then reduce ([$now] + $old)[] as $b (.; without($b))
+    elif ("\n" + .) | contains("\n" + $now) then .
+    else reduce $old[] as $b (.; without($b))
+      | if test("(^|\n)[\"\u0027]?hooks[\"\u0027]?[ \t]*:") then error("a hooks key of its own") else . end
+      | (if . == "" or endswith("\n") then . else . + "\n" end) + $now
+    end' <"$in"
+}
+
+# Shape file: our wiring is a file of its own. Ours is a file whose sha256 is
+# the current wiring's or a retired one's; anything else under that name is
+# refused. Install writes the current file; uninstall plans nothing, which
+# means "remove it". It needs no backup: only our own file is replaced.
+plan_file() { # plan_file install|uninstall <agent> present|absent
+  local sum now
+  if [ "$3" = present ]; then
+    read -r sum _ < <(sha256sum)
+    read -r now _ < <(sha256sum <"$WIRING")
+    [ "$sum" = "$now" ] || jq -e --arg s "$sum" 'index($s) != null' <<<"$(retired "$2")" >/dev/null || return 1
+  elif [ "$1" = uninstall ]; then
+    return 1
+  fi
+  [ "$1" = uninstall ] || cat -- "$WIRING"
+}
+
+# plan_now install|uninstall <agent> <out>: the file the shape's plan makes
+# of AGENT_TARGET as it is now, into <out>; a missing file is planned as an
+# empty one ({} for the JSON shapes). Non-zero: refuse.
+plan_now() {
+  local shape=${REG_SHAPE[$2]}
+  shape=plan_${shape//-/_}
+  if [ -f "$AGENT_TARGET" ]; then
+    "$shape" "$1" "$2" present 2>/dev/null <"$AGENT_TARGET" >"$3"
+  else
+    case ${REG_SHAPE[$2]} in
+    yaml | file) "$shape" "$1" "$2" absent 2>/dev/null </dev/null >"$3" ;;
+    *) "$shape" "$1" "$2" absent 2>/dev/null <<<'{}' >"$3" ;;
+    esac
+  fi
+}
+# same_file <agent> <plan>: whether AGENT_TARGET already is what the plan
+# says: the same JSON for the JSON shapes (formatting kept), the same bytes
+# otherwise.
+same_file() {
+  [ -f "$AGENT_TARGET" ] || return 1
+  case ${REG_SHAPE[$1]} in
+  yaml | file) cmp -s -- "$2" "$AGENT_TARGET" ;;
+  *) [ "$(jq -cS . "$2")" = "$(jq -cS . "$AGENT_TARGET")" ] ;;
+  esac
+}
+# write_target <plan>: AGENT_TARGET becomes the plan, through a file mktemp
+# makes next to it (mode 600: the file holds commands), renamed over it.
+write_target() {
+  local tmp
+  tmp=$(mktemp "$(dirname "$AGENT_TARGET")/.$(basename "$AGENT_TARGET").XXXXXX")
+  cat -- "$1" >"$tmp"
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$AGENT_TARGET"
+}
+
+# refused <agent> [changed]: the plan failed. An agent the registry always
+# wires (detect -) ends the installer, as the hooks are its purpose; any
+# other is left out with a warning.
+refused() {
+  [ "${REG_DETECT[$1]}" != - ] || fail "could not merge hooks; $(basename "$AGENT_PATH") untouched"
+  AGENT_STATE[$1]=unreadable
+  if [ -n "${2:-}" ]; then
+    warn "$AGENT_PATH changed into something this installer cannot read; left exactly as it is"
+  else
+    warn "$AGENT_PATH is not a hooks file this installer can read; left exactly as it is, no $LABEL hooks added"
+  fi
+  [ "${REG_SHAPE[$1]}" != yaml ] || printf '\nTo add them by hand, put this block into %s:\n\n%s\n' "$AGENT_PATH" "$(cat "$WIRING")"
+}
+
+# The question before a change, when the agent's install file asks none of
+# its own. $helper: the helper in the plugin folder, set by install.sh.
+# shellcheck disable=SC2154
+ask_generic() { # ask_generic <agent>
+  case ${REG_SHAPE[$1]} in
+  yaml) printf '\nDots for %s sessions need this block at the end of %s:\n\n%s\nIt runs %s. The rest of the file stays as it is.\n' \
+    "$LABEL" "$AGENT_PATH" "$(cat "$WIRING")" "$helper" ;;
+  file) printf '\nDots for %s sessions need the file %s, a copy of %s.\nIt runs %s.\n' "$LABEL" "$AGENT_PATH" "$WIRING" "$helper" ;;
+  *)
+    cat <<ASK
+
+Dots for $LABEL sessions need $(jq '[.. | objects | select(has("command"))] | length' "$WIRING") hooks in $AGENT_PATH, one for each of these $LABEL events:
+  $(jq -r 'keys_unsorted - ["enabled"] | join(", ")' "$WIRING")
+Each one runs $helper. Your other hooks stay as they are, in their places.
+ASK
+    ;;
+  esac
+}
+
+# install_agent <agent>: detect, then plan. A file that already holds the
+# hooks is left as it is (mode 600). Otherwise ask (--yes answers), plan
+# again on the file as it is then (the agent or the user may have written it
+# while the question waited), back it up (backup_settings ends the script on
+# failure), and replace it. $assume_yes: set by install.sh.
+# shellcheck disable=SC2154
+install_agent() {
+  local a=$1 plan=$plan_dir/plan answer
+  AGENT_STATE[$a]=absent
+  detected "$a" || return 0
+  load_agent "$a"
+  if declare -F install_check >/dev/null && ! install_check; then return 0; fi
+  say "Checking the $LABEL hooks in $AGENT_PATH"
+  [ "${REG_SHAPE[$a]}" = file ] || legacy_backups
+  plan_now install "$a" "$plan" || { refused "$a"; return 0; }
+  if same_file "$a" "$plan"; then
+    chmod 600 "$AGENT_TARGET"
+    AGENT_STATE[$a]=added
+    say "$AGENT_PATH already holds the hooks; left as it is"
+    return 0
+  fi
+  if declare -F install_question >/dev/null; then install_question; else ask_generic "$a"; fi
+  if [ -f "$AGENT_TARGET" ] && [ "${REG_SHAPE[$a]}" != file ]; then echo "A backup is written first: $AGENT_TARGET.bak.$ts"; fi
+  if [ "$assume_yes" = 1 ]; then
+    echo "Adding the hooks (--yes)."
+    answer=y
+  else
+    read -r -p "Add the hooks? [y/N] " answer || answer=
+  fi
+  case $answer in
+  y | Y | yes | Yes | YES) ;;
+  *)
+    AGENT_STATE[$a]=declined
+    say "Left $AGENT_PATH as it is"
+    return 0
+    ;;
+  esac
+  plan_now install "$a" "$plan" || { refused "$a" changed; return 0; }
+  mkdir -p "$(dirname "$AGENT_TARGET")"
+  if [ -f "$AGENT_TARGET" ] && [ "${REG_SHAPE[$a]}" != file ]; then
+    backup_settings "$AGENT_TARGET"
+    say "backup: $AGENT_TARGET.bak.$ts"
+  fi
+  write_target "$plan"
+  AGENT_STATE[$a]=added
+  say "Added the hooks to $AGENT_PATH"
+}
+
+# uninstall_agent <agent>: exactly our wiring goes, whether the agent is
+# installed or not; everything else keeps its place. The file a symlink
+# points at is changed, never the link, and only after a backup next to it.
+# A file that held nothing but ours is removed (after that backup) when the
+# row's flags say rm-empty; a file of the file shape, ours, is removed.
+uninstall_agent() {
+  local a=$1 plan=$plan_dir/plan
+  load_agent "$a"
+  [ -f "$AGENT_PATH" ] || return 0
+  [ "${REG_SHAPE[$a]}" = file ] || legacy_backups
+  say "Removing our hooks from $AGENT_PATH"
+  if ! plan_now uninstall "$a" "$plan"; then
+    if [ "${REG_SHAPE[$a]}" = file ]; then
+      warn "$AGENT_PATH is not the file this plugin wrote; left exactly as it is"
+    else
+      warn "$AGENT_PATH is not a hooks file this script can read; left exactly as it is. If it holds hooks that call omarchy-agent-alert, remove them by hand"
+    fi
+    return 0
+  fi
+  if [ "${REG_SHAPE[$a]}" = file ]; then
+    rm -f -- "$AGENT_TARGET"
+    say "$AGENT_PATH was ours; removed"
+    return 0
+  fi
+  if same_file "$a" "$plan"; then
+    chmod 600 "$AGENT_TARGET"
+    say "$AGENT_PATH holds none of our hooks; left as it is"
+    return 0
+  fi
+  backup_settings "$AGENT_TARGET"
+  say "backup: $AGENT_TARGET.bak.$ts"
+  if [ "${REG_FLAGS[$a]}" = rm-empty ] && { [ ! -s "$plan" ] || [ "$(jq -c . "$plan" 2>/dev/null)" = '{}' ]; }; then
+    rm -f -- "$AGENT_TARGET"
+    say "$AGENT_PATH held nothing else; removed"
+    return 0
+  fi
+  write_target "$plan"
 }
