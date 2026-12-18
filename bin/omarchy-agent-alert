@@ -148,9 +148,9 @@ STORED_BG='(if (.sessions[$key] | type) == "object" then [$key, $child]
       and any((.value.bg | arrays)[]; . == $sid))) | [.key, $sid]) // [$key, $child] end) as [$k, $child]
   | '$STORED_TAIL
 # Any write drops the other records of the agent's process (header), unless
-# the adapter declares AGENT_PID_SESSIONS=many.
+# the adapter declares AGENT_PID_SESSIONS=many, or it is a child's write.
 # shellcheck disable=SC2016
-PID_RULE='| if $pid != null then .sessions |= with_entries(select(.key == $k or .value.pid != $pid)) else . end'
+PID_RULE='if $pid != null then .sessions |= with_entries(select(.key == $k or .value.pid != $pid)) else . end'
 
 # A session id: letters, digits, ".", "_", "-", 1 to 128 of them. Nothing
 # else becomes a record key or enters the log. LC_ALL=C: in other locales a
@@ -533,6 +533,7 @@ BG_KEPT='$bg // $r.bg // []'
 #      started (an older one belongs to a dead process whose pid was reused):
 #      the session's own record, else the one an earlier session id of the
 #      same process left; empty when there is none or it names no window.
+#   5. the child the event is about (STORED's $child; "" for the session)
 # $2.. are the jq options naming the variables: write_state's, $pid, $since.
 # Prints nothing when the file is unreadable.
 current() {
@@ -548,7 +549,8 @@ current() {
      | [(if \$r == null then \"\" else (($c) == {state: \$r.state, open: (\$r.open // []), bg: (\$r.bg // [])}) end),
         (\$r.at // 0),
         (if \$home == null then \"\" else (\$home.ws | tojson) end),
-        (if \$home == null then \"\" else (\$home.win | tojson) end)]
+        (if \$home == null then \"\" else (\$home.win | tojson) end),
+        \$child]
      | map(tostring) | join(\"\\u001f\")" \
     "$FILE" 2>/dev/null
 }
@@ -609,7 +611,7 @@ REFRESH=1200
 CORE_NAMES=" key sid legacy agent st bg at pid since wss wins dead r open o c home tasks b k child "
 write_state() {
   local state=${1:-} openexpr=${2:-'$open'} guard=${3:-true} bg=${4:-null} bgexpr=$BG_KEPT c
-  local same cur_at i
+  local same cur_at child i
   shift $(($# < 4 ? $# : 4))
   if [ $# -gt 0 ] && [[ $1 != -* ]]; then
     bgexpr=${1:-$BG_KEPT}
@@ -648,7 +650,10 @@ write_state() {
   # Whether the guard would hold or not, the outcome is the same record.
   # cur_at is text from the state file: only a plain decimal number reaches
   # $((...)), as in mutate; anything else is written anew.
-  IFS=$US read -r same cur_at home_ws home_win < <(current "$c" "${vars[@]}" --argjson pid "$own_pid" --argjson since "$STARTED")
+  IFS=$US read -r same cur_at home_ws home_win child < <(current "$c" "${vars[@]}" --argjson pid "$own_pid" --argjson since "$STARTED")
+  # A child's event without its parent's record (same is "" without a
+  # record): nothing to write, so nothing to resolve.
+  [ -z "$CHILD" ] || [ -n "$same" ] || return 0
   if [ "$same" = true ] && is_count "$cur_at" && [ $((NOW - cur_at)) -lt "$REFRESH" ]; then
     return 0
   fi
@@ -656,7 +661,12 @@ write_state() {
   # The window is resolved once per agent process (see header): a record of
   # this process that names a window is reused without asking the compositor.
   # A herdr pane is resolved every time: the windows attached to herdr change.
-  if [ -n "$home_win" ] && [ -z "$MAYBE_HERDR" ]; then
+  # A child's write keeps its parent's pid, ws and win: no window to resolve.
+  if [ -n "$child" ]; then
+    RESOLVED_PID=null
+    WSJSON=null
+    WINJSON=null
+  elif [ -n "$home_win" ] && [ -z "$MAYBE_HERDR" ]; then
     RESOLVED_PID=$own_pid
     WSJSON=$home_ws
     WINJSON=$home_win
@@ -670,14 +680,17 @@ write_state() {
 
   # The record goes under its key; one the session left under its bare id
   # (see header) goes with that write. An event about a child ($child, see
-  # STORED) only ever changes its parent's record, never creates one.
+  # STORED) only ever changes its parent's record, never creates one, and
+  # keeps the parent's pid, ws and win: the pruning goes by the parent's
+  # process, and no other record of the child's process is dropped.
   mutate "$STORED as \$r
     | if ($guard) and (\$child == \"\" or \$r != null) then
         ($c) as \$c
+        | (if \$child == \"\" then {pid: \$pid, ws: \$wss, win: \$wins} else {pid: \$r.pid, ws: \$r.ws, win: \$r.win} end) as \$p
         | (if \$legacy then del(.sessions[\$sid]) else . end)
-        | .sessions[\$k] = {agent: \$agent, state: \$c.state, at: \$at, pid: \$pid, ws: \$wss, win: \$wins,
+        | .sessions[\$k] = {agent: \$agent, state: \$c.state, at: \$at, pid: \$p.pid, ws: \$p.ws, win: \$p.win,
                             open: \$c.open, bg: \$c.bg}
-        $PID_RULE
+        | if \$child == \"\" then $PID_RULE else . end
       else . end" \
     "${vars[@]}" --argjson wss "$WSJSON" --argjson wins "$WINJSON" \
     --argjson pid "${RESOLVED_PID:-null}"
@@ -702,7 +715,9 @@ write_state() {
 # the agent's next session id) until that session's first write replaces it
 # (same pid, see write_state). A child's clear ($child, see STORED) takes
 # only the child out of its parent's "bg" and its prompts out of "open"; the
-# record stays.
+# record stays. When that closes the last prompt of an "input" record, the
+# record becomes what a write of "done" makes of it (DECIDED): "running"
+# while "bg" names work, else "done".
 # The session's own clear. The bare key and `.value.sid` are Claude Code's
 # records of older versions: up to v1.6.2 the key was the session id, in
 # v1.0 "<sid>@<ws>".
@@ -716,7 +731,8 @@ clear_record() {
   [ -n "$KEY" ] || return 0
   mutate "$STORED as \$r | if \$child != \"\" then
       if \$r == null then . else .sessions[\$k] |= (.bg = ((.bg // []) | map(select(. != \$child)))
-        | .open = ((.open // []) | map(select(.by != \$child)))) end
+        | .open = ((.open // []) | map(select(.by != \$child)))
+        | if .state == \"input\" and (.open | length) == 0 then .state = (if (.bg | length) > 0 then \"running\" else \"done\" end) else . end) end
     else $CLEARED end" "${STORED_ARGS[@]}" --argjson keep "$keep"
 }
 
@@ -766,7 +782,7 @@ KEY=$AGENT:$SID
 [ "$AGENT" != claude ] || LEGACY=true
 STORED_ARGS=(--arg key "$KEY" --arg sid "$SID" --argjson legacy "$LEGACY" --arg agent "$AGENT" --arg child "$CHILD")
 [ "$AGENT_CHILDREN" != bg ] || STORED=$STORED_BG
-[ "$AGENT_PID_SESSIONS" != many ] || PID_RULE=""
+[ "$AGENT_PID_SESSIONS" != many ] || PID_RULE=.
 agent_event "$cmd" "$@"
 
 exit 0
