@@ -99,8 +99,11 @@ call, and `post_tool_call` tells the dot what it needs.
 - Approvals are matched per session, one at a time: Hermes asks one
   approval at a time in a session. A denied approval was not captured; the
   source names `deny` as one of `post_approval_response`'s choices.
-- A `clarify` question does not turn the dot yellow, because the only event
-  Hermes fires for it (`pre_tool_call`) can make Hermes refuse tool calls.
+- A `clarify` question does not turn the dot yellow. The only event Hermes
+  fires for it is `pre_tool_call`, and in Hermes before v2026.9.21 a hook on
+  that event can make Hermes refuse tool calls of sessions that run side by
+  side (seen on v0.21.1, which is v2026.9.7; from v2026.9.21 the source no
+  longer does it, not measured here).
 - **Several sessions at work in one Hermes process** (subagents that
   `delegate_task` runs side by side).
   Hermes runs the hooks of `on_session_start`, `pre_llm_call`,

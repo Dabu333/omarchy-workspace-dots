@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "ai_dots" v1.7.2 — a per-workspace status light in the Omarchy bar for coding-agent sessions, Claude Code, Codex, Hermes, Antigravity and Grok Build today (see docs/agents/; white = working, yellow = needs input, green = finished, red = turn failed, Claude Code and Hermes only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "ai_dots" v1.8.0 — a per-workspace status light in the Omarchy bar for coding-agent sessions, Claude Code, Codex, Hermes, Antigravity and Grok Build today (see docs/agents/; white = working, yellow = needs input, green = finished, red = turn failed, Claude Code and Hermes only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # ai_dots — agent instructions
@@ -108,7 +108,7 @@ of every version coordinated, and wipes the dots of sessions waiting for input.
    mode 600.
 2. Run the scripts that need no bar and no focus, from the checkout:
    ```bash
-   node --test tests/agent-alerts.test.js && tests/sync.sh && tests/install.sh && tests/helper.sh && tests/stress.sh && tests/replay.sh && tests/codex.sh
+   tests/run-headless.sh
    ```
    `tests/sync.sh` (a) checks that the patch fits the stock widget installed
    on this machine; red there means Omarchy moved an anchor line.

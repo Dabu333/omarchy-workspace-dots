@@ -13,7 +13,7 @@ time.
 | 0 | Checks for `omarchy`, `hyprctl` and a running shell; installs missing `jq`, `util-linux` (`flock`), `iproute2` (`ss`) with `omarchy pkg add`; warns if Claude Code is older than 2.1.241; stops if the plugin folder from `omarchy plugin add` is missing, or if `install.sh` is run from another folder than that one | — | only `omarchy pkg add`, only for a missing package |
 | 1 | Leftovers of older installs: removes the helper copy from `~/.local/bin`; looks for the root-owned copies that installs up to v1.4.0 left, and when there are any, ends with the `sudo rm -rf …` command that removes them | `~/.local/bin/omarchy-agent-alert`; `/usr/local/bin/omarchy-agent-alert`, `/usr/local/bin/omarchy-workspace-dots-sync`, `/usr/local/share/omarchy-workspace-dots` | no (the printed command is yours to run) |
 | 2 | Swaps an old `<user>.workspaces` plugin of ours for this one, or enables this one; installs the two Omarchy hooks that rebuild the widget | `~/.config/omarchy/shell.json` (via `omarchy plugin`), `~/.config/omarchy/hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook` | no |
-| 3 | Per row of `lib/agents/registry` ([3](#3-the-agents-hooks)): asks, then merges ten hooks into Claude Code's settings; only when `codex` is installed, asks, then appends nine hooks to Codex's hooks file; backup beside the real file when there was one | `~/.claude/settings.json`; `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when that is set) | no |
+| 3 | Per row of `lib/agents/registry` ([3](#3-the-agents-hooks)): asks, then merges ten hooks into Claude Code's settings; for each other agent only when its program is installed: asks, then appends nine hooks to Codex's hooks file, appends a `hooks:` block of nine hooks to Hermes's `config.yaml`, sets the key `"ai-dots"` (two hooks) in Antigravity's hooks file, writes a file of our own (seven hooks) for Grok Build; backup beside the real file when an existing file changes | `~/.claude/settings.json`; `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when that is set); `~/.hermes/config.yaml`; `~/.gemini/config/hooks.json`; `~/.grok/hooks/ai-dots.json` | no |
 | 4 | Creates the state file when it is missing; an existing one, and the files helpers stage next to it, are never deleted or overwritten, so the dots of live sessions survive an update | `~/.local/state/omarchy/agent-alerts.json` | no |
 | 5 | Builds the widget, restarts the shell, checks its log | `~/.config/omarchy/plugins/dabu333.workspace-dots/build/` | no |
 
@@ -41,13 +41,26 @@ installer cannot read as a hooks file is left byte for byte, with a warning.
 After a **y** one more step is yours: Codex asks you to review the new hooks
 before it runs them (see [docs/agents/codex.md](agents/codex.md)).
 
+**The questions for Hermes, Antigravity and Grok Build** work the same way,
+each asked only when that agent's program is on your `PATH` (`hermes`; `agy`
+or `antigravity`; `grok`) and its file does not hold the hooks yet. After a
+**y** for Hermes one more step is yours: Hermes asks "Allow this hook to
+run? [y/N]" for each hook at its next start in a terminal (see
+[docs/agents/hermes.md](agents/hermes.md)). Antigravity and Grok Build run
+the hooks without a review ([docs/agents/antigravity.md](agents/antigravity.md),
+[docs/agents/grok.md](agents/grok.md)).
+
 **`sudo`** is used by `omarchy pkg add` in step 0, and only when a package
 is missing. `install.sh` calls it nowhere else, and `uninstall.sh` not at
 all.
 
 **Outside the plugin folder** the installer writes exactly these: the ten
 hooks in `~/.claude/settings.json` (step 3), the nine hooks in
-`~/.codex/hooks.json` when Codex is installed (step 3), the two Omarchy hook files and
+`~/.codex/hooks.json` when Codex is installed (step 3), the `hooks:` block in
+`~/.hermes/config.yaml`, the key `"ai-dots"` in `~/.gemini/config/hooks.json`
+and the file `~/.grok/hooks/ai-dots.json` when Hermes, Antigravity or Grok
+Build is installed (step 3), the backups step 3 writes next to a file it
+changes, the two Omarchy hook files and
 the plugin's entry in `~/.config/omarchy/shell.json` (step 2), and the state
 file (step 4).
 
@@ -56,6 +69,9 @@ file (step 4).
 - Omarchy 4.x with its Quickshell bar (checked on 4.6.0);
 - Claude Code 2.1.241 or newer (older: installs, but never shows yellow or red);
 - Codex: optional (checked with 0.175.0); without it step 3 skips it;
+- Hermes Agent: optional (checked with v0.21.1);
+- Antigravity CLI: optional, 1.5.22 or newer (checked with 1.5.32; older: installs, but shows no dot);
+- Grok Build: optional (checked with 2.0.21);
 - `jq`, `flock` (util-linux), `ss` (iproute2): installed by step 0 if missing;
 - `patch`, `sha256sum` (coreutils): part of every Omarchy install;
 - herdr: optional (see [Sound](../README.md#sound) and
@@ -214,7 +230,9 @@ helper is yours and stays, as do all others. `uninstall.sh` takes exactly
 ours out of the file of every row, whatever its detect says.
 
 Each agent's events, calls and rules: [docs/agents/](agents/) —
-[Claude Code](agents/claude.md), [Codex](agents/codex.md).
+[Claude Code](agents/claude.md), [Codex](agents/codex.md),
+[Hermes](agents/hermes.md), [Antigravity](agents/antigravity.md),
+[Grok Build](agents/grok.md).
 
 ## 4. Verify
 
