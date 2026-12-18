@@ -62,6 +62,10 @@ plugin_dir="$plugin_root/build"
 helper="$plugin_root/bin/omarchy-agent-alert"
 [ -x "$helper" ] || fail "$helper is missing or not executable; run 'omarchy plugin update $plugin_id'"
 
+# Each detected agent's own check (lib/agents/<agent>.install.sh:
+# install_check, e.g. Claude Code's version), before anything is installed.
+check_agents
+
 # --- 1. leftovers of older installs ------------------------------------------
 # Up to v1.4.0 the helper, the builder and the sounds were root-owned copies in
 # /usr/local, and before that the helper lay in ~/.local/bin. Nothing uses them

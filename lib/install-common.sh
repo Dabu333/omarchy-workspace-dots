@@ -77,9 +77,11 @@ backup_settings() { # backup_settings <target>
 }
 # Before v1.4 the backup of settings.json was a plain copy beside the link,
 # outside the encrypted drive. Name such copies beside a linked AGENT_PATH;
-# they are the user's to delete.
+# they are the user's to delete. Only for an agent whose install file sets
+# LEGACY_BACKUPS (Claude Code's): next to any other file a .bak is the user's.
 legacy_backups() {
   local old
+  [ -n "$LEGACY_BACKUPS" ] || return 0
   [ "$(readlink -f "$AGENT_PATH")" != "$AGENT_PATH" ] || return 0
   old=$(ls -1d "$AGENT_PATH".bak.* 2>/dev/null) || return 0
   warn "older backups of your linked $(basename "$AGENT_PATH") lie unencrypted in $(dirname "$AGENT_PATH"); delete them if you do not need them:
@@ -103,12 +105,14 @@ plan_dir=$(mktemp -d "${TMPDIR:-/tmp}/ai-dots-plan.XXXXXX")
 trap 'rm -rf -- "$plan_dir"' EXIT
 
 # load_agent <agent>: the agent's install file (LABEL, DECIDING,
-# DECIDING_NEEDED and the optional install_check, install_question,
-# install_note, install_declined), AGENT_PATH / AGENT_TARGET and WIRING.
+# DECIDING_NEEDED and the optional LEGACY_BACKUPS, install_check,
+# install_question, install_note, install_declined), AGENT_PATH /
+# AGENT_TARGET and WIRING.
 # Every name it may set is reset first: nothing carries over between agents.
 load_agent() {
   unset -f install_check install_question install_note install_declined
   LABEL=$1
+  LEGACY_BACKUPS=""
   DECIDING=()
   DECIDING_NEEDED=()
   # shellcheck source=/dev/null # lib/agents/*.install.sh, shellchecked on their own
@@ -132,6 +136,20 @@ agent_target() {
   [ "$var" = - ] || [ -z "${!var:-}" ] || home=${!var}
   AGENT_PATH=$home/${REG_FILE[$1]}
   AGENT_TARGET=$(readlink -f "$AGENT_PATH" 2>/dev/null) || AGENT_TARGET=$AGENT_PATH
+}
+
+# check_agents: every detected agent's install_check, in install.sh's
+# preflight, before anything is installed. One that fails is skipped by
+# install_agent (CHECK_FAILED).
+declare -A CHECK_FAILED=()
+check_agents() {
+  local a
+  for a in "${AGENTS[@]}"; do
+    detected "$a" || continue
+    load_agent "$a"
+    if declare -F install_check >/dev/null && ! install_check; then CHECK_FAILED[$a]=1; fi
+  done
+  return 0
 }
 
 # detected <agent>: whether one of the row's detect programs is on PATH (or
@@ -205,13 +223,25 @@ plan_key() { # plan_key install|uninstall <agent>
 # file with a top-level hooks key of its own is refused (no YAML is parsed or
 # merged: the user pastes the block). Uninstall: every current or retired
 # block goes. The file passes through jq as text only when that is lossless
-# (valid UTF-8, no NUL): anything else is refused.
+# (valid UTF-8, no NUL): anything else is refused. Refused too, before any
+# change (PLAN_WHY): a block followed by an indented line (lines of the
+# user's that continue its hooks key: taking the block out would hang them
+# under the key before it), and, as doubtful, a file with a carriage return
+# or one that ends in a block without its last newline.
 plan_yaml() { # plan_yaml install|uninstall <agent>
-  local in=$plan_dir/yaml.in
-  cat >"$in"
+  local in=$plan_dir/yaml.in why old
+  cat >"$in" || return 1
   # shellcheck disable=SC2094 # both only read it
   jq -jRs . <"$in" | cmp -s - "$in" || return 1
-  jq -jRs --rawfile now "$WIRING" --argjson old "$(retired "$2")" --arg op "$1" '
+  old=$(retired "$2") || return 1
+  why=$(jq -rRs --rawfile now "$WIRING" --argjson old "$old" '
+    . as $t | ([$now] + $old) as $bs
+    | if test("\r") then "doubt"
+      elif any($bs[]; . as $b | ("\n" + $t) | split("\n" + $b) | .[1:] | any(.[]; test("^([ \t]*\n)*[ \t]+[^ \t\n]"))) then "mix"
+      elif $t != "" and ($t | endswith("\n") | not) and any($bs[]; . as $b | "\n" + $t | endswith("\n" + ($b | rtrimstr("\n")))) then "doubt"
+      else "ok" end' <"$in" 2>/dev/null) || return 1
+  [ "$why" = ok ] || { PLAN_WHY=yaml-$why; return 1; }
+  jq -jRs --rawfile now "$WIRING" --argjson old "$old" --arg op "$1" '
     def without($b): ("\n" + .) | split("\n" + $b) | join("\n") | .[1:];
     if $op == "uninstall" then reduce ([$now] + $old)[] as $b (.; without($b))
     elif ("\n" + .) | contains("\n" + $now) then .
@@ -226,11 +256,12 @@ plan_yaml() { # plan_yaml install|uninstall <agent>
 # refused. Install writes the current file; uninstall plans nothing, which
 # means "remove it". It needs no backup: only our own file is replaced.
 plan_file() { # plan_file install|uninstall <agent> present|absent
-  local sum now
+  local sum now old
   if [ "$3" = present ]; then
-    read -r sum _ < <(sha256sum)
-    read -r now _ < <(sha256sum <"$WIRING")
-    [ "$sum" = "$now" ] || jq -e --arg s "$sum" 'index($s) != null' <<<"$(retired "$2")" >/dev/null || return 1
+    sum=$(sha256sum) && now=$(sha256sum <"$WIRING") && old=$(retired "$2") || return 1
+    sum=${sum%% *} now=${now%% *}
+    [[ ${#sum} == 64 && $sum != *[!0-9a-f]* && ${#now} == 64 ]] || return 1
+    [ "$sum" = "$now" ] || jq -e --arg s "$sum" 'index($s) != null' <<<"$old" >/dev/null || return 1
   elif [ "$1" = uninstall ]; then
     return 1
   fi
@@ -239,51 +270,86 @@ plan_file() { # plan_file install|uninstall <agent> present|absent
 
 # plan_now install|uninstall <agent> <out>: the file the shape's plan makes
 # of AGENT_TARGET as it is now, into <out>; a missing file is planned as an
-# empty one ({} for the JSON shapes). Non-zero: refuse.
+# empty one ({} for the JSON shapes). Non-zero: refuse, with the reason in
+# PLAN_WHY when there is one more precise than "cannot read it": not-file
+# (a folder, a link that leads nowhere), json (the plan of a JSON shape is
+# not exactly one JSON object: an empty file, say), yaml-mix, yaml-doubt.
 plan_now() {
-  local shape=${REG_SHAPE[$2]}
-  shape=plan_${shape//-/_}
+  local fn=plan_${REG_SHAPE[$2]//-/_}
+  PLAN_WHY=""
+  if [ -L "$AGENT_TARGET" ] || { [ -e "$AGENT_TARGET" ] && [ ! -f "$AGENT_TARGET" ]; }; then
+    PLAN_WHY=not-file
+    return 1
+  fi
   if [ -f "$AGENT_TARGET" ]; then
-    "$shape" "$1" "$2" present 2>/dev/null <"$AGENT_TARGET" >"$3"
+    "$fn" "$1" "$2" present 2>/dev/null <"$AGENT_TARGET" >"$3" || return 1
   else
     case ${REG_SHAPE[$2]} in
-    yaml | file) "$shape" "$1" "$2" absent 2>/dev/null </dev/null >"$3" ;;
-    *) "$shape" "$1" "$2" absent 2>/dev/null <<<'{}' >"$3" ;;
+    yaml | file) "$fn" "$1" "$2" absent 2>/dev/null </dev/null >"$3" || return 1 ;;
+    *) "$fn" "$1" "$2" absent 2>/dev/null <<<'{}' >"$3" || return 1 ;;
     esac
   fi
+  case ${REG_SHAPE[$2]} in
+  yaml | file) ;;
+  *) jq -se 'length == 1 and (.[0] | type) == "object"' "$3" >/dev/null 2>&1 || { PLAN_WHY=json; return 1; } ;;
+  esac
 }
 # same_file <agent> <plan>: whether AGENT_TARGET already is what the plan
-# says: the same JSON for the JSON shapes (formatting kept), the same bytes
-# otherwise.
+# says: the same JSON for the JSON shapes (formatting kept; a target that is
+# not exactly one JSON value never is), the same bytes otherwise.
 same_file() {
+  local want have
   [ -f "$AGENT_TARGET" ] || return 1
   case ${REG_SHAPE[$1]} in
   yaml | file) cmp -s -- "$2" "$AGENT_TARGET" ;;
-  *) [ "$(jq -cS . "$2")" = "$(jq -cS . "$AGENT_TARGET")" ] ;;
+  *)
+    want=$(jq -cS . "$2") && have=$(jq -cSs 'if length == 1 then .[0] else error("not one value") end' "$AGENT_TARGET" 2>/dev/null) &&
+      [ -n "$want" ] && [ "$want" = "$have" ]
+    ;;
   esac
 }
 # write_target <plan>: AGENT_TARGET becomes the plan, through a file mktemp
-# makes next to it (mode 600: the file holds commands), renamed over it.
+# makes next to it (mode 600: the file holds commands), renamed over it. A
+# target that is not a regular file, or any step that fails (a full disk),
+# ends the script with the target as it was and no temp file left.
 write_target() {
-  local tmp
-  tmp=$(mktemp "$(dirname "$AGENT_TARGET")/.$(basename "$AGENT_TARGET").XXXXXX")
-  cat -- "$1" >"$tmp"
-  chmod 600 "$tmp"
-  mv -f "$tmp" "$AGENT_TARGET"
+  local tmp=""
+  if [ -L "$AGENT_TARGET" ] || { [ -e "$AGENT_TARGET" ] && [ ! -f "$AGENT_TARGET" ]; } ||
+    ! { tmp=$(mktemp "$(dirname "$AGENT_TARGET")/.$(basename "$AGENT_TARGET").XXXXXX") &&
+      cat -- "$1" >"$tmp" && chmod 600 "$tmp" && mv -fT -- "$tmp" "$AGENT_TARGET"; }; then
+    [ -z "$tmp" ] || rm -f -- "$tmp"
+    fail "could not write $AGENT_PATH; it is left exactly as it was"
+  fi
 }
 
-# refused <agent> [changed]: the plan failed. An agent the registry always
-# wires (detect -) ends the installer, as the hooks are its purpose; any
-# other is left out with a warning.
+# refused <agent> [changed]: the plan failed (plan_now, PLAN_WHY). An agent
+# the registry always wires (detect -) ends the installer, as the hooks are
+# its purpose; any other is left out with a warning.
 refused() {
-  [ "${REG_DETECT[$1]}" != - ] || fail "could not merge hooks; $(basename "$AGENT_PATH") untouched"
-  AGENT_STATE[$1]=unreadable
-  if [ -n "${2:-}" ]; then
-    warn "$AGENT_PATH changed into something this installer cannot read; left exactly as it is"
-  else
-    warn "$AGENT_PATH is not a hooks file this installer can read; left exactly as it is, no $LABEL hooks added"
+  local base
+  base=$(basename "$AGENT_PATH")
+  if [ "${REG_DETECT[$1]}" = - ]; then
+    case $PLAN_WHY in
+    json) fail "generated $base is not valid JSON; $base untouched" ;;
+    not-file) fail "$AGENT_PATH is not a regular file; $base untouched" ;;
+    *) fail "could not merge hooks; $base untouched" ;;
+    esac
   fi
-  [ "${REG_SHAPE[$1]}" != yaml ] || printf '\nTo add them by hand, put this block into %s:\n\n%s\n' "$AGENT_PATH" "$(cat "$WIRING")"
+  AGENT_STATE[$1]=unreadable
+  case $PLAN_WHY in
+  not-file) warn "$AGENT_PATH is not a regular file; left exactly as it is, no $LABEL hooks added" ;;
+  yaml-mix) warn "$AGENT_PATH: lines of your own follow our block, indented under its hooks key; left exactly as it is, no $LABEL hooks added. Move those lines out of our block by hand (or remove the block), then run install.sh again" ;;
+  yaml-doubt) warn "$AGENT_PATH has Windows line ends, or ends in our block without a last newline; left exactly as it is, no $LABEL hooks added" ;;
+  *)
+    if [ -n "${2:-}" ]; then
+      warn "$AGENT_PATH changed into something this installer cannot read; left exactly as it is"
+    else
+      warn "$AGENT_PATH is not a hooks file this installer can read; left exactly as it is, no $LABEL hooks added"
+    fi
+    ;;
+  esac
+  [ "${REG_SHAPE[$1]}" != yaml ] || [ "$PLAN_WHY" = yaml-mix ] ||
+    printf '\nTo add them by hand, put this block into %s:\n\n%s\n' "$AGENT_PATH" "$(cat "$WIRING")"
 }
 
 # The question before a change, when the agent's install file asks none of
@@ -315,10 +381,10 @@ install_agent() {
   local a=$1 plan=$plan_dir/plan answer
   AGENT_STATE[$a]=absent
   detected "$a" || return 0
+  [ -z "${CHECK_FAILED[$a]-}" ] || return 0
   load_agent "$a"
-  if declare -F install_check >/dev/null && ! install_check; then return 0; fi
   say "Checking the $LABEL hooks in $AGENT_PATH"
-  [ "${REG_SHAPE[$a]}" = file ] || legacy_backups
+  legacy_backups
   plan_now install "$a" "$plan" || { refused "$a"; return 0; }
   if same_file "$a" "$plan"; then
     chmod 600 "$AGENT_TARGET"
@@ -343,7 +409,7 @@ install_agent() {
     ;;
   esac
   plan_now install "$a" "$plan" || { refused "$a" changed; return 0; }
-  mkdir -p "$(dirname "$AGENT_TARGET")"
+  mkdir -p "$(dirname "$AGENT_TARGET")" || fail "could not make the folder of $AGENT_PATH"
   if [ -f "$AGENT_TARGET" ] && [ "${REG_SHAPE[$a]}" != file ]; then
     backup_settings "$AGENT_TARGET"
     say "backup: $AGENT_TARGET.bak.$ts"
@@ -362,10 +428,12 @@ uninstall_agent() {
   local a=$1 plan=$plan_dir/plan
   load_agent "$a"
   [ -f "$AGENT_PATH" ] || return 0
-  [ "${REG_SHAPE[$a]}" = file ] || legacy_backups
+  legacy_backups
   say "Removing our hooks from $AGENT_PATH"
   if ! plan_now uninstall "$a" "$plan"; then
-    if [ "${REG_SHAPE[$a]}" = file ]; then
+    if [ "$PLAN_WHY" = yaml-mix ]; then
+      warn "$AGENT_PATH: lines of your own follow our block, indented under its hooks key; left exactly as it is. Remove our block (the lines that call omarchy-agent-alert, and the hooks key above them if nothing of yours is left under it) by hand"
+    elif [ "${REG_SHAPE[$a]}" = file ]; then
       warn "$AGENT_PATH is not the file this plugin wrote; left exactly as it is"
     else
       warn "$AGENT_PATH is not a hooks file this script can read; left exactly as it is. If it holds hooks that call omarchy-agent-alert, remove them by hand"
@@ -373,7 +441,7 @@ uninstall_agent() {
     return 0
   fi
   if [ "${REG_SHAPE[$a]}" = file ]; then
-    rm -f -- "$AGENT_TARGET"
+    rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
     say "$AGENT_PATH was ours; removed"
     return 0
   fi
@@ -385,7 +453,7 @@ uninstall_agent() {
   backup_settings "$AGENT_TARGET"
   say "backup: $AGENT_TARGET.bak.$ts"
   if [ "${REG_FLAGS[$a]}" = rm-empty ] && { [ ! -s "$plan" ] || [ "$(jq -c . "$plan" 2>/dev/null)" = '{}' ]; }; then
-    rm -f -- "$AGENT_TARGET"
+    rm -f -- "$AGENT_TARGET" || fail "could not remove $AGENT_PATH"
     say "$AGENT_PATH held nothing else; removed"
     return 0
   fi

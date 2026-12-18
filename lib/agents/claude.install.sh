@@ -2,6 +2,9 @@
 # Claude Code's part of install.sh and uninstall.sh (lib/install-common.sh:
 # load_agent). Definitions only, as an adapter: it may print, never write.
 LABEL="Claude Code"
+# Installs before v1.4 left plain backups beside a linked settings.json
+# (lib/install-common.sh: legacy_backups).
+LEGACY_BACKUPS=1
 # The events whose hooks can decide a tool call, and why ours are wired on
 # the ones we wire. Our hooks print nothing and exit 0: they decide nothing.
 DECIDING=(PreToolUse PermissionRequest)

@@ -716,4 +716,130 @@ ZFILE_HOME="$T/zfhome" "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "zfile wit
 [ ! -e "$T/zfhome/hooks/ai-dots.json" ] || fail "zfile: the uninstaller left \$ZFILE_HOME/hooks/ai-dots.json"
 rm -f "$T/fake/zfiletool"
 ok "zfile: the row's env variable names the home for installer and uninstaller"
+# --- files the plans must refuse ---------------------------------------------------
+# keep <label> <file> <script…>: the script leaves <file> byte for byte as it
+# was (also its mode), and nothing new next to it (KEEP_BAK=1: but a backup
+# <file>.bak.<epoch>). Prints the script's
+# output into $T/keep.out and its exit code into $T/keep.rc.
+keep() {
+  local label=$1 f=$2 d mode; shift 2
+  d=$(dirname "$(readlink -f "$f")")
+  mode=$(stat -c %a "$(readlink -f "$f")"); chmod u+r "$(readlink -f "$f")"; cp "$(readlink -f "$f")" "$T/keep.before"; chmod "$mode" "$(readlink -f "$f")"
+  ls -A "$d" >"$T/keep.ls"
+  "$@" >"$T/keep.out" 2>&1; echo $? >"$T/keep.rc"
+  [ "$(stat -c %a "$(readlink -f "$f")" 2>&1)" = "$mode" ] || fail "$label: the mode changed: $(stat -c %a "$(readlink -f "$f")" 2>&1), was $mode"
+  chmod u+r "$(readlink -f "$f")"; cmp -s "$(readlink -f "$f")" "$T/keep.before" || fail "$label: the file changed: $(od -c "$f" | head -3)"
+  chmod "$mode" "$(readlink -f "$f")"
+  [ "$(ls -A "$d" | if [ -n "${KEEP_BAK:-}" ]; then grep -v '\.bak\.[0-9]*$'; else cat; fi)" = "$(cat "$T/keep.ls")" ] ||
+    fail "$label: files next to it came or went: $(ls -A "$d" | paste -sd' ')"
+}
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install before the refusals failed"
+cp "$SETTINGS" "$T/settings.good"
+# Empty and blank JSON files: never "already holds the hooks". settings.json
+# stops the installer, as 1.7.2 did; Codex's hooks.json and the key shape's
+# file are left out with a warning. The uninstaller leaves all of them.
+printf '#!/bin/sh\n' >"$T/fake/zkeytool"; chmod +x "$T/fake/zkeytool"
+for c in '' ' \n\t\n' '{}{}' '{} 1'; do
+  printf '%b' "$c" >"$SETTINGS"
+  keep "settings.json '$c', install" "$SETTINGS" "$PLUGIN/install.sh" --yes
+  case $c in '{'*) msg="settings.json untouched" ;; *) msg="generated settings.json is not valid JSON; settings.json untouched" ;; esac   # 1.7.2's words for an empty or blank file
+  { [ "$(cat "$T/keep.rc")" != 0 ] && grep -q "$msg" "$T/keep.out" && ! grep -q 'already holds' "$T/keep.out"; } ||
+    fail "settings.json '$c': not refused as 1.7.2 did: $(cat "$T/keep.out")"
+  keep "settings.json '$c', uninstall" "$SETTINGS" "$PLUGIN/uninstall.sh"
+  cp "$T/settings.good" "$SETTINGS"
+  for f in "$CX" "$HOME/.zkey/hooks.json"; do
+    mkdir -p "$(dirname "$f")"; printf '%b' "$c" >"$f"
+    keep "$f '$c', install" "$f" "$PLUGIN/install.sh" --yes
+    { [ "$(cat "$T/keep.rc")" = 0 ] && grep -q "$f is not a hooks file this installer can read; left exactly as it is" "$T/keep.out" && ! grep -q "$f already holds" "$T/keep.out"; } ||
+      fail "$f '$c': not refused: $(cat "$T/keep.out")"
+    keep "$f '$c', uninstall" "$f" "$PLUGIN/uninstall.sh"
+    "$PLUGIN/install.sh" --yes >/dev/null 2>&1   # settings.json holds ours again
+    rm -f "$f" "$f".bak.*
+  done
+done
+ok "refused, byte-identical on both scripts: an empty, blank or two-value settings.json (the installer stops), Codex hooks.json and key-shape file (left out with a warning)"
+# A folder, or a link that leads nowhere, where the file should be: refused,
+# nothing written into it or over it.
+for f in "$CX" "$HOME/.zkey/hooks.json"; do
+  rm -rf "$f"; mkdir -p "$f"
+  "$PLUGIN/install.sh" --yes >"$T/dir.out" 2>&1 || fail "$f a folder: install.sh failed: $(cat "$T/dir.out")"
+  { [ -z "$(ls -A "$f")" ] && grep -q "$f is not a regular file" "$T/dir.out"; } || fail "$f a folder: $(ls -A "$f") / $(cat "$T/dir.out")"
+  rmdir "$f"; ln -s loop1 "$(dirname "$f")/loop2"; ln -s loop2 "$(dirname "$f")/loop1"; ln -s loop1 "$f"
+  "$PLUGIN/install.sh" --yes >"$T/dir.out" 2>&1 || fail "$f a link loop: install.sh failed: $(cat "$T/dir.out")"
+  { [ "$(readlink "$f")" = loop1 ] && grep -q "$f is not a regular file" "$T/dir.out"; } || fail "$f a link loop: $(ls -l "$f") / $(cat "$T/dir.out")"
+  rm -f "$f" "$(dirname "$f")"/loop[12]
+done
+ok "a folder or a link loop in the place of Codex's hooks.json or the key shape's file: refused, nothing written into or over it"
+# A rename that fails (a full disk, say): the script stops, the file as it
+# was, no temp file next to it.
+F=$HOME/.zkey/hooks.json; echo '{"mine": 1}' >"$F"
+mkdir -p "$T/nomv"; cat >"$T/nomv/mv" <<FAKE
+#!/bin/bash
+[ "\${*: -1}" != '$F' ] || { echo "mv: cannot move (test)" >&2; exit 1; }
+exec '$(command -v mv)' "\$@"
+FAKE
+chmod +x "$T/nomv/mv"
+KEEP_BAK=1 keep "zkey, the rename fails" "$F" env PATH="$T/nomv:$PATH" "$PLUGIN/install.sh" --yes
+for t in "$(dirname "$F")"/.hooks.json.*; do [ ! -e "$t" ] || fail "zkey, the rename fails: a temp file is left: $t"; done
+[ "$(cat "$T/keep.rc")" != 0 ] || fail "zkey, the rename fails: install.sh ran to the end: $(cat "$T/keep.out")"
+grep -q "could not write $F; it is left exactly as it was" "$T/keep.out" || fail "zkey, the rename fails: no error naming the file: $(cat "$T/keep.out")"
+rm -f "$F" "$F".bak.*
+ok "a rename that fails stops the installer: the file as it was, no temp file left"
+# The file shape's ownership test without sha256sum: a foreign file stays.
+F=$HOME/.zfile/hooks/ai-dots.json; mkdir -p "$(dirname "$F")"; echo '{"mine": true}' >"$F"
+mkdir -p "$T/nosha"; printf '#!/bin/sh\nexit 1\n' >"$T/nosha/sha256sum"; chmod +x "$T/nosha/sha256sum"
+keep "zfile without sha256sum, uninstall" "$F" env PATH="$T/nosha:$PATH" "$PLUGIN/uninstall.sh"
+rm -f "$F"
+ok "zfile: with sha256sum failing, a foreign file is not taken for ours"
+rm -f "$T/fake/zkeytool"
+# Unreadable (mode 000) files: byte-identical, mode kept, on both scripts.
+for z in zkey zyaml zfile; do printf '#!/bin/sh\n' >"$T/fake/${z}tool"; chmod +x "$T/fake/${z}tool"; done
+for f in "$SETTINGS" "$CX" "$HOME/.zkey/hooks.json" "$HOME/.zyaml/config.yaml" "$HOME/.zfile/hooks/ai-dots.json"; do
+  mkdir -p "$(dirname "$f")"; [ -e "$f" ] || echo '{"mine": 2}' >"$f"; chmod 000 "$f"
+  keep "$f mode 000, install" "$f" "$PLUGIN/install.sh" --yes
+  keep "$f mode 000, uninstall" "$f" "$PLUGIN/uninstall.sh"
+  chmod 600 "$f"
+  if [ "$f" = "$SETTINGS" ]; then cp "$T/settings.good" "$f"; else rm -f "$f" "$f".bak.*; fi
+done
+ok "a file it cannot read (mode 000), per shape: byte-identical and mode 000 after install and uninstall"
+# yaml: lines of the user's under our block's hooks key; a CR; a block at the
+# end without its last newline. Refused on both scripts.
+F=$HOME/.zyaml/config.yaml; BLOCK=$(cat "$PLUGIN/hooks/zyaml-hooks.yaml"; echo .); BLOCK=${BLOCK%.}
+for c in "model: x\n${BLOCK}  on_tool_call:\n    - command: mine\n" "model: x\n${BLOCK}\n  on_tool_call: [mine]\n" \
+  "model: x\nhooks:\n  old_block: 1\n  mine: 2\nother: 3\n" "model: x\r\n${BLOCK}" "model: x\n${BLOCK%?}"; do
+  printf '%b' "$c" >"$F"
+  keep "zyaml '$c', install" "$F" "$PLUGIN/install.sh" --yes
+  grep -q "$F: lines of your own follow our block\|$F has Windows line ends, or ends in our block" "$T/keep.out" || fail "zyaml '$c', install: no reason given: $(cat "$T/keep.out")"
+  keep "zyaml '$c', uninstall" "$F" "$PLUGIN/uninstall.sh"
+done
+printf 'model: x\n%sother: 3\n' "$BLOCK" >"$F"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "zyaml, block then a key of the user's: uninstall failed"
+[ "$(cat "$F")" = "$(printf 'model: x\nother: 3')" ] || fail "zyaml, block then a key of the user's: $(cat "$F")"
+rm -f "$F" "$F".bak.*
+for z in zkey zyaml zfile; do rm -f "$T/fake/${z}tool"; done
+ok "zyaml: a block with the user's lines indented after it, a CR, a block cut at the end: refused on both scripts; a block before a top-level key goes alone"
+# Codex's hooks.json, linked, with a .bak of the user's beside the link: no
+# warning about older backups (that one is about settings.json only).
+mkdir -p "$T/cxdrive"; echo '{}' >"$T/cxdrive/hooks.json"; rm -f "$CX"; ln -s "$T/cxdrive/hooks.json" "$CX"; echo '{"mine":1}' >"$CX.bak.mine"
+"$PLUGIN/install.sh" --yes >"$T/cxlegacy.out" 2>&1 || fail "linked Codex hooks.json: install failed"
+"$PLUGIN/uninstall.sh" >>"$T/cxlegacy.out" 2>&1 || fail "linked Codex hooks.json: uninstall failed"
+! grep -q "older backups of your linked hooks.json" "$T/cxlegacy.out" || fail "a .bak of the user's beside a linked Codex hooks.json is called an older backup of ours"
+rm -f "$CX" "$CX.bak.mine"
+ok "no 'older backups' warning for a linked Codex hooks.json"
+# An old Claude Code: the warning comes in the preflight, before step 1 and 2.
+printf '#!/bin/bash\necho "2.1.100 (Claude Code)"\n' >"$T/fake/claude"
+"$PLUGIN/install.sh" --yes >"$T/old.out" 2>&1 || fail "old Claude Code: install failed"
+w=$(grep -n 'Claude Code 2.1.100 is older than' "$T/old.out" | cut -d: -f1); s2=$(grep -n 'omarchy-workspace-dots.hook\|Enabling\|Replacing' "$T/old.out" | head -1 | cut -d: -f1)
+{ [ -n "$w" ] && [ -n "$s2" ] && [ "$w" -lt "$s2" ]; } || fail "old Claude Code: the warning is not before step 2 (line $w, step 2 at ${s2:-none}): $(cat "$T/old.out")"
+printf '#!/bin/bash\necho "2.1.258 (Claude Code)"\n' >"$T/fake/claude"
+ok "an old Claude Code is named in the preflight, before anything is installed"
+# The registry's home and file cells: no path segment empty or ".".
+for row in 'zz events - zz ~/a//b - x -' 'zz events - zz ~/a/ - x -' 'zz events - zz ~/. - x -' 'zz events - zz ~/./a - x -' \
+  'zz events - zz ~/a - x//y -' 'zz events - zz ~/a - . -' 'zz events - zz ~/a - ./x -' 'zz events - zz ~/a - x/. -'; do
+  printf '%s\n' "$row" >"$T/reg1"
+  [ "$(bash -c '. "$1/lib/registry.sh"; registry_rows "$2"; echo "${#AGENTS[@]} ${REG_BAD[*]}"' _ "$PLUGIN" "$T/reg1")" = "0 1" ] || fail "registry row taken: $row"
+done
+printf '%s\n' 'zz events - zz ~/.a/b - c/.d -' >"$T/reg1"
+[ "$(bash -c '. "$1/lib/registry.sh"; registry_rows "$2"; echo "${#AGENTS[@]}"' _ "$PLUGIN" "$T/reg1")" = 1 ] || fail "registry row ~/.a/b c/.d refused"
+ok "registry: a home or file cell with an empty or \".\" path segment is a bad row"
 echo PASS

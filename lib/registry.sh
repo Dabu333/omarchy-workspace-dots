@@ -22,10 +22,11 @@ declare -A COMM_OWNER=()
 #           starting with "-" (they reach command -v)
 #   comm    - or a comma list of process names, [A-Za-z0-9._-]{1,15} (the
 #           kernel's comm length), none held by an earlier row
-#   home    ~/ and then [A-Za-z0-9._/-], no ".."
+#   home    ~/ and then [A-Za-z0-9._/-], no "..", no path segment that is
+#           empty or "." (a//b, a/, ~/.)
 #   env     - or ^[A-Z_][A-Z0-9_]*$
-#   file    [A-Za-z0-9._/-], starting with [A-Za-z0-9._], no "..", not
-#           ending in /
+#   file    [A-Za-z0-9._/-], starting with [A-Za-z0-9._], no "..", no path
+#           segment that is empty or "." (a//b, a/, ., ./a)
 #   flags   - or rm-empty
 # The character test on a whole list comes first, so its unquoted split
 # meets no glob character.
@@ -42,9 +43,9 @@ registry_row() {
     for c in $4; do [[ ${#c} -le 15 && -z ${COMM_OWNER[$c]+x} ]] || return 1; done
   fi
   # shellcheck disable=SC2088 # a literal "~/", never expanded
-  [[ $5 == "~/"?* && ${5:2} != *[!A-Za-z0-9._/-]* && $5 != *..* ]] || return 1
+  [[ $5 == "~/"?* && ${5:2} != *[!A-Za-z0-9._/-]* && $5 != *..* && /${5:2}/ != *//* && /${5:2}/ != */./* ]] || return 1
   [[ $6 == - || ($6 == [A-Z_]* && $6 != *[!A-Z0-9_]*) ]] || return 1
-  [[ $7 == [A-Za-z0-9._]* && $7 != *[!A-Za-z0-9._/-]* && $7 != *..* && $7 != */ ]] || return 1
+  [[ $7 == [A-Za-z0-9._]* && $7 != *[!A-Za-z0-9._/-]* && $7 != *..* && /$7/ != *//* && /$7/ != */./* ]] || return 1
   [[ $8 == - || $8 == rm-empty ]]
 }
 
