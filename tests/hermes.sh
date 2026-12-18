@@ -225,6 +225,30 @@ if ! grep -q 'already holds the hooks; left as it is' "$W/agent.out" || grep -q 
   fail "install_agent over a rewritten block: $(cat "$W/agent.out")"
 fi
 cmp -s "$W/config.before" "$W/home/.hermes/config.yaml" || fail "install_agent over a rewritten block changed config.yaml"
+# A config.yaml whose owner's write bit is off stays read-only when the
+# block is added, also for a user who may write it all the same (root, here
+# in a user namespace where there is one): the mode decides, not the access.
+# One that is writable comes out mode 600.
+ro_install() { # ro_install <mode> [unshare -r]: the mode after install_agent over a config.yaml of that mode
+  local mode=$1; shift
+  printf 'model:\n  default: m\n' >"$W/home/.hermes/config.new"; mv -f "$W/home/.hermes/config.new" "$W/home/.hermes/config.yaml"
+  chmod "$mode" "$W/home/.hermes/config.yaml"
+  REPO=$REPO W=$W "$@" bash -c '
+    here=$REPO HOME=$W/home TMPDIR=$W/tmp
+    . "$REPO/lib/install-common.sh"
+    assume_yes=1 helper=$REPO/bin/omarchy-agent-alert PATH=$W/bin:$PATH install_agent hermes' >"$W/agent.out" 2>&1 </dev/null
+  grep -q 'omarchy-agent-alert' "$W/home/.hermes/config.yaml" || fail "install_agent over a config.yaml of mode $mode ($*): no block added: $(cat "$W/agent.out")"
+  stat -c %a "$W/home/.hermes/config.yaml"
+}
+[ "$(ro_install 444)" = 400 ] || fail "install_agent over a config.yaml of mode 444: not mode 400 afterwards"
+[ "$(ro_install 644)" = 600 ] || fail "install_agent over a config.yaml of mode 644: not mode 600 afterwards"
+as_root="not checked as root: no user namespace here"
+if unshare -r true 2>/dev/null; then
+  [ "$(ro_install 400 unshare -r)" = 400 ] || fail "install_agent as root over a config.yaml of mode 400: not mode 400 afterwards"
+  [ "$(ro_install 644 unshare -r)" = 600 ] || fail "install_agent as root over a config.yaml of mode 644: not mode 600 afterwards"
+  as_root="as root too"
+fi
+rm -f "$W/home/.hermes/config.yaml".ai-dots.bak.*
 # The uninstaller takes the block out and prints (only prints) one
 # `hermes hooks revoke '<command>'` per distinct command of the wiring: the
 # answers stay in Hermes's allowlist until revoked (hermes_cli/subcommands/
@@ -263,7 +287,7 @@ plan install <"$W/flush" >"$W/out" 2>"$W/err" || fail "a config with its toolset
 cat "$W/flush" "$BLOCK" | cmp -s - "$W/out" || fail "a config with its toolsets list in the first column: the block is not appended: $(cat "$W/out")"
 left=("$W/tmp"/*)
 [ ! -e "${left[0]}" ] || fail "a plan left its folder behind: ${left[*]##*/}"
-ok "the block as Hermes's own writers lay it out ($nr layouts) is the current one: install leaves the file as it is (no question, state present), uninstall takes the block out, the user's lines stay, and names the four commands to revoke; a document that is not plain but holds the block (and no other hooks) holds the hooks; a toolsets list in the first column gets the block"
+ok "the block as Hermes's own writers lay it out ($nr layouts) is the current one: install leaves the file as it is (no question, state present), uninstall takes the block out, the user's lines stay, and names the four commands to revoke; a document that is not plain but holds the block (and no other hooks) holds the hooks; a toolsets list in the first column gets the block; a read-only config.yaml stays read-only, by its mode ($as_root)"
 
 # --- 2. the recorded traces -------------------------------------------------------
 nf=0

@@ -410,6 +410,13 @@ same_file() {
 unchanged() {
   if [ -n "$SNAP" ]; then cmp -s -- "$SNAP" "$AGENT_TARGET"; else [ ! -e "$AGENT_TARGET" ] && [ ! -L "$AGENT_TARGET" ]; fi
 }
+# owner_ro <file>: the file is there and the write bit of its owner is off.
+# Read from its mode: -w says what this user may do, which is no for a file
+# of another user's and always yes for root.
+owner_ro() {
+  local m
+  m=$(stat -c %a -- "$1" 2>/dev/null) && [[ $m =~ ^[0-7]{1,4}$ ]] && (((8#$m & 8#200) == 0))
+}
 # write_target <plan>: AGENT_TARGET becomes the plan, through a file mktemp
 # makes next to it (mode 600: the file holds commands; mode 400 where the
 # file it replaces is one its owner made read-only), renamed over it,
@@ -422,7 +429,7 @@ write_target() {
   if [ -L "$AGENT_TARGET" ] || { [ -e "$AGENT_TARGET" ] && [ ! -f "$AGENT_TARGET" ]; } ||
     ! { tmp=$(mktemp "$(dirname "$AGENT_TARGET")/.$(basename "$AGENT_TARGET").XXXXXX") &&
       cat -- "$1" >"$tmp" && chmod 600 "$tmp" &&
-      { [ ! -e "$AGENT_TARGET" ] || [ -w "$AGENT_TARGET" ] || chmod 400 "$tmp"; }; }; then
+      { ! owner_ro "$AGENT_TARGET" || chmod 400 "$tmp"; }; }; then
     [ -z "$tmp" ] || rm -f -- "$tmp"
     fail "could not write $AGENT_PATH; it is left exactly as it was"
   fi
