@@ -11,8 +11,10 @@
   `--replace-widget` the other widget stays, and the installer prints the
   command to remove it later. `SKILL.md` has an agent ask the two
   questions separately and add `--replace-widget` only on a yes to the
-  widget. The hook entries are unchanged, so no agent asks you to review
-  them again.
+  widget. With the same eye on `uninstall.sh`: it removes the stock widget
+  only when its own step brought it back, so a stock widget you kept next
+  to ai_dots stays. The hook entries are unchanged, so no agent asks you
+  to review them again.
 - **v1.8.1**: never two rows of workspace numbers. When another
   clone of Omarchy's workspace widget (your own "My Workspaces", made by
   `omarchy plugin clone omarchy.workspaces`) holds its place in the bar,

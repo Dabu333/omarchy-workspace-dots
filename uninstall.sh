@@ -32,11 +32,13 @@ done
 # --- 3. bar plugin and its Omarchy hooks: back to the stock widget ----------
 # Disabling a clone of the stock widget puts the stock widget back in its place.
 say "Restoring the built-in omarchy.workspaces widget"
-# The stock widget in the bar next to this plugin is the user's choice
-# (answered n at install, or added back by hand): it stays below. With this
-# plugin already out of the bar, Omarchy may have put it back by itself.
+# Only a stock widget that this uninstall brings back (not in the bar now,
+# in the bar after the disables below) may go again further down. One in
+# the bar before it is the user's choice (answered n at install, added back
+# by hand, or put back by Omarchy when the user disabled this plugin) and
+# stays.
 stock_before=0
-if plugin_enabled "$plugin_id" && plugin_enabled omarchy.workspaces; then stock_before=1; fi
+if plugin_enabled omarchy.workspaces; then stock_before=1; fi
 omarchy plugin disable "$plugin_id" 2>/dev/null || true
 if [ -n "$old_plugin_id" ] && [ -f "$plugins/$old_plugin_id/.dots-sync" ]; then
   omarchy plugin disable "$old_plugin_id" 2>/dev/null || true

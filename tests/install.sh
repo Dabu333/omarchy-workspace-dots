@@ -31,7 +31,7 @@
 # to paste; y adds the hooks; a run with nothing to add asks nothing. Another
 # workspace widget in the bar is replaced only on --replace-widget or a yes on
 # the terminal, never on --yes alone (which asks nothing, on a terminal too),
-# and uninstall leaves a stock widget the user kept next to the plugin. At the end: a backup that cannot be written stops both
+# and uninstall takes away only a stock widget it brought back itself. At the end: a backup that cannot be written stops both
 # scripts before the original changes. Exit 0 when everything holds.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -529,10 +529,18 @@ printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"wsdots.mine","enabled
 ! grep -q '^omarchy plugin disable omarchy.workspaces' "$LOG" || fail "uninstall: disabled the stock widget the user kept"
 jq -e '[.[] | select(.enabled) | .id] == ["omarchy.workspaces", "wsdots.mine"]' "$REG" >/dev/null || fail "uninstall, clone and stock kept: plugin registry: $(cat "$REG")"
 # Uninstall after the plugin was disabled by hand next to My Workspaces
-# (Omarchy put the stock widget back in its place): one row is left.
+# (Omarchy put the stock widget back in its place, or it was kept there):
+# this uninstall brought nothing back, so it takes nothing away.
 printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":false,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
 "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh after a disable by hand failed"
-jq -e '[.[] | select(.enabled) | .id] == ["wsdots.mine"]' "$REG" >/dev/null || fail "uninstall after a disable by hand: plugin registry: $(cat "$REG")"
+! grep -q '^omarchy plugin disable omarchy.workspaces' "$LOG" || fail "uninstall after a disable by hand: disabled the stock widget"
+jq -e '[.[] | select(.enabled) | .id] == ["omarchy.workspaces", "wsdots.mine"]' "$REG" >/dev/null || fail "uninstall after a disable by hand: plugin registry: $(cat "$REG")"
+# Uninstall of an old install of ours kept next to My Workspaces: the stock
+# widget that disabling it brings back goes again.
+mkdir -p "$OLD"; echo 'abc dots' >"$OLD/.dots-sync"
+printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":false,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh of an old install next to My Workspaces failed"
+jq -e '[.[] | select(.enabled) | .id] == ["wsdots.mine"]' "$REG" >/dev/null || fail "uninstall, old install next to My Workspaces: plugin registry: $(cat "$REG")"
 # A clone that cannot be disabled: the plugin is enabled all the same, the
 # rest is installed, and the warning names the command.
 two_rows true; echo wsdots.mine >"$T/fail-disable"; : >"$LOG"
