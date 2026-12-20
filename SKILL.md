@@ -1,6 +1,6 @@
 ---
 name: omarchy-workspace-dots
-description: Install or adapt "ai_dots" v1.8.1 — a per-workspace status light in the Omarchy bar for coding-agent sessions, Claude Code, Codex, Hermes, Antigravity and Grok Build today (see docs/agents/; white = working, yellow = needs input, green = finished, red = turn failed, Claude Code and Hermes only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
+description: Install or adapt "ai_dots" v1.8.2 — a per-workspace status light in the Omarchy bar for coding-agent sessions, Claude Code, Codex, Hermes, Antigravity and Grok Build today (see docs/agents/; white = working, yellow = needs input, green = finished, red = turn failed, Claude Code and Hermes only; several sessions per workspace, dots follow moved windows; green, red and yellow also play a sound). Use when a user on Omarchy/Hyprland asks to see from the bar which workspace's AI session is running, done or blocked.
 ---
 
 # ai_dots — agent instructions
@@ -56,13 +56,17 @@ adds and asks `Add the hooks? [y/N]` (Enter = no; "no" leaves the file alone,
 installs the rest and prints the block to paste). An agent has no terminal on
 stdin, and there the installer stops before any change: ask the user whether
 the hooks may be added, and on their yes run `install.sh --yes`.
-`--yes` also answers the installer's other question: when another workspace
-widget is in the bar (the user's own clone, often "My Workspaces"; `omarchy
-plugin list --json` shows it `enabled` with `clonedFrom: "omarchy.workspaces"`),
-it is disabled so ai_dots takes its place (its folder stays). Ask the user
-about that too before running `--yes`; on their no, run `install.sh --yes`
-anyway and tell them the bar shows two rows until they run
-`omarchy plugin disable <id>`.
+The installer's other question is a separate one, and `--yes` does not
+answer it: when another workspace widget is in the bar (the user's own
+clone, often "My Workspaces", or Omarchy's own `omarchy.workspaces` next to
+ai_dots; `omarchy plugin list --json` shows it `enabled`, a clone with
+`clonedFrom: "omarchy.workspaces"`), it can be disabled so ai_dots takes its
+place (its folder stays). Ask the user about the hooks and about that widget
+as two questions. Only on their yes to the widget add `--replace-widget`
+(`install.sh --yes --replace-widget`). On their no, leave `--replace-widget`
+out: the installer keeps that widget, and the bar shows two rows until they
+run `omarchy plugin disable <id>`. Never add `--replace-widget` without
+their yes to that question.
 When `codex` is on the `PATH`, the installer puts the same question for
 Codex's `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when set; nine hooks,
 `hooks/codex-hooks.json`), and `--yes` answers both: ask the user about both

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "dabu333.workspace-dots",
   "name": "ai_dots",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "author": "Dabu333",
   "license": "MIT",
   "description": "Stop cycling through workspaces to check. Run AI coding agents on several workspaces and stay on the one in front of you: every workspace number in the bar gets a dot for its agent (working, needs you, finished, failed), and a sound plays when a session finishes, fails or needs you. Works with Claude Code, Codex, Hermes, Antigravity and Grok Build.",
