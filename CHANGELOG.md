@@ -1,6 +1,20 @@
 # Changelog
 
-- **v1.8.0** (this): Hermes, Antigravity and Grok Build sessions get dots
+- **v1.8.1** (this): never two rows of workspace numbers. When another
+  clone of Omarchy's workspace widget (your own "My Workspaces", made by
+  `omarchy plugin clone omarchy.workspaces`) holds its place in the bar,
+  Omarchy added ai_dots next to it instead of in its place. `install.sh` now
+  asks to replace such a widget (`--yes` answers yes): it disables it, so
+  the stock widget returns to its place, and enables ai_dots there; the
+  other plugin's folder stays. The stock widget next to ai_dots is asked
+  about the same way, and an old install of ours next to such a clone gets
+  both questions. When a widget cannot be disabled, ai_dots is enabled all
+  the same and the command to finish by hand is printed. `uninstall.sh` no
+  longer moves the restored stock widget to the end of the bar's left
+  section, and leaves one row when your own clone stays in the bar. Names
+  and ids of other plugins are printed without control characters. The bar is changed
+  only through `omarchy plugin enable/disable`.
+- **v1.8.0**: Hermes, Antigravity and Grok Build sessions get dots
   too, in the same pills. `install.sh` wires an agent only when its program
   is on your `PATH` (`hermes`; `agy` or `antigravity`; `grok`), and asks
   before each file it changes: nine hooks as a `hooks:` block appended to

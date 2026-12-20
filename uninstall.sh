@@ -37,7 +37,17 @@ if [ -n "$old_plugin_id" ] && [ -f "$plugins/$old_plugin_id/.dots-sync" ]; then
   omarchy plugin disable "$old_plugin_id" 2>/dev/null || true
   rm -rf -- "${plugins:?}/$old_plugin_id"
 fi
-omarchy plugin enable omarchy.workspaces left 2>/dev/null || true
+# That restore already happened in place. Enabling it again with a section
+# would move it to that section's end (after a spacer, say), so it is
+# enabled only when no workspace widget is left in the bar at all. When the
+# user's own clone stayed next to this plugin (answered n at install), the
+# restored stock widget would be a second row beside it: it goes.
+left=$(other_workspace_widgets "$plugin_id")
+if [ -z "$left" ]; then
+  omarchy plugin enable omarchy.workspaces left 2>/dev/null || true
+elif grep -q $'^omarchy\.workspaces\t' <<<"$left" && grep -qv $'^omarchy\.workspaces\t' <<<"$left"; then
+  omarchy plugin disable omarchy.workspaces 2>/dev/null || true
+fi
 rm -rf -- "${plugins:?}/${plugin_id:?}/build"
 rm -f "$HOME/.config/omarchy/hooks/post-update.d/omarchy-workspace-dots.hook" \
       "$HOME/.config/omarchy/hooks/post-boot.d/omarchy-workspace-dots.hook"

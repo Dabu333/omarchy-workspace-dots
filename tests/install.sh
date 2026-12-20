@@ -62,16 +62,28 @@ REG="$T/plugins.json"
 ID=$(jq -r .id "$REPO/manifest.json")
 PLUGIN="$HOME/.config/omarchy/plugins/$ID"
 mkdir -p "$PLUGIN" && cp -r "$REPO"/{manifest.json,install.sh,uninstall.sh,Workspaces.qml,bin,lib,hooks,plugin,assets} "$PLUGIN/"
-printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"%s","enabled":false}]\n' "$ID" >"$REG"
+printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"%s","enabled":false,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"
 cat >"$T/fake/omarchy" <<FAKE
 #!/bin/bash
 printf 'omarchy %s\n' "\$*" >>'$LOG'
 reg='$REG'
-set_enabled() { jq --arg id "\$1" --argjson on "\$2" 'map(if .id == \$id then .enabled = \$on else . end)' "\$reg" >"\$reg.tmp" && mv "\$reg.tmp" "\$reg"; }
+# Omarchy's clone rules (PluginRegistry.qml): enabling a clone takes its
+# source's place when the source is in the bar (the source leaves), else it
+# is added next to it; enabling a built-in puts an active clone of it away;
+# disabling an active clone brings its source back in its place.
+[ "\$1 \$2" = "plugin disable" ] && grep -qxF -- "\$3" '$T/fail-disable' 2>/dev/null && exit 1
+reg_jq() { jq --arg id "\$1" "\$2" "\$reg" >"\$reg.tmp" && mv "\$reg.tmp" "\$reg"; }
 case "\$1 \$2" in
   "plugin list") [ "\${3:-}" = --json ] && cat "\$reg"; exit 0 ;;
-  "plugin enable")  set_enabled "\$3" true ;;
-  "plugin disable") set_enabled "\$3" false ;;
+  "plugin enable") reg_jq "\$3" '(map(select(.id == \$id))[0].clonedFrom // "") as \$src
+    | map(if .id == \$id then .enabled = true
+          elif \$src != "" and .id == \$src then .enabled = false
+          elif (\$id | startswith("omarchy.")) and (.clonedFrom // "") == \$id then .enabled = false
+          else . end)' ;;
+  "plugin disable") reg_jq "\$3" '(map(select(.id == \$id and .enabled))[0].clonedFrom // "") as \$src
+    | map(if .id == \$id then .enabled = false
+          elif \$src != "" and .id == \$src then .enabled = true
+          else . end)' ;;
   "restart shell"|"pkg add") ;;
   *) echo "fake omarchy: unexpected: \$*" >&2; exit 1 ;;
 esac
@@ -282,7 +294,7 @@ $(ours)"
 [ "$(jq -r '.model, .permissions.allow[0]' "$SETTINGS" | paste -sd,)" = "opus,Bash(ls:*)" ] || fail "uninstall: other settings changed"
 ! grep -q '^sudo' "$LOG" || fail "uninstall: called sudo: $(grep '^sudo' "$LOG")"
 [ -x "$PLUGIN/bin/omarchy-agent-alert" ] || fail "uninstall: removed the helper from the plugin folder"
-grep -q '^omarchy plugin enable omarchy.workspaces left$' "$LOG" || fail "uninstall: stock widget not re-enabled"
+! grep -q '^omarchy plugin enable omarchy.workspaces' "$LOG" || fail "uninstall: enabled the stock widget again, which moves it from its restored place"
 jq -e --arg id "$ID" 'any(.[]; .id == "omarchy.workspaces" and .enabled) and any(.[]; .id == $id and (.enabled | not))' "$REG" >/dev/null || fail "uninstall: plugin registry: $(cat "$REG")"
 [ ! -e "$PLUGIN/build" ] || fail "uninstall: build/ remains"
 [ -f "$PLUGIN/manifest.json" ] || fail "uninstall: removed the plugin folder; that is omarchy plugin remove's job"
@@ -413,7 +425,7 @@ ok "install without the plugin folder: refused, pointing at omarchy plugin add"
 # --- an old install: the <user>.workspaces clone gives way --------------------
 OLD="$HOME/.config/omarchy/plugins/wsdots.workspaces"
 mkdir -p "$OLD"; echo '// old build' >"$OLD/Workspaces.qml"; echo 'abc dots' >"$OLD/.dots-sync"
-printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true},{"id":"%s","enabled":true}]\n' "$ID" >"$REG"
+printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"
 : >"$LOG"
 "$PLUGIN/install.sh" --yes >"$T/install.6.out" 2>&1 || fail "install.sh over an old clone failed:
 $(cat "$T/install.6.out")"
@@ -430,6 +442,74 @@ mkdir -p "$OLD"; echo '// the user'"'"'s own clone' >"$OLD/Workspaces.qml"
 [ -f "$OLD/Workspaces.qml" ] || fail "migration: removed a <user>.workspaces clone that was not ours"
 ! grep -q '^omarchy plugin disable wsdots.workspaces' "$LOG" || fail "migration: disabled a clone that was not ours"
 ok "old install: the <user>.workspaces clone holding .dots-sync is disabled and removed, the plugin takes its place; a foreign clone stays"
+
+# --- another workspace widget in the bar: replaced after asking (issue #41) ---
+# "My Workspaces", the user's own clone of the stock widget, holds the stock
+# widget's place: enabled as is, the plugin would be added next to it.
+MINE="$HOME/.config/omarchy/plugins/wsdots.mine"
+mkdir -p "$MINE"; echo '// the user'"'"'s own clone' >"$MINE/Workspaces.qml"
+two_rows() { printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.mine","name":"My \\u001b[31mWorkspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":%s,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" "$1" >"$REG"; }
+two_rows false; : >"$LOG"
+"$PLUGIN/install.sh" --yes >"$T/install.8.out" 2>&1 || fail "install.sh next to My Workspaces failed:
+$(cat "$T/install.8.out")"
+[ "$(grep '^omarchy plugin \(enable\|disable\)' "$LOG" | paste -sd'|')" = "omarchy plugin disable wsdots.mine|omarchy plugin enable $ID" ] ||
+  fail "other clone: wrong enable/disable order: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
+jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == [$id]' "$REG" >/dev/null || fail "other clone: plugin registry: $(cat "$REG")"
+[ -f "$MINE/Workspaces.qml" ] || fail "other clone: its folder is gone"
+grep -qF '"My [31mWorkspaces" (wsdots.mine)' "$T/install.8.out" || fail "other clone: the question does not name it:
+$(cat "$T/install.8.out")"
+! grep -q $'\033\[31m' "$T/install.8.out" || fail "other clone: a control character of its name reached the terminal"
+# Both already in the bar (an install before this fix): the plugin moves to
+# the clone's place, the stock widget does not stay.
+two_rows true; : >"$LOG"
+"$PLUGIN/install.sh" --yes >"$T/install.9.out" 2>&1 || fail "install.sh with two rows failed"
+[ "$(grep '^omarchy plugin \(enable\|disable\)' "$LOG" | paste -sd'|')" = "omarchy plugin disable $ID|omarchy plugin disable wsdots.mine|omarchy plugin enable $ID" ] ||
+  fail "two rows: wrong enable/disable order: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
+jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == [$id]' "$REG" >/dev/null || fail "two rows: plugin registry: $(cat "$REG")"
+# Answered n: the clone stays, the plugin is enabled, the warning names the command.
+two_rows false; : >"$LOG"
+printf 'n\n' | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.10.out" 2>&1 || fail "install.sh, My Workspaces answered n, failed"
+! grep -q '^omarchy plugin disable' "$LOG" || fail "answered n: disabled something: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
+jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == ["wsdots.mine", $id]' "$REG" >/dev/null || fail "answered n: plugin registry: $(cat "$REG")"
+grep -q 'omarchy plugin disable wsdots.mine' "$T/install.10.out" || fail "answered n: no command to remove it later"
+# The stock widget next to the plugin: asked, removed.
+printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/install.sh" --yes >"$T/install.11.out" 2>&1 || fail "install.sh next to the stock widget failed"
+[ "$(grep '^omarchy plugin \(enable\|disable\)' "$LOG" | paste -sd'|')" = "omarchy plugin disable omarchy.workspaces" ] ||
+  fail "stock next to it: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
+# Uninstall with My Workspaces back in the bar: the stock widget is not added.
+printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":false,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh next to My Workspaces failed"
+! grep -q '^omarchy plugin enable omarchy.workspaces' "$LOG" || fail "uninstall: added the stock widget next to My Workspaces"
+# Uninstall with My Workspaces kept next to the plugin (answered n): the
+# stock widget that disabling the plugin brings back goes again.
+two_rows true; : >"$LOG"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh next to a kept My Workspaces failed"
+jq -e '[.[] | select(.enabled) | .id] == ["wsdots.mine"]' "$REG" >/dev/null || fail "uninstall, clone kept: plugin registry: $(cat "$REG")"
+# A clone that cannot be disabled: the plugin is enabled all the same, the
+# rest is installed, and the warning names the command.
+two_rows true; echo wsdots.mine >"$T/fail-disable"; : >"$LOG"
+"$PLUGIN/install.sh" --yes >"$T/install.12.out" 2>&1 || fail "install.sh with a clone that cannot be disabled failed:
+$(cat "$T/install.12.out")"
+rm -f "$T/fail-disable"
+jq -e --arg id "$ID" 'any(.[]; .id == $id and .enabled)' "$REG" >/dev/null || fail "failed disable: plugin not enabled: $(cat "$REG")"
+grep -q 'omarchy plugin disable wsdots.mine' "$T/install.12.out" || fail "failed disable: no command named"
+[ -f "$PLUGIN/build/Workspaces.qml" ] || fail "failed disable: the rest was not installed"
+# An old install of ours and My Workspaces, all three in the bar: both give way.
+mkdir -p "$OLD"; echo 'abc dots' >"$OLD/.dots-sync"
+printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/install.sh" --yes >"$T/install.13.out" 2>&1 || fail "install.sh, old install and My Workspaces, failed"
+jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == [$id]' "$REG" >/dev/null || fail "old install and My Workspaces: plugin registry: $(cat "$REG")"
+# Names and ids from third-party manifests reach the terminal clean: an id
+# that is no plain folder name is skipped, control and format characters
+# leave the name.
+printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"evil\\u001b]0;x\\u0007.ws","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"wsdots.mine","name":"My \\u202eWorkspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/install.sh" --yes >"$T/install.14.out" 2>&1 || fail "install.sh next to an odd id failed"
+! grep -q 'evil' "$T/install.14.out" "$LOG" || fail "odd id: printed or acted on"
+grep -q '"My Workspaces" (wsdots.mine)' "$T/install.14.out" || fail "odd name: the format character stayed: $(grep -a wsdots.mine "$T/install.14.out")"
+"$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install after the clone tests failed"
+rm -rf "$MINE"
+ok "another workspace widget in the bar: replaced at its place (--yes), also after an old install; kept on n or a failed disable, with the command named; the stock one next to the plugin removed; uninstall leaves one row; odd ids and names stay off the terminal"
 
 # --- Codex: hooks.json in the Codex home ----------------------------------------
 # Without codex on PATH (every run above) the installer touches no Codex file.
