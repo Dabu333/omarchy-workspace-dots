@@ -82,8 +82,19 @@ done
 # omarchy-workspace-dots-sync builds from the installed stock widget plus
 # plugin/workspaces-dots.patch (step 5); the Omarchy hooks rebuild it after
 # every update. build/ is git-ignored, so `omarchy plugin update` stays clean.
-plugin_enabled() { # plugin_enabled <id>
-  omarchy plugin list --json | jq -e --arg id "$1" 'any(.[]; .id == $id and .enabled == true)' >/dev/null 2>&1
+#
+# Two workspace widgets in the bar is never the goal. Enabling this plugin
+# takes the stock widget's place only when the stock widget is in the bar;
+# when another clone of it (the user's own "My Workspaces") holds that place,
+# Omarchy appends this plugin instead, and the bar shows two number rows.
+# So another clone is replaced first, after asking (--yes answers yes):
+# disabling it puts the stock widget back in its place, and enabling this
+# plugin takes that place. Its folder stays; it is the user's.
+ask_replace() { # ask_replace <question>
+  local answer
+  if [ "$assume_yes" = 1 ]; then say "$1 Yes (--yes)"; return 0; fi
+  read -r -p "$1 [Y/n] " answer || answer=n
+  case $answer in ''|[Yy]*) return 0 ;; *) return 1 ;; esac
 }
 old_plugin_dir="$plugins/$old_plugin_id"
 if [ -n "$old_plugin_id" ] && [ -f "$old_plugin_dir/.dots-sync" ]; then
@@ -95,9 +106,45 @@ if [ -n "$old_plugin_id" ] && [ -f "$old_plugin_dir/.dots-sync" ]; then
   omarchy plugin disable "$old_plugin_id" || true
   rm -rf -- "${old_plugin_dir:?}"
   omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
-elif ! plugin_enabled "$plugin_id"; then
-  say "Enabling $plugin_id in place of Omarchy's workspace widget"
-  omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
+else
+  clones=() kept=()
+  while IFS=$'\t' read -r id name; do
+    [ "$id" = omarchy.workspaces ] || clones+=("$id"$'\t'"$name")
+  done < <(other_workspace_widgets "$plugin_id")
+  if [ ${#clones[@]} -gt 0 ]; then
+    replace=()
+    for c in "${clones[@]}"; do
+      if ask_replace "Your bar has another workspace widget, \"${c#*$'\t'}\" (${c%%$'\t'*}). Replace it with $plugin_id, at its place?"; then
+        replace+=("${c%%$'\t'*}")
+      else
+        kept+=("${c%%$'\t'*}")
+      fi
+    done
+    if [ ${#replace[@]} -gt 0 ]; then
+      if plugin_enabled "$plugin_id"; then omarchy plugin disable "$plugin_id" || true; fi
+      for id in "${replace[@]}"; do
+        say "Disabling $id (its folder stays; 'omarchy plugin enable $id' brings it back)"
+        omarchy plugin disable "$id" || fail "could not disable $id"
+      done
+    fi
+  fi
+  if ! plugin_enabled "$plugin_id"; then
+    say "Enabling $plugin_id in place of Omarchy's workspace widget"
+    omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
+  fi
+  for id in "${kept[@]}"; do
+    warn "kept $id: the bar shows two workspace widgets. To keep only $plugin_id: omarchy plugin disable $id"
+  done
+fi
+# The stock widget next to this plugin (added back by hand, or left by an
+# older Omarchy): the same question, for the same reason.
+if plugin_enabled "$plugin_id" && plugin_enabled omarchy.workspaces; then
+  if ask_replace "Your bar also shows Omarchy's own workspace widget (omarchy.workspaces). Remove it, so only $plugin_id shows the workspaces?"; then
+    say "Disabling omarchy.workspaces ('omarchy plugin enable omarchy.workspaces' brings it back)"
+    omarchy plugin disable omarchy.workspaces || fail "could not disable omarchy.workspaces"
+  else
+    warn "kept omarchy.workspaces: the bar shows two workspace widgets. To keep only $plugin_id: omarchy plugin disable omarchy.workspaces"
+  fi
 fi
 omarchy_hooks="$HOME/.config/omarchy/hooks"
 for event in post-update post-boot; do
@@ -155,7 +202,7 @@ for a in "${AGENTS[@]}"; do
 done
 cat <<DONE
 
-Installed ai_dots v1.8.0.
+Installed ai_dots v1.8.1.
   plugin : $plugin_root  (id $plugin_id; helper, sounds and widget builder run from here)
   widget : $plugin_dir  (built from the stock widget + workspaces-dots.patch)
   sync   : $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook  (rebuild the widget after an Omarchy update)

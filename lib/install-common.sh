@@ -60,6 +60,23 @@ say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
+# The bar, as Omarchy reports it: for a bar widget, `enabled` in
+# `omarchy plugin list --json` means "has a place in the bar". Read only
+# through Omarchy's CLI; shell.json is never edited here.
+plugin_enabled() { # plugin_enabled <id>
+  omarchy plugin list --json | jq -e --arg id "$1" 'any(.[]; .id == $id and .enabled == true)' >/dev/null 2>&1
+}
+# Every workspace widget in the bar other than <id>: the stock one and any
+# clone of it (`omarchy plugin clone omarchy.workspaces` makes one, "My
+# Workspaces"), one per line as "<id><TAB><name>". The name comes from a
+# third-party manifest: control characters are dropped before it is printed.
+other_workspace_widgets() { # other_workspace_widgets <id>
+  omarchy plugin list --json 2>/dev/null | jq -r --arg me "$1" '.[]
+    | select(.enabled == true and .id != $me
+             and (.id == "omarchy.workspaces" or .clonedFrom == "omarchy.workspaces"))
+    | "\(.id)\t\((.name // .id) | gsub("\\p{Cc}"; ""))"'
+}
+
 # Back up the file settings.json resolves to, next to it (a symlink into an
 # encrypted drive keeps its backups there), and keep two: this one and the
 # newest before it. Only <target>.ai-dots.bak.<epoch> is ours: any other
