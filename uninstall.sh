@@ -32,6 +32,13 @@ done
 # --- 3. bar plugin and its Omarchy hooks: back to the stock widget ----------
 # Disabling a clone of the stock widget puts the stock widget back in its place.
 say "Restoring the built-in omarchy.workspaces widget"
+# Only a stock widget that this uninstall brings back (not in the bar now,
+# in the bar after the disables below) may go again further down. One in
+# the bar before it is the user's choice (answered n at install, added back
+# by hand, or put back by Omarchy when the user disabled this plugin) and
+# stays.
+stock_before=0
+if plugin_enabled omarchy.workspaces; then stock_before=1; fi
 omarchy plugin disable "$plugin_id" 2>/dev/null || true
 if [ -n "$old_plugin_id" ] && [ -f "$plugins/$old_plugin_id/.dots-sync" ]; then
   omarchy plugin disable "$old_plugin_id" 2>/dev/null || true
@@ -41,11 +48,13 @@ fi
 # would move it to that section's end (after a spacer, say), so it is
 # enabled only when no workspace widget is left in the bar at all. When the
 # user's own clone stayed next to this plugin (answered n at install), the
-# restored stock widget would be a second row beside it: it goes.
+# stock widget that only this uninstall brought back would be a second row
+# beside it: it goes again. One the user had in the bar before stays.
 left=$(other_workspace_widgets "$plugin_id")
 if [ -z "$left" ]; then
   omarchy plugin enable omarchy.workspaces left 2>/dev/null || true
-elif grep -q $'^omarchy\.workspaces\t' <<<"$left" && grep -qv $'^omarchy\.workspaces\t' <<<"$left"; then
+elif [ "$stock_before" = 0 ] && grep -q $'^omarchy\.workspaces\t' <<<"$left" && grep -qv $'^omarchy\.workspaces\t' <<<"$left"; then
+  say "Your own workspace widget is in the bar: the restored omarchy.workspaces goes again ('omarchy plugin enable omarchy.workspaces' brings it back)"
   omarchy plugin disable omarchy.workspaces 2>/dev/null || true
 fi
 rm -rf -- "${plugins:?}/${plugin_id:?}/build"

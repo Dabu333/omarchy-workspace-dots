@@ -179,7 +179,7 @@ omarchy plugin add https://github.com/Dabu333/omarchy-workspace-dots
 Omarchy's own workspace widget in the bar. If another workspace widget
 holds that place (for example "My Workspaces", made by `omarchy plugin
 clone omarchy.workspaces`), `install.sh` asks to replace it, so the bar never
-shows two rows of workspace numbers. Beyond that it puts **one
+shows two rows of workspace numbers; answer n and it stays. Beyond that it puts **one
 question**, before it changes Claude Code's settings, and asks for **no
 `sudo` password** unless one of three small packages is missing (see
 [What the installer does](docs/install.md#what-the-installer-does)).
@@ -334,7 +334,7 @@ by printing the one `sudo rm -rf …` command that removes them.
 | No dot for Codex sessions, while Claude Code's dots work | Codex has not run the hooks yet: `/hooks` inside Codex, and confirm the nine entries titled `ai_dots: update the workspace dot`. None listed there → `jq 'keys' ~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when that is set); no file or none of the nine events → re-run `install.sh` and answer y to the Codex question. |
 | No dot for Hermes sessions | Hermes has not been allowed to run the hooks yet, or the session was running before the install: start `hermes` anew in a terminal and answer y to each "Allow this hook to run?". `grep -c omarchy-agent-alert ~/.hermes/config.yaml` prints 0 → re-run `install.sh` and answer y to the Hermes question. |
 | No dot for Antigravity sessions | `agy --version` and `antigravity --version`: a CLI older than 1.5.22 writes nothing; update it. |
-| Two rows of workspace numbers | Another workspace widget is in the bar next to ai_dots: `omarchy plugin list \| grep -i workspaces` lists every one marked `enabled`. Re-run `~/.config/omarchy/plugins/dabu333.workspace-dots/install.sh` and answer Y: it replaces the other one at its place (its folder stays; `omarchy plugin enable <id>` brings it back). |
+| Two rows of workspace numbers | Another workspace widget is in the bar next to ai_dots: `omarchy plugin list \| grep -i workspaces` lists every one marked `enabled`. Re-run `~/.config/omarchy/plugins/dabu333.workspace-dots/install.sh` and answer Y (or add `--replace-widget`): it replaces the other one at its place (its folder stays; `omarchy plugin enable <id>` brings it back). |
 | Workspace numbers are there, but no dots (for example after dragging the workspaces off the bar and putting them back) | `omarchy plugin list \| grep -iE 'dots\|workspaces'`. `omarchy.workspaces enabled` and `dabu333.workspace-dots disabled` means the bar shows Omarchy's stock widget, which has no dots. Removing ai_dots from the bar takes the dots with it; putting back `omarchy.workspaces` brings the numbers back without them. Fix: `omarchy plugin enable dabu333.workspace-dots`; it takes the stock widget's place. |
 | Entry has `"win": []` or the dot is on the wrong workspace | The window was not resolved; you are probably in a multiplexer. `tr '\0' '\n' </proc/$(pgrep -x claude \| head -1)/environ \| grep -i herdr` — if herdr, make sure `ss` (iproute2) is installed. |
 | Yellow never turns white after approval | Check the approved tool has finished; then `jq '.sessions[].open' ~/.local/state/omarchy/agent-alerts.json` — an entry that never clears means `PostToolUse` / `PostToolUseFailure` are not hooked (`/hooks`, or re-run `install.sh`). |

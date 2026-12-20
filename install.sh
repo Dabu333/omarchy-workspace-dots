@@ -1,25 +1,31 @@
 #!/bin/bash
 # ai_dots — installer. Idempotent; safe to re-run.
-# Asks before it replaces another workspace widget in the bar and before it
-# changes an agent's hooks file (--yes answers yes; "no" leaves
-# the file alone and installs the rest). A hooks file is backed up as
-# <file>.ai-dots.bak.<epoch> next to the file it resolves to, only when the merge
-# changes it; the newest two are kept.
+# Asks before it changes an agent's hooks file (--yes answers yes; "no" leaves
+# the file alone and installs the rest), and, separately, before it replaces
+# another workspace widget in the bar (--replace-widget answers yes; "no", or
+# --yes without --replace-widget, keeps that widget). A hooks file is
+# backed up as <file>.ai-dots.bak.<epoch> next to the file it resolves to,
+# only when the merge changes it; the newest two are kept.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/install-common.sh
 . "$here/lib/install-common.sh"
 
-assume_yes=0
+assume_yes=0 replace_widget=0
 for arg in "$@"; do
   case $arg in
   --yes|-y) assume_yes=1 ;;
+  --replace-widget) replace_widget=1 ;;
   -h|--help)
     cat <<USAGE
-Usage: install.sh [--yes]
-  --yes, -y   add the hooks of every agent found, and replace another
-              workspace widget in the bar, without asking
+Usage: install.sh [--yes] [--replace-widget]
+  --yes, -y          add the hooks of every agent found, and ask nothing
+  --replace-widget   replace another workspace widget in the bar (your own
+                     clone of it, or Omarchy's own next to ai_dots) without
+                     asking
+Without a terminal, --yes is needed. With --yes, another workspace widget
+stays in the bar unless --replace-widget is given.
 USAGE
     exit 0 ;;
   *) fail "unknown option: $arg (see install.sh --help)" ;;
@@ -30,7 +36,7 @@ done
 # Step 3 asks before it changes an agent's hooks file. With nobody to ask,
 # stop here, before anything is installed.
 [ "$assume_yes" = 1 ] || [ -t 0 ] ||
-  fail "no terminal to ask on before changing the agents' hooks files; run 'install.sh --yes' to add the hooks without being asked"
+  fail "no terminal to ask on before changing the agents' hooks files; run 'install.sh --yes' to add the hooks without being asked (--replace-widget is a separate answer: add it only to also replace another workspace widget in the bar)"
 for c in omarchy hyprctl; do
   command -v "$c" >/dev/null 2>&1 || fail "missing '$c' — is this Omarchy?"
 done
@@ -89,12 +95,16 @@ done
 # takes the stock widget's place only when the stock widget is in the bar;
 # when another clone of it (the user's own "My Workspaces") holds that place,
 # Omarchy appends this plugin instead, and the bar shows two number rows.
-# So another clone is replaced first, after asking (--yes answers yes):
-# disabling it puts the stock widget back in its place, and enabling this
-# plugin takes that place. Its folder stays; it is the user's.
-ask_replace() { # ask_replace <question>
+# So another clone is replaced first, after asking: disabling it puts the
+# stock widget back in its place, and enabling this plugin takes that place.
+# Its folder stays; it is the user's. Only --replace-widget or a yes on the
+# terminal replaces it. --yes is the hooks' answer and never this one: a run
+# with --yes asks nothing (it may have no one watching the prompt, in a pty
+# or with stderr in a file), so without --replace-widget the widget stays.
+ask_replace() { # ask_replace <question>: 0 = replace
   local answer
-  if [ "$assume_yes" = 1 ]; then say "$1 Yes (--yes)"; return 0; fi
+  if [ "$replace_widget" = 1 ]; then say "$1 Yes (--replace-widget)"; return 0; fi
+  if [ "$assume_yes" = 1 ] || [ ! -t 0 ]; then say "$1 No (--yes does not answer this; --replace-widget does)"; return 1; fi
   read -r -p "$1 [Y/n] " answer || answer=n
   case $answer in ''|[Yy]*) return 0 ;; *) return 1 ;; esac
 }
@@ -136,7 +146,7 @@ if ! plugin_enabled "$plugin_id"; then
   omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
 fi
 for id in "${kept[@]}"; do
-  warn "kept $id: the bar shows two workspace widgets. To keep only $plugin_id: omarchy plugin disable $id"
+  warn "kept $id: the bar shows two workspace widgets. To keep only $plugin_id: omarchy plugin disable $id (or run this installer again with --replace-widget)"
 done
 # The stock widget next to this plugin (added back by hand, or left by an
 # older Omarchy): the same question, for the same reason.
@@ -145,7 +155,7 @@ if plugin_enabled "$plugin_id" && plugin_enabled omarchy.workspaces; then
     say "Disabling omarchy.workspaces ('omarchy plugin enable omarchy.workspaces' brings it back)"
     omarchy plugin disable omarchy.workspaces || fail "could not disable omarchy.workspaces"
   else
-    warn "kept omarchy.workspaces: the bar shows two workspace widgets. To keep only $plugin_id: omarchy plugin disable omarchy.workspaces"
+    warn "kept omarchy.workspaces: the bar shows two workspace widgets. To keep only $plugin_id: omarchy plugin disable omarchy.workspaces (or run this installer again with --replace-widget)"
   fi
 fi
 omarchy_hooks="$HOME/.config/omarchy/hooks"
@@ -204,7 +214,7 @@ for a in "${AGENTS[@]}"; do
 done
 cat <<DONE
 
-Installed ai_dots v1.8.1.
+Installed ai_dots v1.8.2.
   plugin : $plugin_root  (id $plugin_id; helper, sounds and widget builder run from here)
   widget : $plugin_dir  (built from the stock widget + workspaces-dots.patch)
   sync   : $omarchy_hooks/{post-update,post-boot}.d/omarchy-workspace-dots.hook  (rebuild the widget after an Omarchy update)

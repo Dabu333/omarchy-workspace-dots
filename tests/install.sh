@@ -26,9 +26,12 @@
 # backup left behind. Then: the installer refuses without the plugin folder
 # and from a folder that is not the plugin folder, and it swaps an old <user>.workspaces clone for the plugin. Before all that,
 # the question the installer asks before it changes settings.json: refused
-# without a terminal unless --yes; n and Enter leave the file alone (none is
-# created) and print the block to paste; y adds the hooks; a run with nothing
-# to add asks nothing. At the end: a backup that cannot be written stops both
+# without a terminal unless --yes (--replace-widget alone is no answer to
+# it); n and Enter leave the file alone (none is created) and print the block
+# to paste; y adds the hooks; a run with nothing to add asks nothing. Another
+# workspace widget in the bar is replaced only on --replace-widget or a yes on
+# the terminal, never on --yes alone (which asks nothing, on a terminal too),
+# and uninstall takes away only a stock widget it brought back itself. At the end: a backup that cannot be written stops both
 # scripts before the original changes. Exit 0 when everything holds.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -201,6 +204,12 @@ cmp -s "$T/before.json" "$T/drive/settings.json" || fail "no terminal: settings.
 [ -f "$HOME/.local/bin/omarchy-agent-alert" ] || fail "no terminal: the old helper copy was already removed"
 [ -z "$(ls "$T/drive"/settings.json.ai-dots.bak.[0-9]* 2>/dev/null)" ] || fail "no terminal: a backup was written"
 ok "no terminal and no --yes: refused before any change, pointing at --yes"
+# --replace-widget is consent for the widget only, never for the hooks.
+if "$PLUGIN/install.sh" --replace-widget </dev/null >"$T/install.notty2.out" 2>&1; then fail "install.sh ran without a terminal on --replace-widget alone"; fi
+grep -q -- '--yes' "$T/install.notty2.out" || fail "no terminal, --replace-widget alone: the error does not name --yes"
+[ ! -s "$LOG" ] || fail "no terminal, --replace-widget alone: the installer already acted: $(cat "$LOG")"
+"$PLUGIN/install.sh" --help | grep -q -- '--replace-widget' || fail "--help does not name --replace-widget"
+ok "no terminal, --replace-widget alone: refused before any change; --help names it"
 
 # --- asked on a terminal, answered n: settings.json stays, the rest installs --
 # `script` gives the installer a terminal on stdin and types the answer.
@@ -450,7 +459,7 @@ MINE="$HOME/.config/omarchy/plugins/wsdots.mine"
 mkdir -p "$MINE"; echo '// the user'"'"'s own clone' >"$MINE/Workspaces.qml"
 two_rows() { printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.mine","name":"My \\u001b[31mWorkspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":%s,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" "$1" >"$REG"; }
 two_rows false; : >"$LOG"
-"$PLUGIN/install.sh" --yes >"$T/install.8.out" 2>&1 || fail "install.sh next to My Workspaces failed:
+"$PLUGIN/install.sh" --yes --replace-widget >"$T/install.8.out" 2>&1 || fail "install.sh next to My Workspaces failed:
 $(cat "$T/install.8.out")"
 [ "$(grep '^omarchy plugin \(enable\|disable\)' "$LOG" | paste -sd'|')" = "omarchy plugin disable wsdots.mine|omarchy plugin enable $ID" ] ||
   fail "other clone: wrong enable/disable order: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
@@ -462,19 +471,46 @@ $(cat "$T/install.8.out")"
 # Both already in the bar (an install before this fix): the plugin moves to
 # the clone's place, the stock widget does not stay.
 two_rows true; : >"$LOG"
-"$PLUGIN/install.sh" --yes >"$T/install.9.out" 2>&1 || fail "install.sh with two rows failed"
+"$PLUGIN/install.sh" --yes --replace-widget >"$T/install.9.out" 2>&1 || fail "install.sh with two rows failed"
 [ "$(grep '^omarchy plugin \(enable\|disable\)' "$LOG" | paste -sd'|')" = "omarchy plugin disable $ID|omarchy plugin disable wsdots.mine|omarchy plugin enable $ID" ] ||
   fail "two rows: wrong enable/disable order: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
 jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == [$id]' "$REG" >/dev/null || fail "two rows: plugin registry: $(cat "$REG")"
+# --yes alone, no terminal: --yes is the hooks' answer, not the widget's.
+# The clone stays, no question, the plugin is enabled next to it, and the
+# warning names the command and --replace-widget.
+two_rows false; : >"$LOG"
+"$PLUGIN/install.sh" --yes </dev/null >"$T/install.8n.out" 2>&1 || fail "install.sh --yes next to My Workspaces failed:
+$(cat "$T/install.8n.out")"
+! grep -q '^omarchy plugin disable' "$LOG" || fail "--yes alone: disabled something: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
+jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == ["wsdots.mine", $id]' "$REG" >/dev/null || fail "--yes alone: plugin registry: $(cat "$REG")"
+grep -q 'omarchy plugin disable wsdots.mine' "$T/install.8n.out" || fail "--yes alone: no command to remove it later"
+grep -q -- '--replace-widget' "$T/install.8n.out" || fail "--yes alone: --replace-widget not named"
+! grep -q 'Yes (--yes)' "$T/install.8n.out" || fail "--yes alone: a widget question was answered by --yes"
+# --yes on a terminal: asks nothing (a pty or a log file may hide the
+# prompt), the clone stays.
+two_rows false; : >"$LOG"
+printf 'y\n' | timeout 60 script -qec "'$PLUGIN/install.sh' --yes" /dev/null >"$T/install.8t.out" 2>&1 || fail "install.sh --yes on a terminal next to My Workspaces failed"
+! grep -q '\[Y/n\]' "$T/install.8t.out" || fail "--yes on a terminal: asked about the widget"
+! grep -q '^omarchy plugin disable' "$LOG" || fail "--yes on a terminal: disabled something: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
+# On a terminal without --yes, answered with Enter: replaced (the default).
+two_rows false; : >"$LOG"
+printf '\n' | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.8y.out" 2>&1 || fail "install.sh, My Workspaces answered Enter, failed"
+jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == [$id]' "$REG" >/dev/null || fail "answered Enter: plugin registry: $(cat "$REG")"
 # Answered n: the clone stays, the plugin is enabled, the warning names the command.
 two_rows false; : >"$LOG"
 printf 'n\n' | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.10.out" 2>&1 || fail "install.sh, My Workspaces answered n, failed"
 ! grep -q '^omarchy plugin disable' "$LOG" || fail "answered n: disabled something: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
 jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == ["wsdots.mine", $id]' "$REG" >/dev/null || fail "answered n: plugin registry: $(cat "$REG")"
 grep -q 'omarchy plugin disable wsdots.mine' "$T/install.10.out" || fail "answered n: no command to remove it later"
-# The stock widget next to the plugin: asked, removed.
+# The stock widget next to the plugin, --yes alone: kept, command named.
 printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
-"$PLUGIN/install.sh" --yes >"$T/install.11.out" 2>&1 || fail "install.sh next to the stock widget failed"
+"$PLUGIN/install.sh" --yes </dev/null >"$T/install.11n.out" 2>&1 || fail "install.sh --yes next to the stock widget failed"
+! grep -q '^omarchy plugin disable' "$LOG" || fail "stock next to it, --yes alone: disabled something: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
+jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == ["omarchy.workspaces", $id]' "$REG" >/dev/null || fail "stock next to it, --yes alone: plugin registry: $(cat "$REG")"
+grep -q 'omarchy plugin disable omarchy.workspaces' "$T/install.11n.out" || fail "stock next to it, --yes alone: no command named"
+# The stock widget next to the plugin, --replace-widget: removed.
+printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/install.sh" --yes --replace-widget >"$T/install.11.out" 2>&1 || fail "install.sh next to the stock widget failed"
 [ "$(grep '^omarchy plugin \(enable\|disable\)' "$LOG" | paste -sd'|')" = "omarchy plugin disable omarchy.workspaces" ] ||
   fail "stock next to it: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
 # Uninstall with My Workspaces back in the bar: the stock widget is not added.
@@ -486,10 +522,29 @@ printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.mine","enable
 two_rows true; : >"$LOG"
 "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh next to a kept My Workspaces failed"
 jq -e '[.[] | select(.enabled) | .id] == ["wsdots.mine"]' "$REG" >/dev/null || fail "uninstall, clone kept: plugin registry: $(cat "$REG")"
+# Uninstall with My Workspaces and the stock widget both kept next to the
+# plugin (both answered n): the user's stock widget is not disabled.
+printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh next to a kept My Workspaces and stock widget failed"
+! grep -q '^omarchy plugin disable omarchy.workspaces' "$LOG" || fail "uninstall: disabled the stock widget the user kept"
+jq -e '[.[] | select(.enabled) | .id] == ["omarchy.workspaces", "wsdots.mine"]' "$REG" >/dev/null || fail "uninstall, clone and stock kept: plugin registry: $(cat "$REG")"
+# Uninstall after the plugin was disabled by hand next to My Workspaces
+# (Omarchy put the stock widget back in its place, or it was kept there):
+# this uninstall brought nothing back, so it takes nothing away.
+printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":false,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh after a disable by hand failed"
+! grep -q '^omarchy plugin disable omarchy.workspaces' "$LOG" || fail "uninstall after a disable by hand: disabled the stock widget"
+jq -e '[.[] | select(.enabled) | .id] == ["omarchy.workspaces", "wsdots.mine"]' "$REG" >/dev/null || fail "uninstall after a disable by hand: plugin registry: $(cat "$REG")"
+# Uninstall of an old install of ours kept next to My Workspaces: the stock
+# widget that disabling it brings back goes again.
+mkdir -p "$OLD"; echo 'abc dots' >"$OLD/.dots-sync"
+printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":false,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh of an old install next to My Workspaces failed"
+jq -e '[.[] | select(.enabled) | .id] == ["wsdots.mine"]' "$REG" >/dev/null || fail "uninstall, old install next to My Workspaces: plugin registry: $(cat "$REG")"
 # A clone that cannot be disabled: the plugin is enabled all the same, the
 # rest is installed, and the warning names the command.
 two_rows true; echo wsdots.mine >"$T/fail-disable"; : >"$LOG"
-"$PLUGIN/install.sh" --yes >"$T/install.12.out" 2>&1 || fail "install.sh with a clone that cannot be disabled failed:
+"$PLUGIN/install.sh" --yes --replace-widget >"$T/install.12.out" 2>&1 || fail "install.sh with a clone that cannot be disabled failed:
 $(cat "$T/install.12.out")"
 rm -f "$T/fail-disable"
 jq -e --arg id "$ID" 'any(.[]; .id == $id and .enabled)' "$REG" >/dev/null || fail "failed disable: plugin not enabled: $(cat "$REG")"
@@ -498,18 +553,18 @@ grep -q 'omarchy plugin disable wsdots.mine' "$T/install.12.out" || fail "failed
 # An old install of ours and My Workspaces, all three in the bar: both give way.
 mkdir -p "$OLD"; echo 'abc dots' >"$OLD/.dots-sync"
 printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
-"$PLUGIN/install.sh" --yes >"$T/install.13.out" 2>&1 || fail "install.sh, old install and My Workspaces, failed"
+"$PLUGIN/install.sh" --yes --replace-widget >"$T/install.13.out" 2>&1 || fail "install.sh, old install and My Workspaces, failed"
 jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == [$id]' "$REG" >/dev/null || fail "old install and My Workspaces: plugin registry: $(cat "$REG")"
 # Names and ids from third-party manifests reach the terminal clean: an id
 # that is no plain folder name is skipped, control and format characters
 # leave the name.
 printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"evil\\u001b]0;x\\u0007.ws","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"wsdots.mine","name":"My \\u202eWorkspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
-"$PLUGIN/install.sh" --yes >"$T/install.14.out" 2>&1 || fail "install.sh next to an odd id failed"
+"$PLUGIN/install.sh" --yes --replace-widget >"$T/install.14.out" 2>&1 || fail "install.sh next to an odd id failed"
 ! grep -q 'evil' "$T/install.14.out" "$LOG" || fail "odd id: printed or acted on"
 grep -q '"My Workspaces" (wsdots.mine)' "$T/install.14.out" || fail "odd name: the format character stayed: $(grep -a wsdots.mine "$T/install.14.out")"
 "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install after the clone tests failed"
 rm -rf "$MINE"
-ok "another workspace widget in the bar: replaced at its place (--yes), also after an old install; kept on n or a failed disable, with the command named; the stock one next to the plugin removed; uninstall leaves one row; odd ids and names stay off the terminal"
+ok "another workspace widget in the bar: replaced at its place only on --replace-widget or a yes on the terminal, also after an old install; kept on --yes alone (no question, on a terminal too), on n or a failed disable, with the command named; the stock one next to the plugin removed; uninstall leaves one row; odd ids and names stay off the terminal"
 
 # --- Codex: hooks.json in the Codex home ----------------------------------------
 # Without codex on PATH (every run above) the installer touches no Codex file.
