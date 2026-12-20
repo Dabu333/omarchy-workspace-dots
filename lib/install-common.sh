@@ -68,13 +68,16 @@ plugin_enabled() { # plugin_enabled <id>
 }
 # Every workspace widget in the bar other than <id>: the stock one and any
 # clone of it (`omarchy plugin clone omarchy.workspaces` makes one, "My
-# Workspaces"), one per line as "<id><TAB><name>". The name comes from a
-# third-party manifest: control characters are dropped before it is printed.
+# Workspaces"), one per line as "<id><TAB><name>". Both come from a
+# third-party manifest and get printed: an id that is not a plain folder name
+# (the rule of read_plugin_id) is skipped, and control and format characters
+# (an escape sequence, a right-to-left override) are dropped from the name.
 other_workspace_widgets() { # other_workspace_widgets <id>
   omarchy plugin list --json 2>/dev/null | jq -r --arg me "$1" '.[]
     | select(.enabled == true and .id != $me
              and (.id == "omarchy.workspaces" or .clonedFrom == "omarchy.workspaces"))
-    | "\(.id)\t\((.name // .id) | gsub("\\p{Cc}"; ""))"'
+    | select(.id | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))
+    | "\(.id)\t\((.name // .id) | gsub("[\\p{Cc}\\p{Cf}]"; ""))"'
 }
 
 # Back up the file settings.json resolves to, next to it (a symlink into an

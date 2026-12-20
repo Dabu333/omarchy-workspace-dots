@@ -29,7 +29,9 @@ other settings and hooks stay, and where the backup goes; then
   and no sounds; the installer ends by printing the block to put under
   `"hooks"` yourself. Or run `install.sh` again and answer y.
 - When the file already holds the hooks, nothing is asked.
-- `install.sh --yes` adds the hooks without asking. Without a terminal to ask
+- `install.sh --yes` adds the hooks without asking, and replaces another
+  workspace widget in the bar (a clone such as "My Workspaces", or the stock
+  one next to ai_dots) without asking. Without a terminal to ask
   on (a script, a pipe) the installer stops before it changes anything,
   unless `--yes` is given.
 

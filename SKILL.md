@@ -56,6 +56,13 @@ adds and asks `Add the hooks? [y/N]` (Enter = no; "no" leaves the file alone,
 installs the rest and prints the block to paste). An agent has no terminal on
 stdin, and there the installer stops before any change: ask the user whether
 the hooks may be added, and on their yes run `install.sh --yes`.
+`--yes` also answers the installer's other question: when another workspace
+widget is in the bar (the user's own clone, often "My Workspaces"; `omarchy
+plugin list --json` shows it `enabled` with `clonedFrom: "omarchy.workspaces"`),
+it is disabled so ai_dots takes its place (its folder stays). Ask the user
+about that too before running `--yes`; on their no, run `install.sh --yes`
+anyway and tell them the bar shows two rows until they run
+`omarchy plugin disable <id>`.
 When `codex` is on the `PATH`, the installer puts the same question for
 Codex's `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when set; nine hooks,
 `hooks/codex-hooks.json`), and `--yes` answers both: ask the user about both

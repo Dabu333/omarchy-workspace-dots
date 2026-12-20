@@ -71,6 +71,7 @@ reg='$REG'
 # source's place when the source is in the bar (the source leaves), else it
 # is added next to it; enabling a built-in puts an active clone of it away;
 # disabling an active clone brings its source back in its place.
+[ "\$1 \$2" = "plugin disable" ] && grep -qxF -- "\$3" '$T/fail-disable' 2>/dev/null && exit 1
 reg_jq() { jq --arg id "\$1" "\$2" "\$reg" >"\$reg.tmp" && mv "\$reg.tmp" "\$reg"; }
 case "\$1 \$2" in
   "plugin list") [ "\${3:-}" = --json ] && cat "\$reg"; exit 0 ;;
@@ -480,9 +481,35 @@ printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"%s","enabled":true,"c
 printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":false,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
 "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh next to My Workspaces failed"
 ! grep -q '^omarchy plugin enable omarchy.workspaces' "$LOG" || fail "uninstall: added the stock widget next to My Workspaces"
+# Uninstall with My Workspaces kept next to the plugin (answered n): the
+# stock widget that disabling the plugin brings back goes again.
+two_rows true; : >"$LOG"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh next to a kept My Workspaces failed"
+jq -e '[.[] | select(.enabled) | .id] == ["wsdots.mine"]' "$REG" >/dev/null || fail "uninstall, clone kept: plugin registry: $(cat "$REG")"
+# A clone that cannot be disabled: the plugin is enabled all the same, the
+# rest is installed, and the warning names the command.
+two_rows true; echo wsdots.mine >"$T/fail-disable"; : >"$LOG"
+"$PLUGIN/install.sh" --yes >"$T/install.12.out" 2>&1 || fail "install.sh with a clone that cannot be disabled failed:
+$(cat "$T/install.12.out")"
+rm -f "$T/fail-disable"
+jq -e --arg id "$ID" 'any(.[]; .id == $id and .enabled)' "$REG" >/dev/null || fail "failed disable: plugin not enabled: $(cat "$REG")"
+grep -q 'omarchy plugin disable wsdots.mine' "$T/install.12.out" || fail "failed disable: no command named"
+[ -f "$PLUGIN/build/Workspaces.qml" ] || fail "failed disable: the rest was not installed"
+# An old install of ours and My Workspaces, all three in the bar: both give way.
+mkdir -p "$OLD"; echo 'abc dots' >"$OLD/.dots-sync"
+printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"wsdots.workspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/install.sh" --yes >"$T/install.13.out" 2>&1 || fail "install.sh, old install and My Workspaces, failed"
+jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == [$id]' "$REG" >/dev/null || fail "old install and My Workspaces: plugin registry: $(cat "$REG")"
+# Names and ids from third-party manifests reach the terminal clean: an id
+# that is no plain folder name is skipped, control and format characters
+# leave the name.
+printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"evil\\u001b]0;x\\u0007.ws","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"wsdots.mine","name":"My \\u202eWorkspaces","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":true,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/install.sh" --yes >"$T/install.14.out" 2>&1 || fail "install.sh next to an odd id failed"
+! grep -q 'evil' "$T/install.14.out" "$LOG" || fail "odd id: printed or acted on"
+grep -q '"My Workspaces" (wsdots.mine)' "$T/install.14.out" || fail "odd name: the format character stayed: $(grep -a wsdots.mine "$T/install.14.out")"
 "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install after the clone tests failed"
 rm -rf "$MINE"
-ok "another workspace widget in the bar: replaced at its place (--yes), kept on n with the command named, the stock one next to the plugin removed; uninstall adds no second one"
+ok "another workspace widget in the bar: replaced at its place (--yes), also after an old install; kept on n or a failed disable, with the command named; the stock one next to the plugin removed; uninstall leaves one row; odd ids and names stay off the terminal"
 
 # --- Codex: hooks.json in the Codex home ----------------------------------------
 # Without codex on PATH (every run above) the installer touches no Codex file.

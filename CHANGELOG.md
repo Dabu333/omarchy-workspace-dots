@@ -7,9 +7,12 @@
   asks to replace such a widget (`--yes` answers yes): it disables it, so
   the stock widget returns to its place, and enables ai_dots there; the
   other plugin's folder stays. The stock widget next to ai_dots is asked
-  about the same way. `uninstall.sh` no longer moves the restored stock
-  widget to the end of the bar's left section, and adds no stock widget
-  when another workspace widget is still in the bar. The bar is changed
+  about the same way, and an old install of ours next to such a clone gets
+  both questions. When a widget cannot be disabled, ai_dots is enabled all
+  the same and the command to finish by hand is printed. `uninstall.sh` no
+  longer moves the restored stock widget to the end of the bar's left
+  section, and leaves one row when your own clone stays in the bar. Names
+  and ids of other plugins are printed without control characters. The bar is changed
   only through `omarchy plugin enable/disable`.
 - **v1.8.0**: Hermes, Antigravity and Grok Build sessions get dots
   too, in the same pills. `install.sh` wires an agent only when its program

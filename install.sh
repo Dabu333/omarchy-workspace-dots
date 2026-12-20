@@ -1,6 +1,7 @@
 #!/bin/bash
 # ai_dots — installer. Idempotent; safe to re-run.
-# Asks before it changes an agent's hooks file (--yes answers yes; "no" leaves
+# Asks before it replaces another workspace widget in the bar and before it
+# changes an agent's hooks file (--yes answers yes; "no" leaves
 # the file alone and installs the rest). A hooks file is backed up as
 # <file>.ai-dots.bak.<epoch> next to the file it resolves to, only when the merge
 # changes it; the newest two are kept.
@@ -17,7 +18,8 @@ for arg in "$@"; do
   -h|--help)
     cat <<USAGE
 Usage: install.sh [--yes]
-  --yes, -y   add the hooks of every agent found without asking
+  --yes, -y   add the hooks of every agent found, and replace another
+              workspace widget in the bar, without asking
 USAGE
     exit 0 ;;
   *) fail "unknown option: $arg (see install.sh --help)" ;;
@@ -106,36 +108,36 @@ if [ -n "$old_plugin_id" ] && [ -f "$old_plugin_dir/.dots-sync" ]; then
   omarchy plugin disable "$old_plugin_id" || true
   rm -rf -- "${old_plugin_dir:?}"
   omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
-else
-  clones=() kept=()
-  while IFS=$'\t' read -r id name; do
-    [ "$id" = omarchy.workspaces ] || clones+=("$id"$'\t'"$name")
-  done < <(other_workspace_widgets "$plugin_id")
-  if [ ${#clones[@]} -gt 0 ]; then
-    replace=()
-    for c in "${clones[@]}"; do
-      if ask_replace "Your bar has another workspace widget, \"${c#*$'\t'}\" (${c%%$'\t'*}). Replace it with $plugin_id, at its place?"; then
-        replace+=("${c%%$'\t'*}")
-      else
-        kept+=("${c%%$'\t'*}")
-      fi
-    done
-    if [ ${#replace[@]} -gt 0 ]; then
-      if plugin_enabled "$plugin_id"; then omarchy plugin disable "$plugin_id" || true; fi
-      for id in "${replace[@]}"; do
-        say "Disabling $id (its folder stays; 'omarchy plugin enable $id' brings it back)"
-        omarchy plugin disable "$id" || fail "could not disable $id"
-      done
-    fi
-  fi
-  if ! plugin_enabled "$plugin_id"; then
-    say "Enabling $plugin_id in place of Omarchy's workspace widget"
-    omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
-  fi
-  for id in "${kept[@]}"; do
-    warn "kept $id: the bar shows two workspace widgets. To keep only $plugin_id: omarchy plugin disable $id"
-  done
 fi
+# After either branch (an old install can sit next to the user's own clone):
+# every other clone in the bar, asked one by one. This plugin leaves the bar
+# first, so the last clone's place is where it comes back. A clone that does
+# not go stays (said below), and this plugin is enabled again in any case.
+clones=() replace=() kept=()
+while IFS=$'\t' read -r id name; do
+  [ "$id" = omarchy.workspaces ] || clones+=("$id"$'\t'"$name")
+done < <(other_workspace_widgets "$plugin_id")
+for c in "${clones[@]}"; do
+  if ask_replace "Your bar has another workspace widget, \"${c#*$'\t'}\" (${c%%$'\t'*}). Replace it with $plugin_id, at its place?"; then
+    replace+=("${c%%$'\t'*}")
+  else
+    kept+=("${c%%$'\t'*}")
+  fi
+done
+if [ ${#replace[@]} -gt 0 ] && plugin_enabled "$plugin_id"; then
+  omarchy plugin disable "$plugin_id" || true
+fi
+for id in "${replace[@]}"; do
+  say "Disabling $id (its folder stays; 'omarchy plugin enable $id' brings it back)"
+  omarchy plugin disable "$id" || { warn "could not disable $id"; kept+=("$id"); }
+done
+if ! plugin_enabled "$plugin_id"; then
+  say "Enabling $plugin_id in place of Omarchy's workspace widget"
+  omarchy plugin enable "$plugin_id" || fail "could not enable $plugin_id"
+fi
+for id in "${kept[@]}"; do
+  warn "kept $id: the bar shows two workspace widgets. To keep only $plugin_id: omarchy plugin disable $id"
+done
 # The stock widget next to this plugin (added back by hand, or left by an
 # older Omarchy): the same question, for the same reason.
 if plugin_enabled "$plugin_id" && plugin_enabled omarchy.workspaces; then
