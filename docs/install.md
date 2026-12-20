@@ -34,10 +34,11 @@ other settings and hooks stay, and where the backup goes; then
   unless `--yes` is given.
 - Replacing another workspace widget in the bar (a clone such as "My
   Workspaces", or the stock one next to ai_dots) is a separate question:
-  `--yes` does not answer it. On a terminal it is asked (`[Y/n]`); only
-  `install.sh --replace-widget` replaces without asking. With no terminal
-  and no `--replace-widget`, the other widget stays and the installer
-  prints the command to remove it later.
+  `--yes` does not answer it. Without `--yes`, it is asked on the terminal
+  (`[Y/n]`). A run with `--yes` asks nothing, so the other widget stays
+  unless `--replace-widget` is given too (`install.sh --yes
+  --replace-widget`); the installer then prints the command to remove it
+  later.
 
 **The question for Codex** is the same question for Codex's
 `hooks.json`, asked only when `codex` is on your `PATH` and the file does not

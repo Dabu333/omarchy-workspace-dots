@@ -6,8 +6,8 @@
   Omarchy's own next to ai_dots), and `SKILL.md` told an agent to run
   `--yes` even after you had said no to the replacement. Now `--yes`
   answers only the hooks questions. Replacing a widget takes its own
-  consent: a yes on the terminal (asked whether or not `--yes` is given),
-  or the new option `--replace-widget`. With no terminal and no
+  consent: a yes on the terminal (asked in a run without `--yes`), or the
+  new option `--replace-widget`. A run with `--yes` asks nothing: without
   `--replace-widget` the other widget stays, and the installer prints the
   command to remove it later. `SKILL.md` has an agent ask the two
   questions separately and add `--replace-widget` only on a yes to the

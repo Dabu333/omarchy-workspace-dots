@@ -3,7 +3,7 @@
 # Asks before it changes an agent's hooks file (--yes answers yes; "no" leaves
 # the file alone and installs the rest), and, separately, before it replaces
 # another workspace widget in the bar (--replace-widget answers yes; "no", or
-# no terminal and no --replace-widget, keeps that widget). A hooks file is
+# --yes without --replace-widget, keeps that widget). A hooks file is
 # backed up as <file>.ai-dots.bak.<epoch> next to the file it resolves to,
 # only when the merge changes it; the newest two are kept.
 set -euo pipefail
@@ -20,12 +20,12 @@ for arg in "$@"; do
   -h|--help)
     cat <<USAGE
 Usage: install.sh [--yes] [--replace-widget]
-  --yes, -y          add the hooks of every agent found without asking
+  --yes, -y          add the hooks of every agent found, and ask nothing
   --replace-widget   replace another workspace widget in the bar (your own
                      clone of it, or Omarchy's own next to ai_dots) without
                      asking
-Without a terminal, --yes is needed, and another workspace widget stays in
-the bar unless --replace-widget is given.
+Without a terminal, --yes is needed. With --yes, another workspace widget
+stays in the bar unless --replace-widget is given.
 USAGE
     exit 0 ;;
   *) fail "unknown option: $arg (see install.sh --help)" ;;
@@ -98,12 +98,13 @@ done
 # So another clone is replaced first, after asking: disabling it puts the
 # stock widget back in its place, and enabling this plugin takes that place.
 # Its folder stays; it is the user's. Only --replace-widget or a yes on the
-# terminal replaces it; --yes is the hooks' answer and never this one. With
-# no terminal and no --replace-widget nobody is asked, and it stays.
+# terminal replaces it. --yes is the hooks' answer and never this one: a run
+# with --yes asks nothing (it may have no one watching the prompt, in a pty
+# or with stderr in a file), so without --replace-widget the widget stays.
 ask_replace() { # ask_replace <question>: 0 = replace
   local answer
   if [ "$replace_widget" = 1 ]; then say "$1 Yes (--replace-widget)"; return 0; fi
-  if [ ! -t 0 ]; then say "$1 No (no terminal to ask on, and no --replace-widget)"; return 1; fi
+  if [ "$assume_yes" = 1 ] || [ ! -t 0 ]; then say "$1 No (--yes does not answer this; --replace-widget does)"; return 1; fi
   read -r -p "$1 [Y/n] " answer || answer=n
   case $answer in ''|[Yy]*) return 0 ;; *) return 1 ;; esac
 }

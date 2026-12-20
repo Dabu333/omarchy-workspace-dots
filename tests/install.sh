@@ -30,8 +30,8 @@
 # it); n and Enter leave the file alone (none is created) and print the block
 # to paste; y adds the hooks; a run with nothing to add asks nothing. Another
 # workspace widget in the bar is replaced only on --replace-widget or a yes on
-# the terminal, never on --yes alone, and uninstall leaves a stock widget the
-# user kept. At the end: a backup that cannot be written stops both
+# the terminal, never on --yes alone (which asks nothing, on a terminal too),
+# and uninstall leaves a stock widget the user kept next to the plugin. At the end: a backup that cannot be written stops both
 # scripts before the original changes. Exit 0 when everything holds.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -486,13 +486,19 @@ jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == ["wsdots.mine", $id]' "$
 grep -q 'omarchy plugin disable wsdots.mine' "$T/install.8n.out" || fail "--yes alone: no command to remove it later"
 grep -q -- '--replace-widget' "$T/install.8n.out" || fail "--yes alone: --replace-widget not named"
 ! grep -q 'Yes (--yes)' "$T/install.8n.out" || fail "--yes alone: a widget question was answered by --yes"
-# On a terminal, answered with Enter: replaced (the default), --yes or not.
+# --yes on a terminal: asks nothing (a pty or a log file may hide the
+# prompt), the clone stays.
 two_rows false; : >"$LOG"
-printf '\n' | script -qec "'$PLUGIN/install.sh' --yes" /dev/null >"$T/install.8y.out" 2>&1 || fail "install.sh, My Workspaces answered Enter, failed"
+printf 'y\n' | timeout 60 script -qec "'$PLUGIN/install.sh' --yes" /dev/null >"$T/install.8t.out" 2>&1 || fail "install.sh --yes on a terminal next to My Workspaces failed"
+! grep -q '\[Y/n\]' "$T/install.8t.out" || fail "--yes on a terminal: asked about the widget"
+! grep -q '^omarchy plugin disable' "$LOG" || fail "--yes on a terminal: disabled something: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
+# On a terminal without --yes, answered with Enter: replaced (the default).
+two_rows false; : >"$LOG"
+printf '\n' | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.8y.out" 2>&1 || fail "install.sh, My Workspaces answered Enter, failed"
 jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == [$id]' "$REG" >/dev/null || fail "answered Enter: plugin registry: $(cat "$REG")"
-# Answered n, with --yes: the clone stays, the plugin is enabled, the warning names the command.
+# Answered n: the clone stays, the plugin is enabled, the warning names the command.
 two_rows false; : >"$LOG"
-printf 'n\n' | script -qec "'$PLUGIN/install.sh' --yes" /dev/null >"$T/install.10.out" 2>&1 || fail "install.sh, My Workspaces answered n, failed"
+printf 'n\n' | script -qec "'$PLUGIN/install.sh'" /dev/null >"$T/install.10.out" 2>&1 || fail "install.sh, My Workspaces answered n, failed"
 ! grep -q '^omarchy plugin disable' "$LOG" || fail "answered n: disabled something: $(grep '^omarchy plugin' "$LOG" | paste -sd'|')"
 jq -e --arg id "$ID" '[.[] | select(.enabled) | .id] == ["wsdots.mine", $id]' "$REG" >/dev/null || fail "answered n: plugin registry: $(cat "$REG")"
 grep -q 'omarchy plugin disable wsdots.mine' "$T/install.10.out" || fail "answered n: no command to remove it later"
@@ -522,6 +528,11 @@ printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"wsdots.mine","enabled
 "$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh next to a kept My Workspaces and stock widget failed"
 ! grep -q '^omarchy plugin disable omarchy.workspaces' "$LOG" || fail "uninstall: disabled the stock widget the user kept"
 jq -e '[.[] | select(.enabled) | .id] == ["omarchy.workspaces", "wsdots.mine"]' "$REG" >/dev/null || fail "uninstall, clone and stock kept: plugin registry: $(cat "$REG")"
+# Uninstall after the plugin was disabled by hand next to My Workspaces
+# (Omarchy put the stock widget back in its place): one row is left.
+printf '[{"id":"omarchy.workspaces","enabled":true},{"id":"wsdots.mine","enabled":true,"clonedFrom":"omarchy.workspaces"},{"id":"%s","enabled":false,"clonedFrom":"omarchy.workspaces"}]\n' "$ID" >"$REG"; : >"$LOG"
+"$PLUGIN/uninstall.sh" >/dev/null 2>&1 || fail "uninstall.sh after a disable by hand failed"
+jq -e '[.[] | select(.enabled) | .id] == ["wsdots.mine"]' "$REG" >/dev/null || fail "uninstall after a disable by hand: plugin registry: $(cat "$REG")"
 # A clone that cannot be disabled: the plugin is enabled all the same, the
 # rest is installed, and the warning names the command.
 two_rows true; echo wsdots.mine >"$T/fail-disable"; : >"$LOG"
@@ -545,7 +556,7 @@ printf '[{"id":"omarchy.workspaces","enabled":false},{"id":"evil\\u001b]0;x\\u00
 grep -q '"My Workspaces" (wsdots.mine)' "$T/install.14.out" || fail "odd name: the format character stayed: $(grep -a wsdots.mine "$T/install.14.out")"
 "$PLUGIN/install.sh" --yes >/dev/null 2>&1 || fail "re-install after the clone tests failed"
 rm -rf "$MINE"
-ok "another workspace widget in the bar: replaced at its place only on --replace-widget or a yes on the terminal, also after an old install; kept on --yes alone, on n or a failed disable, with the command named; the stock one next to the plugin removed; uninstall leaves one row; odd ids and names stay off the terminal"
+ok "another workspace widget in the bar: replaced at its place only on --replace-widget or a yes on the terminal, also after an old install; kept on --yes alone (no question, on a terminal too), on n or a failed disable, with the command named; the stock one next to the plugin removed; uninstall leaves one row; odd ids and names stay off the terminal"
 
 # --- Codex: hooks.json in the Codex home ----------------------------------------
 # Without codex on PATH (every run above) the installer touches no Codex file.
